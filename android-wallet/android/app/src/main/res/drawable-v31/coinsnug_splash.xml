@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- On Android 12+, fit the full 191.3 x 42 dp wordmark in the 192 dp safe
+     circle of the 288 dp splash. Fractional insets also preserve the mark
+     if the launcher renders to a smaller intermediate square. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/coinsnug_wordmark"
+    android:insetLeft="16.79%"
+    android:insetRight="16.79%"
+    android:insetTop="42.71%"
+    android:insetBottom="42.71%" />

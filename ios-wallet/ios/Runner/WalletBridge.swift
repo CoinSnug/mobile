@@ -1,0 +1,383 @@
+import Flutter
+import LocalAuthentication
+import UIKit
+
+/// All session transitions and Flutter replies occur on the main queue.
+/// Disk and Keychain work is ordered independently of the UI thread.
+final class WalletBridge: NSObject {
+    private final class Approval {
+        var request: WalletRequest
+        let context = LAContext()
+        let deadline = DispatchTime.now() + .seconds(58)
+        let reply: FlutterResult
+        var granted = false
+        var started = false
+        init(_ request: WalletRequest, _ result: @escaping FlutterResult) {
+            self.request = request
+            reply = result
+            context.touchIDAuthenticationAllowableReuseDuration = 0
+        }
+    }
+
+    private let queue = DispatchQueue(label: "com.coinsnug.bitcoin.store", qos: .userInitiated)
+    private let camera = WalletCamera()
+    private var channels: [String: FlutterMethodChannel] = [:]
+    private var ready = false
+    private var walletID: UUID?
+    private var session: UUID?
+    private var approval: Approval?
+    private var generation: UInt64 = 0
+    private var recentTokens = [String]()
+    private var cover: UIView?
+    private var needsLockFrame = false
+    private var resuming = false
+    private var requestingFrame = false
+    private var hiddenByCapture = false
+
+    init(messenger: FlutterBinaryMessenger) {
+        super.init()
+        for kind in ["local", "vault", "scan", "explorer", "lifecycle"] {
+            let channel = FlutterMethodChannel(name: "com.coinsnug.bitcoin/" + kind, binaryMessenger: messenger)
+            channel.setMethodCallHandler { [weak self] call, reply in
+                guard let self = self else { reply(FlutterMethodNotImplemented); return }
+                self.handle(kind, call, reply)
+            }
+            channels[kind] = channel
+        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(inactive(_:)), name: UIScene.willDeactivateNotification, object: nil)
+        for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification,
+                     UIApplication.protectedDataDidBecomeAvailableNotification] {
+            center.addObserver(self, selector: #selector(resume(_:)), name: name, object: nil)
+        }
+        for name in [UIScene.didEnterBackgroundNotification, UIScene.didDisconnectNotification,
+                     UIApplication.protectedDataWillBecomeUnavailableNotification] {
+            center.addObserver(self, selector: #selector(background(_:)), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(recording(_:)), name: UIScreen.capturedDidChangeNotification, object: nil)
+        DispatchQueue.main.async { [weak self] in self?.updateCapture() }
+    }
+
+    private var foreground: Bool {
+        UIApplication.shared.applicationState == .active &&
+        UIApplication.shared.isProtectedDataAvailable && !UIScreen.main.isCaptured
+    }
+
+    private func coverWindow(_ scene: UIScene?) {
+        let windows = (scene as? UIWindowScene)?.windows ??
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first else { return }
+        let shield = cover ?? UIView()
+        shield.frame = window.bounds
+        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        shield.backgroundColor = UIColor(red: 248/255, green: 249/255, blue: 253/255, alpha: 1)
+        shield.accessibilityViewIsModal = true
+        if shield.subviews.isEmpty {
+            let mark = UIImageView(image: UIImage(named: "LaunchImage"))
+            mark.contentMode = .scaleAspectFit
+            // Match LaunchScreen.storyboard and the first Flutter frame on resume.
+            mark.frame = CGRect(x: (window.bounds.width - 192)/2, y: (window.bounds.height - 42)/2,
+                                width: 192, height: 42)
+            mark.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+            shield.addSubview(mark)
+        }
+        window.addSubview(shield)
+        cover = shield
+    }
+
+    @objc private func inactive(_ note: Notification) {
+        coverWindow(note.object as? UIScene)
+    }
+
+    @objc private func background(_ note: Notification) {
+        coverWindow(note.object as? UIScene)
+        needsLockFrame = true
+        endSession()
+    }
+
+    @objc private func resume(_ note: Notification) {
+        guard !resuming else { return }
+        resuming = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.resuming = false
+            self.updateCapture()
+            guard self.foreground else { return }
+            self.advanceApproval()
+            if self.needsLockFrame { self.requestLockFrame() }
+            else { self.reveal() }
+        }
+    }
+
+    @objc private func recording(_ note: Notification) { updateCapture() }
+
+    private func updateCapture() {
+        if UIScreen.main.isCaptured {
+            coverWindow(nil)
+            if !hiddenByCapture {
+                hiddenByCapture = true
+                needsLockFrame = true
+                endSession()
+                channels["lifecycle"]?.invokeMethod("lockForCapture", arguments: nil)
+            }
+        } else if hiddenByCapture {
+            hiddenByCapture = false
+            if foreground { requestLockFrame() }
+        }
+    }
+
+    private func requestLockFrame() {
+        guard foreground && needsLockFrame && !requestingFrame else { return }
+        requestingFrame = true
+        channels["lifecycle"]?.invokeMethod("showLock", arguments: nil) { [weak self] value in
+            guard let self = self else { return }
+            self.requestingFrame = false
+            guard self.foreground else { return }
+            guard value as? Bool == true else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+                    self?.requestLockFrame()
+                }
+                return
+            }
+            self.needsLockFrame = false
+            self.reveal()
+        }
+    }
+
+    private func reveal() {
+        guard foreground, !needsLockFrame else { return }
+        cover?.removeFromSuperview()
+        cover = nil
+    }
+
+    private func endSession() {
+        generation &+= 1
+        session = nil
+        camera.stop()
+        if let item = approval { finish(item, "cancelled") }
+    }
+
+    private static func store(_ context: LAContext? = nil) throws -> WalletArchive {
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: true)
+        return WalletArchive(root: base.appendingPathComponent("CoinSnug-v1", isDirectory: true),
+                             keys: DeviceKeys(context: context))
+    }
+
+    private static var unavailable: FlutterError {
+        FlutterError(code: "closed", message: nil, details: nil)
+    }
+
+    private func handle(_ kind: String, _ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let method = call.method
+        if kind == "lifecycle" && method == "close" {
+            endSession()
+            reply(nil)
+            return
+        }
+        if kind == "vault" && method == "cancel1120" {
+            if let item = approval, call.arguments as? String == item.request.token { finish(item, "cancelled") }
+            reply(nil)
+            return
+        }
+        if kind == "scan" && method == "stop" {
+            camera.stop()
+            reply(nil)
+            return
+        }
+        if kind == "local" && method == "checkStorage" {
+            endSession()
+            walletID = nil
+            let expected = Bundle.main.object(forInfoDictionaryKey: "CoinSnugIdentifier") as? String
+            ready = call.arguments == nil && expected?.isEmpty == false && Bundle.main.bundleIdentifier == expected &&
+                UIApplication.shared.isProtectedDataAvailable && !UIScreen.main.isCaptured
+            reply(ready ? "btc-mainnet-v1" : "blocked")
+            return
+        }
+        guard ready else { reply(Self.unavailable); return }
+        if kind == "vault" && method == "statusBTC" {
+            guard foreground else { reply("interrupted"); return }
+            guard call.arguments == nil && session == nil && approval == nil else { reply("busy"); return }
+            var failure: NSError?
+            let context = LAContext()
+            let available = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &failure)
+            context.invalidate()
+            if !available && failure?.code == LAError.Code.passcodeNotSet.rawValue {
+                reply("passcode")
+                return
+            }
+            let stamp = generation
+            queue.async {
+                do {
+                    let id = try Self.store().status()
+                    DispatchQueue.main.async {
+                        guard self.generation == stamp && self.foreground else { reply("interrupted"); return }
+                        self.walletID = id
+                        reply(id == nil ? "empty" : "stored")
+                    }
+                } catch { DispatchQueue.main.async { reply("unavailable") } }
+            }
+            return
+        }
+        guard foreground else { reply(Self.unavailable); return }
+        switch kind {
+        case "vault":
+            authorize(call, reply)
+        case "local":
+            local(call, reply)
+        case "scan":
+            guard session != nil && approval == nil else { reply(Self.unavailable); return }
+            camera.handle(call, result: reply)
+        case "explorer":
+            guard session != nil, approval == nil,
+                  let url = WalletRequest.externalURL(method, argument: call.arguments) else { reply(false); return }
+            UIApplication.shared.open(url, options: [:]) { ok in reply(ok) }
+        default:
+            reply(FlutterMethodNotImplemented)
+        }
+    }
+
+    private func local(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
+        let method = call.method
+        let args = call.arguments
+        let probe = method == "pending" && args == nil
+        guard let id = walletID, probe || session == id else { reply(Self.unavailable); return }
+        if method == "preferences" {
+            let value = UserDefaults.standard.object(forKey: "displayOptions") ?? 0
+            reply(WalletState.displayOptions(value) ?? 1)
+            return
+        }
+        if method == "setPreferences" {
+            guard let bits = WalletState.displayOptions(args) else { reply(false); return }
+            UserDefaults.standard.set(bits, forKey: "displayOptions")
+            reply(true)
+            return
+        }
+        let stamp = generation
+        queue.async {
+            do {
+                let value = try Self.store().local(id, method: method, args: args) {
+                    DispatchQueue.main.sync { self.generation == stamp && self.foreground && self.session == id }
+                }
+                DispatchQueue.main.async {
+                    guard self.generation == stamp && self.foreground else { reply(Self.unavailable); return }
+                    reply(value)
+                }
+            } catch { DispatchQueue.main.async { reply(Self.unavailable) } }
+        }
+    }
+
+    private func authorize(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
+        guard approval == nil else { reply("busy"); return }
+        let request: WalletRequest?
+        if let fields = call.arguments as? [Any], fields.count == 2 {
+            if call.method == "saveBTC", let payload = fields[1] as? FlutterStandardTypedData {
+                request = WalletRequest(call.method, token: fields[0] as? String, input: payload.data)
+            } else if call.method == "deleteBTC", let text = fields[1] as? String {
+                request = WalletRequest(call.method, token: fields[0] as? String, confirmation: text)
+            } else { request = nil }
+        } else {
+            request = WalletRequest(call.method, token: call.arguments as? String)
+        }
+        guard let request = request, !recentTokens.contains(request.token),
+              (request.action == .create) == (walletID == nil),
+              (request.action == .payment) == (session != nil) else { reply("blocked"); return }
+        recentTokens.append(request.token)
+        if recentTokens.count > 128 { recentTokens.removeFirst() }
+        let ticket = Approval(request, reply)
+        approval = ticket
+        guard ticket.context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        else { finish(ticket, "passcode"); return }
+        DispatchQueue.main.asyncAfter(deadline: ticket.deadline) { [weak self, weak ticket] in
+            if let ticket = ticket { self?.finish(ticket, "cancelled") }
+        }
+        ticket.context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: request.action.reason) {
+            [weak self, weak ticket] accepted, _ in
+            DispatchQueue.main.async {
+                guard let self = self, let ticket = ticket, self.approval === ticket else { return }
+                guard accepted else { self.finish(ticket, "cancelled"); return }
+                ticket.granted = true
+                self.advanceApproval()
+            }
+        }
+    }
+
+    // Face ID can reply before the scene returns. Never hand a secret to
+    // Dart in an inactive scene or reuse one approval for another request.
+    private func advanceApproval() {
+        guard let ticket = approval, ticket.granted, !ticket.started, foreground else { return }
+        guard DispatchTime.now() < ticket.deadline else { finish(ticket, "cancelled"); return }
+        ticket.started = true
+        ticket.context.interactionNotAllowed = true
+        let action = ticket.request.action
+        let id = walletID
+        let input = ticket.request.input
+        queue.async {
+            let valid = {
+                DispatchQueue.main.sync {
+                    self.approval === ticket && self.foreground && DispatchTime.now() < ticket.deadline
+                }
+            }
+            do {
+                guard valid() else { throw VaultFailure.cancelled }
+                let archive = try Self.store(ticket.context)
+                let record: UUID
+                let secret: Data?
+                switch action {
+                case .create:
+                    guard let data = input else { throw VaultFailure.invalid }
+                    record = try archive.create(data, valid: valid)
+                    secret = try archive.open(record)
+                case .open, .payment:
+                    guard let current = id else { throw VaultFailure.invalid }
+                    record = current
+                    secret = try archive.open(current)
+                case .delete:
+                    guard let current = id else { throw VaultFailure.invalid }
+                    record = current
+                    try archive.delete(current, valid: valid)
+                    secret = nil
+                }
+                DispatchQueue.main.async {
+                    guard self.approval === ticket else { return }
+                    guard self.foreground, DispatchTime.now() < ticket.deadline else {
+                        self.finish(ticket, "cancelled")
+                        return
+                    }
+                    if let bytes = secret {
+                        self.walletID = record
+                        self.session = record
+                        self.finish(ticket, [action.rawValue, ticket.request.token, FlutterStandardTypedData(bytes: bytes)])
+                    } else {
+                        self.walletID = nil
+                        self.session = nil
+                        self.finish(ticket, "deleted")
+                    }
+                }
+            } catch {
+                let status: String
+                switch error {
+                case VaultFailure.pending: status = "pending"
+                case VaultFailure.cancelled: status = "cancelled"
+                default: status = "unavailable"
+                }
+                DispatchQueue.main.async { self.finish(ticket, status) }
+            }
+        }
+    }
+
+    private func finish(_ ticket: Approval, _ value: Any) {
+        guard approval === ticket else { return }
+        approval = nil
+        ticket.context.invalidate()
+        ticket.request.clear()
+        // A timeout during the atomic delete may have already committed.
+        // Let the next status read resolve it without claiming the wallet survived.
+        if ticket.started, ticket.request.action == .delete, value as? String == "cancelled" {
+            ticket.reply("unavailable")
+        } else {
+            ticket.reply(value)
+        }
+    }
+}

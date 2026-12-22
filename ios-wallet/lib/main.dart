@@ -1,0 +1,4645 @@
+import "dart:typed_data" show Uint32List;
+import 'dart:async';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart'
+    show LicenseRegistry, LicenseEntryWithLineBreaks, defaultTargetPlatform;
+import 'dart:math' show Random;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'address_paste.dart';
+import 'wallet.dart';
+import 'finish.dart';
+import 'motion.dart';
+import 'artwork.dart';
+import 'coin_art.dart';
+import 'inlay.dart' show inlayMark;
+import 'engraved_actions.dart';
+import 'payment_finish.dart';
+import 'bitcoin_address.dart';
+import 'bitcoin_activity.dart';
+import 'bitcoin_results.dart';
+import 'live.dart';
+import 'network_fees.dart';
+import 'fee_picker.dart';
+import 'service_limits.dart';
+import 'payment_log.dart';
+import 'flow_notes.dart';
+import 'folio_settings.dart';
+import 'folio_store.dart';
+import 'pending_sends.dart';
+import 'ripple.dart';
+import 'halo.dart';
+import 'halo_setup.dart';
+
+// The landing and Settings labels are checked against pubspec.yaml.
+const String appVersion = '1.0.46';
+
+void main() {
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'DM Sans and SnugFigures',
+    ], await rootBundle.loadString('assets/OFL.txt'));
+  });
+  // Keep the native wordmark in place until its Flutter counterpart has
+  // decoded. Storage checks still start on the first framework frame.
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  binding.deferFirstFrame();
+  final launchReady = Completer<void>();
+  runApp(BitcoinApp(launchReady: launchReady.future));
+  binding.addPostFrameCallback((_) async {
+    try {
+      final context = binding.rootElement!;
+      await Future.wait([
+        precacheImage(wordmark, context),
+        precacheImage(inlayMark, context),
+      ]).timeout(const Duration(milliseconds: 350));
+    } catch (_) {
+      // An image failure must not block access to the app.
+    } finally {
+      binding.allowFirstFrame();
+      launchReady.complete();
+    }
+  });
+}
+
+class _PasscodeNeeded implements Exception {
+  const _PasscodeNeeded();
+}
+
+class BitcoinApp extends StatelessWidget {
+  const BitcoinApp({super.key, this.connect = Live.new, this.launchReady});
+  final Live Function() connect;
+  final Future<void>? launchReady;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'CoinSnug',
+    theme: Snug.theme(),
+    home: Home(connect, launchReady: launchReady),
+  );
+}
+
+class Home extends StatefulWidget {
+  const Home(this.connect, {super.key, this.launchReady});
+  final Live Function() connect;
+  final Future<void>? launchReady;
+  @override
+  State<Home> createState() => _Home();
+}
+
+enum View {
+  lock,
+  notice,
+  backup,
+  verify,
+  restore,
+  home,
+  receive,
+  send,
+  scan,
+  review,
+  activity,
+  settings,
+  checkBackup,
+  checkingBackup,
+  backupMatched,
+  backupMismatch,
+  backupError,
+  privacy,
+  checkingRemoval,
+  remove,
+  finalDelete,
+}
+
+typedef _RemovalFunds = ({int confirmed, int incoming, int pending});
+
+class _Home extends State<Home>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
+  late final AnimationController intro;
+  late final AnimationController halo;
+  HaloExit? departure;
+  bool manualPulse = false;
+
+  void animateHalo() {
+    if (!mounted || departure == null) return;
+    if (manualPulse && halo.value >= .314) {
+      manualPulse = false;
+      feedback(SnugCue.impact);
+    }
+    if (halo.isCompleted) setState(() => departure = null);
+  }
+
+  void endHalo() {
+    departure = null;
+    manualPulse = false;
+    halo.value = 1;
+  }
+
+  // Overlap the public transition with the existing work. A reset releases
+  // the waiter immediately. The operation must check its epoch again.
+  Future<void> setupBeat(Duration duration) {
+    if (reduced) return Future<void>.value();
+    final done = Completer<void>();
+    halo.duration = duration;
+    halo.forward(from: 0).whenCompleteOrCancel(done.complete);
+    return done.future;
+  }
+
+  // The iPhone switcher can return directly from inactive without ever
+  // reaching hidden. Hold the public first frame until the app is active.
+  bool returningFromBackground = false;
+  bool launchArtworkReady = true;
+  static const appearance = MethodChannel('com.coinsnug.bitcoin/motion');
+
+  Future<void> readLaunchMotion() async {
+    try {
+      final quiet = await appearance
+          .invokeMethod<bool>('reduceMotion')
+          .timeout(const Duration(milliseconds: 250));
+      if (quiet == true && mounted && page == View.lock) {
+        endHalo();
+        intro.value = 1;
+        setState(() => options |= 4);
+      }
+    } catch (_) {
+      // A missing preference never blocks startup or changes wallet access.
+    }
+  }
+
+  static const local = MethodChannel('com.coinsnug.bitcoin/local'),
+      vault = MethodChannel('com.coinsnug.bitcoin/vault');
+  static const lifecycle = MethodChannel('com.coinsnug.bitcoin/lifecycle');
+  bool openingWallet = false;
+
+  View page = View.lock;
+  PageStorageBucket sessionScroll = PageStorageBucket();
+  bool firstVisit = false;
+  double direction = 1;
+  // Tabs keep their position. A completed approval is a new visit to the
+  // wallet so its outcome must start in view, even after a deep scroll.
+  int outcomeVisit = 0;
+  int? approving;
+  String? justSubmitted;
+  // The only payment allowed to replace the outcome of this visit.
+  String? outcomeId;
+  static const _conflict =
+      'This payment did not confirm. A different payment spent its funds.';
+  static const _retryStopped =
+      'No new submission. Check the original payment in Activity.';
+  static const _uncertain =
+      'Status uncertain. Do not resend. Check the transaction ID.';
+  int captureFeedback = 0;
+  bool get privateEntry => const {
+    View.backup,
+    View.restore,
+    View.verify,
+    View.checkBackup,
+  }.contains(page);
+  bool get tab =>
+      const {View.home, View.activity, View.settings}.contains(page);
+  Arrival get arrival {
+    if (reduced || privateEntry || page == View.lock || page == View.scan) {
+      return Arrival.instant;
+    }
+    if (page == View.home && firstVisit) return Arrival.unlock;
+    if (page == View.receive) return Arrival.stationary;
+    if (page == View.send) return Arrival.ripple;
+    return tab ? Arrival.tab : Arrival.detail;
+  }
+
+  bool busy = false, hidden = false, consent = false;
+  bool? stored;
+  String? owner, expected, auth, retryId;
+  Outbox outbox = Outbox.empty;
+  bool outboxStale = false;
+  int? get retryRate => outbox.items[retryId]?.rate;
+  bool get retryingOriginal => retryId != null;
+  String message = '', prefix = '';
+  List<int> words = <int>[];
+  final positions = <int>[];
+  final answers = <int>[];
+  bool statusFailed = false;
+  bool needsPasscode = false;
+
+  void clearAnswers() {
+    answers.fillRange(0, answers.length, 0);
+    answers.clear();
+    prefix = '';
+  }
+
+  void startChallenge() {
+    if (busy || page != View.backup || words.length != 24) return;
+    clearAnswers();
+    final order = List<int>.generate(24, (i) => i)..shuffle(Random.secure());
+    positions
+      ..clear()
+      ..addAll(order.take(3));
+    go(View.verify);
+  }
+
+  final amountFocus = FocusNode();
+  final to = TextEditingController(),
+      amount = TextEditingController(),
+      rate = TextEditingController();
+  int? lastBalance;
+  // First presentation only. Never persist a zero or use it to prepare a spend.
+  bool _initiallyEmpty = false;
+  FeeSpeed speed = FeeSpeed.standard;
+  NetworkFees? feeTable;
+  int? get feeRate => retryingOriginal ? retryRate : feeTable?[speed];
+  bool pickingFee = false;
+  // Revealing a figure to prepare a payment must not reveal the dashboard
+  // or the next draft. Returning from the scanner or review keeps this draft.
+  bool _sendBalanceShown = false;
+  bool get _maskSend => hidden && !_sendBalanceShown;
+
+  void _showSendBalance() {
+    if (busy || page != View.send || pickingFee || !_maskSend) return;
+    touch();
+    feedback();
+    setState(() => _sendBalanceShown = true);
+  }
+
+  DateTime? lastUpdate;
+  bool loadingFee = false, usingMax = false;
+  String? maxRecipient;
+  bool get waitingForMax => usingMax && amount.text.isEmpty;
+
+  // Only the public rate can be reused, never an amount or payment plan.
+  // Review still fetches a new rate and checks all inputs again.
+  NetworkFees? recentFees;
+  Timer? rateExpiry;
+  void useFees(NetworkFees? fees) {
+    rateExpiry?.cancel();
+    feeTable = recentFees = fees;
+    rateExpiry = fees == null
+        ? null
+        : Timer(const Duration(seconds: 30), () {
+            recentFees = null;
+          });
+  }
+
+  Live? pricing;
+  int quoteGeneration = 0;
+
+  PaymentLog payments = PaymentLog.empty;
+  FlowNotes notes = const FlowNotes();
+  final activityKey = GlobalKey<BitcoinResultsState>();
+  Future<void> readLastBalance(String address, int id) async {
+    try {
+      final saved = await local
+          .invokeListMethod<Object?>('readBalance', address)
+          .timeout(const Duration(seconds: 2));
+      guard(id);
+      if (saved == null || (saved.length != 2 && saved.length != 3)) return;
+      final value = saved[0] as int, time = saved[1] as int;
+      if (value < 0 ||
+          value > 2100000000000000 ||
+          time < 1231006505000 ||
+          time > DateTime.now().millisecondsSinceEpoch + 60000)
+        return;
+      lastBalance = value;
+      lastUpdate = DateTime.fromMillisecondsSinceEpoch(time);
+      if (saved.length == 3) {
+        final cached = FlowNotes.read(saved[2] as String);
+        payments = cached.$1;
+        notes = cached.$2;
+      }
+    } catch (_) {
+      /* Optional display data cannot prevent unlock. */
+    }
+  }
+
+  Future<bool> saveDisplay({bool strict = false}) async {
+    if (owner == null || lastBalance == null || lastUpdate == null)
+      return false;
+    try {
+      return await local
+              .invokeMethod<bool>('writeBalance', [
+                owner,
+                lastBalance,
+                lastUpdate!.millisecondsSinceEpoch,
+                notes.encode(payments, strict: strict),
+              ])
+              .timeout(const Duration(seconds: 2)) ==
+          true;
+    } catch (_) {
+      // A display cache failure never affects spendable funds.
+      return false;
+    }
+  }
+
+  Future<bool> updateFlowNotes(FlowNotes next) async {
+    if (owner == null ||
+        page != View.activity ||
+        hidden ||
+        busy ||
+        lastBalance == null ||
+        lastUpdate == null)
+      return false;
+    final before = notes;
+    setState(() => notes = next);
+    final ok = await saveDisplay(strict: true);
+    // A lock or wallet switch discards the entire session, including notes.
+    if (!mounted || !identical(notes, next)) return false;
+    if (!ok) setState(() => notes = before);
+    return ok;
+  }
+
+  int? get displayedBalance {
+    final confirmed = history?.balance ?? lastBalance;
+    return confirmed == null ? null : payments.afterPendingSends(confirmed);
+  }
+
+  void remember(AddressHistory h, DateTime when, {Plan? submitted}) {
+    _initiallyEmpty = false;
+    lastBalance = h.balance;
+    lastUpdate = when;
+    payments = payments.update(
+      h,
+      outbox.items.keys.toSet(),
+      pending: outbox.items,
+    );
+    restorePendingRows();
+    if (submitted != null) {
+      payments = payments.submitted(
+        submitted.txid,
+        submitted.amount + submitted.fee,
+        submitted.fee,
+      );
+    }
+    unawaited(saveDisplay());
+  }
+
+  void restorePendingRows() {
+    // Repair a display snapshot interrupted just after acknowledgement.
+    // A known replaced payment must not be reinserted as another debit.
+    final active = {for (final p in payments.entries) p.txid};
+    for (final e in outbox.items.values) {
+      if (e.accepted && !active.contains(e.id)) {
+        payments = payments.submitted(e.id, e.total, e.fee);
+      }
+    }
+  }
+
+  Future<bool> replaceJournal(
+    String address,
+    Outbox expected,
+    Outbox next,
+  ) async {
+    final written = await local
+        .invokeMethod<bool>('replacePending', [address, expected.raw, next.raw])
+        .timeout(const Duration(seconds: 8));
+    return written == true;
+  }
+
+  // Called only before this attempt could write any bytes. The expected journal
+  // includes a one-off attempt token. Even a late reply after locking cannot
+  // clear a retry, another payment, or an unrelated session's newer snapshot.
+  Future<void> abandonPreparation(
+    String address,
+    ({Outbox staged, Outbox dispatch}) attempt,
+    Outbox previous,
+    int session,
+  ) async {
+    try {
+      // A failed storage call can have committed before losing its reply.
+      // Identify the exact state before attempting any compare-and-replace.
+      final current = valid(session) && !outboxStale
+          ? outbox.raw
+          : await local
+                .invokeMethod<String>('pending', address)
+                .timeout(const Duration(seconds: 8));
+      final Outbox expected;
+      if (current == attempt.staged.raw) {
+        expected = attempt.staged;
+      } else if (current == attempt.dispatch.raw) {
+        expected = attempt.dispatch;
+      } else {
+        if (valid(session)) outboxStale = true;
+        return;
+      }
+      final restored = await replaceJournal(address, expected, previous);
+      if (valid(session)) {
+        if (restored) outbox = previous;
+        outboxStale = !restored;
+      }
+    } catch (_) {
+      if (valid(session)) outboxStale = true;
+    }
+  }
+
+  Future<void> persist(Outbox next, int session, {bool verify = false}) async {
+    guard(session);
+    if (outboxStale) throw StateError('Reopen');
+    if (!verify && next.raw == outbox.raw) return;
+    try {
+      final written = await replaceJournal(owner!, outbox, next);
+      guard(session);
+      if (written != true) throw StateError('Storage');
+      outbox = next;
+    } catch (_) {
+      if (valid(session)) outboxStale = true;
+      rethrow;
+    }
+  }
+
+  // Only retry reads. The single user-approved broadcast has no retry timer.
+  static const _delays = [5, 10, 20, 30];
+  int readFailures = 0, feeFailures = 0;
+  Timer? feeTimer;
+
+  Duration retryDelay(int failures) {
+    final wait = Duration(
+      seconds: _delays[failures.clamp(0, _delays.length - 1)],
+    );
+    final pause = ServiceLimits.remaining(ServiceGroup.bitcoin);
+    return pause > wait ? pause : wait;
+  }
+
+  void stopPricing() {
+    ++quoteGeneration;
+    feeTimer?.cancel();
+    feeTimer = null;
+    feeFailures = 0;
+    pricing?.close();
+    pricing = null;
+    loadingFee = false;
+  }
+
+  void resetMaximum({bool keepText = false}) {
+    if (usingMax && !keepText) amount.clear();
+    usingMax = false;
+    maxRecipient = null;
+  }
+
+  // A Max tap may precede the address or fee. Wait for both, then use
+  // exactly the same recipient-specific calculation as the review step.
+  // Never silently transfer an existing Max choice to another address.
+  void resolveMaximum() {
+    if (!usingMax || page != View.send || busy) return;
+    final recipient = BitcoinAddress.parse(to.text)?.text;
+    if (maxRecipient != null && maxRecipient != recipient) {
+      resetMaximum();
+      return;
+    }
+    if (!waitingForMax) return;
+    maxRecipient = recipient;
+    if (refreshing) return;
+    if (!canPrepare || retryingOriginal) {
+      resetMaximum();
+      return;
+    }
+    final price = feeRate;
+    if (price == null || recipient == null) return;
+    try {
+      final sweep = Plan.maximum(owner!, funds, recipient, price);
+      amount.text = btcInput(sweep.amount);
+    } on FormatException {
+      // paymentFields displays the validator's reason.
+      resetMaximum();
+    }
+  }
+
+  void selectMaximum() {
+    if (busy ||
+        page != View.send ||
+        retryingOriginal ||
+        _maskSend ||
+        !hasFunds) {
+      return;
+    }
+    feedback();
+    setState(() {
+      if (waitingForMax) {
+        resetMaximum();
+      } else {
+        amount.clear();
+        usingMax = true;
+        maxRecipient = null;
+        resolveMaximum();
+      }
+      message = '';
+    });
+    FocusScope.of(context).unfocus();
+  }
+
+  // Never let the balance cache supply payment inputs. Reuse the result
+  // while typing, invalidating on a new snapshot, reservation or retry.
+  (AddressHistory, Outbox, String?)? fundKey;
+  List<Coin> readyCoins = const [];
+  String? coinError;
+  List<Coin> get funds {
+    final h = history;
+    if (h == null || outboxStale) return const [];
+    final key = (h, outbox, retryId);
+    if (fundKey != key) {
+      fundKey = key;
+      coinError = null;
+      try {
+        readyCoins = outbox.available(h, retry: retryId);
+      } on FormatException catch (e) {
+        readyCoins = const [];
+        coinError = e.message;
+      }
+    }
+    return readyCoins;
+  }
+
+  int get availableSats => funds.fold<int>(0, (sum, c) => sum + c.sats);
+  bool get waitingForChange {
+    final h = history;
+    if (h == null || retryingOriginal || outboxStale) return false;
+    final known = h.entries.map((t) => t.txid).toSet();
+    return outbox.items.values.any(
+      (p) =>
+          p.accepted &&
+          p.change > 0 &&
+          !known.contains(p.id) &&
+          !outbox.items.values.any(
+            (other) => other.inputs.containsKey('${p.id}:1'),
+          ),
+    );
+  }
+
+  String? get sendHold {
+    final h = history;
+    if (outboxStale)
+      return 'Lock and reopen your wallet to check pending payments.';
+    if (h == null) return null;
+    if (h.pendingTruncated ||
+        h.entries.length != h.confirmedCount + h.pendingCount) {
+      return 'Sending requires a complete payment history.';
+    }
+    if (funds.isNotEmpty) return null;
+    if (coinError != null) return coinError;
+    if (waitingForChange)
+      return 'Checking your change. It will be available when the network sees your payment.';
+    if (outbox.items.isNotEmpty || h.pendingCount != 0)
+      return 'No more Bitcoin is available to send yet.';
+    if (h.balance > 0) return 'These funds need more confirmations.';
+    return 'Receive Bitcoin to start sending.';
+  }
+
+  // A previous live snapshot can start a fee lookup alongside a refresh.
+  // A display-only balance can never enable Max or supply payment inputs.
+  bool get hasFunds => history != null && sendHold == null;
+  bool get canPrepare => !refreshing && hasFunds;
+
+  void startPricingIfReady() {
+    if (mounted &&
+        page == View.send &&
+        owner != null &&
+        !busy &&
+        !retryingOriginal &&
+        !loadingFee &&
+        feeTimer == null &&
+        feeRate == null &&
+        hasFunds) {
+      unawaited(loadFee());
+    }
+  }
+
+  void retryFee() {
+    feeTimer?.cancel();
+    feeTimer = Timer(retryDelay(feeFailures++), () {
+      feeTimer = null;
+      startPricingIfReady();
+    });
+  }
+
+  Future<void> loadFee() async {
+    if (ServiceLimits.remaining(ServiceGroup.bitcoin) > Duration.zero) {
+      retryFee();
+      return;
+    }
+    final gen = ++quoteGeneration;
+    final client = pricing = widget.connect();
+    setState(() => loadingFee = true);
+    NetworkFees? result;
+    try {
+      result = await client.fees().timeout(const Duration(seconds: 14));
+    } catch (_) {
+    } finally {
+      client.close();
+      if (mounted && gen == quoteGeneration && page == View.send) {
+        setState(() {
+          pricing = null;
+          loadingFee = false;
+          useFees(result);
+          if (feeRate == null) {
+            retryFee();
+          } else {
+            feeFailures = 0;
+            resolveMaximum();
+          }
+        });
+      }
+    }
+  }
+
+  Widget costLine(
+    String label,
+    int? sats, {
+    bool strong = false,
+    bool beforePicker = false,
+  }) => Padding(
+    padding: EdgeInsets.only(top: 8, bottom: beforePicker ? 2.5 : 8),
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: strong ? const Color(0xff161d37) : const Color(0xff465572),
+            fontWeight: strong ? FontWeight.bold : FontWeight.normal,
+            fontSize: strong ? 16.5 : 14.7,
+            letterSpacing: -.22,
+          ),
+        ),
+        QuotedValue(sats == null ? '—' : bitcoinText(sats), strong: strong),
+      ],
+    ),
+  );
+
+  // Share the actual coin selection, recipient script and change calculation
+  // between the three comparisons and Send. Never reuse a preview for signing.
+  ({Plan? maximum, Plan? draft, String? error}) priceDraft(
+    int? price, {
+    bool sweep = false,
+  }) {
+    final n = parseBtc(amount.text);
+    final recipient = BitcoinAddress.parse(to.text);
+    Plan? maximum, draft;
+    String? error;
+    if (canPrepare && price != null && recipient != null) {
+      try {
+        final coins = funds;
+        maximum = Plan.maximum(owner!, coins, recipient.text, price);
+        if (sweep) {
+          draft = maximum;
+        } else if (n != null && n > 0) {
+          draft = outbox.payment(owner!, coins, recipient.text, n, price);
+        }
+      } on FormatException catch (e) {
+        error = e.message;
+      }
+    }
+    return (maximum: maximum, draft: draft, error: error);
+  }
+
+  void customiseFee() {
+    if (!mounted ||
+        owner == null ||
+        page != View.send ||
+        busy ||
+        pickingFee ||
+        retryingOriginal)
+      return;
+    FocusScope.of(context).unfocus();
+    feedback();
+    touch();
+    setState(() => pickingFee = true);
+  }
+
+  void finishPicking([FeeSpeed? choice]) {
+    if (!mounted ||
+        !pickingFee ||
+        page != View.send ||
+        busy ||
+        owner == null ||
+        retryingOriginal)
+      return;
+    touch();
+    setState(() {
+      pickingFee = false;
+      if (choice == null || choice == speed) return;
+      feedback();
+      speed = choice;
+      ++edit;
+      message = '';
+      // Only recompute automatic amounts. Keep an explicitly typed amount
+      // even if the newly selected rate puts it over the available balance.
+      if (usingMax) {
+        amount.clear();
+        resolveMaximum();
+      }
+      // A retry for a missing speed can still be in flight. It must
+      // not overwrite the user's new choice or change its calculated Max.
+      if (feeRate != null) stopPricing();
+    });
+    startPricingIfReady();
+  }
+
+  FeePreview feePreview(FeeSpeed option) {
+    final price = feeTable?[option];
+    // Public rates remain selectable. An exact fee for a no-change payment
+    // can expose the entire input when added to the typed amount.
+    if (_maskSend) {
+      return FeePreview(rate: price, cost: null, overBalance: false);
+    }
+    final preview = priceDraft(price, sweep: usingMax);
+    final estimate =
+        preview.draft ?? (amount.text.isEmpty ? preview.maximum : null);
+    final maximum = preview.maximum;
+    final n = parseBtc(amount.text);
+    return FeePreview(
+      rate: price,
+      cost: estimate?.fee,
+      overBalance:
+          !usingMax && n != null && maximum != null && n > maximum.amount,
+    );
+  }
+
+  // Max is the best net payment, not necessarily a whole-wallet sweep.
+  // Very small deposits or the transaction limits can leave coins behind.
+  Widget? maximumWarning(Plan? sweep) {
+    if (!usingMax || sweep == null || retryingOriginal) return null;
+    final left = availableSats - sweep.amount - sweep.fee;
+    if (left > 0) {
+      return InlineAdvice(
+        hidden
+            ? 'Max leaves some Bitcoin in this wallet. Check your balance after sending.'
+            : 'Max leaves ${bitcoinText(left)} in this wallet. Check your balance after sending.',
+        warning: true,
+      );
+    }
+    if ((history?.pendingCount ?? 0) > 0 ||
+        (displayedBalance ?? 0) > availableSats) {
+      return const InlineAdvice(
+        'Max only sends available Bitcoin. Check your balance again after payments confirm.',
+      );
+    }
+    return null;
+  }
+
+  List<Widget> paymentFields(Widget available, List<Widget> notices) {
+    final n = parseBtc(amount.text);
+    final recipient = BitcoinAddress.parse(to.text);
+    final hold = refreshing ? null : sendHold;
+    final legacy = retryingOriginal && retryRate == null;
+    final price = legacy ? int.tryParse(rate.text) : feeRate;
+    final preview = priceDraft(price);
+    final maximum = preview.maximum, draft = preview.draft;
+    String? error = preview.error;
+    if (amount.text.isNotEmpty &&
+        n == null &&
+        amount.text != '.' &&
+        amount.text != ',')
+      error = 'Enter a BTC amount with up to 8 decimal places.';
+    if (to.text.isNotEmpty &&
+        recipient == null &&
+        (to.text.length >= 26 || amount.text.isNotEmpty))
+      error = 'Enter a valid Bitcoin address.';
+    final cost = _maskSend
+        ? null
+        : draft?.fee ?? (amount.text.isEmpty ? maximum?.fee : null);
+    final canMax =
+        !_maskSend &&
+        !retryingOriginal &&
+        hasFunds &&
+        (maximum != null || recipient == null || price == null || refreshing);
+    return [
+      // Preserve the address → amount editing sequence. Present the amount
+      // above the address, with its available balance and any notices.
+      FocusTraversalGroup(
+        policy: WidgetOrderTraversalPolicy(),
+        child: Column(
+          verticalDirection: VerticalDirection.up,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...notices,
+                const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Text(
+                    'Bitcoin address',
+                    style: TextStyle(
+                      fontSize: 16.7,
+                      fontWeight: FontWeight.bold,
+                      height: 1.3,
+                      letterSpacing: -.42,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SendAddressField(
+                  controller: to,
+                  onScan: scan,
+                  onNext: amountFocus.requestFocus,
+                  captureFeedback: captureFeedback,
+                  onChanged: (_) => setState(() {
+                    ++edit;
+                    captureFeedback = 0;
+                    resolveMaximum();
+                    message = '';
+                  }),
+                ),
+              ],
+            ),
+            RippleAmount(
+              controller: amount,
+              focus: amountFocus,
+              selected: usingMax,
+              waiting: waitingForMax,
+              onMaximum: canMax ? selectMaximum : null,
+              balance: available,
+              onShowBalance: _maskSend ? _showSendBalance : null,
+              onChanged: (_) => setState(() {
+                resetMaximum(keepText: true);
+                message = '';
+              }),
+            ),
+          ],
+        ),
+      ),
+      // Leave the scanner and amount in easy reach together on short phones.
+      SizedBox(height: MediaQuery.sizeOf(context).height < 750 ? 16 : 26),
+      if (legacy) ...[
+        TextField(
+          controller: rate,
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+          keyboardType: TextInputType.number,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Original fee rate · sat/vB',
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+
+      SnugSurface(
+        radius: 25,
+        padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!retryingOriginal) ...[
+              costLine(
+                'Max after fee',
+                _maskSend ? null : maximum?.amount,
+                beforePicker: true,
+              ),
+              NetworkFeeRow(
+                speed: speed,
+                onPressed: customiseFee,
+                cost: cost,
+                loading: loadingFee && feeFailures == 0,
+              ),
+            ] else
+              costLine('Network fee', cost),
+            if (retryingOriginal)
+              const Divider(height: 18)
+            else
+              const Padding(
+                padding: EdgeInsets.only(bottom: 5.5),
+                child: Divider(height: 7),
+              ),
+            costLine(
+              'Total to pay',
+              _maskSend || draft == null ? null : draft.amount + draft.fee,
+              strong: true,
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (error != null) InlineAdvice(error, warning: true),
+                if (hold != null)
+                  InlineAdvice(hold)
+                else if (error == null && _maskSend)
+                  const InlineAdvice(
+                    'Show your balance to see Max and fee estimates.',
+                  )
+                else if (error == null && waitingForMax)
+                  InlineAdvice(
+                    recipient == null
+                        ? 'Max selected. Enter a Bitcoin address.'
+                        : 'Calculating Max after the network fee…',
+                  )
+                else if (maximumWarning(draft) case final warning?)
+                  warning
+                else if (error == null && recipient == null)
+                  const Text(
+                    'Enter an address to see the network fee\nand the most you can send.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13.35,
+                      color: Snug.muted,
+                      height: 1.38,
+                    ),
+                  )
+                else if (error == null &&
+                    maximum != null &&
+                    amount.text.isEmpty)
+                  const InlineAdvice(
+                    'Fee shown for Max. It updates as you type.',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      // A separate layout slot keeps Review at the bottom when space permits.
+      KeyedSubtree(
+        key: const ValueKey('review-action'),
+        child: Settle(
+          enabled: !reduced,
+          travel: 8,
+          duration: Pace.forward,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(2, 12, 2, 0),
+            child: SilkPaymentButton(
+              label: 'Review payment',
+              action: draft == null
+                  ? null
+                  : () => sync(review: true, quoted: draft),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  int epoch = 0, edit = 0;
+  AddressHistory? history;
+  DateTime? checked;
+  Plan? plan;
+  Stopwatch? reviewClock;
+  Timer? idle, refreshTimer;
+  bool refreshDue = false, manualRefresh = false;
+
+  // Keep the pull feedback in the header, clear of the balance and eye.
+  RefreshIndicatorStatus? walletPull;
+
+  void showWalletPull(RefreshIndicatorStatus? status) {
+    if (!mounted || page != View.home) return;
+    if (status == RefreshIndicatorStatus.armed &&
+        walletPull != RefreshIndicatorStatus.armed &&
+        !busy &&
+        !refreshing) {
+      feedback(SnugCue.impact);
+    }
+    setState(() {
+      walletPull = switch (status) {
+        RefreshIndicatorStatus.done || RefreshIndicatorStatus.canceled => null,
+        _ => status,
+      };
+    });
+  }
+
+  Widget pullFeedback(RefreshIndicatorStatus status) {
+    final armed = status == RefreshIndicatorStatus.armed;
+    return Center(
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color(0xffeaf0ff),
+        ),
+        child: armed || status == RefreshIndicatorStatus.drag
+            ? AnimatedRotation(
+                turns: armed ? .5 : 0,
+                duration: reduced ? Duration.zero : Snug.quick,
+                child: Icon(
+                  Icons.arrow_downward_rounded,
+                  color: Snug.blue,
+                  size: 20,
+                  semanticLabel: armed
+                      ? 'Release to refresh'
+                      : 'Pull to refresh',
+                ),
+              )
+            : const SnugLoader(
+                size: 21,
+                label: 'Refreshing balance and payments',
+              ),
+      ),
+    );
+  }
+
+  Future<void> pullWallet() async {
+    if (!mounted || page != View.home || owner == null || busy || refreshing)
+      return;
+    await sync(keepNotice: true);
+  }
+
+  // Chain reads never extend the idle timeout or replace a payment review.
+  void refreshIfDue() {
+    if (!mounted || !refreshDue || owner == null || busy || refreshing) return;
+    final waitingToSend =
+        page == View.send &&
+        (history == null ||
+            (!retryingOriginal && (sendHold != null || waitingForChange)));
+    if (waitingToSend ||
+        const [View.home, View.activity, View.receive].contains(page)) {
+      unawaited(sync(keepNotice: true));
+    }
+  }
+
+  void scheduleRefresh({required bool failed}) {
+    refreshTimer?.cancel();
+    if (owner == null) return;
+    if (!failed) readFailures = 0;
+    final wait = failed
+        ? retryDelay(readFailures++)
+        : const Duration(seconds: 30);
+    refreshTimer = Timer(wait, () {
+      refreshDue = true;
+      refreshIfDue();
+    });
+  }
+
+  Live? link;
+  @override
+  void initState() {
+    super.initState();
+    intro = AnimationController(vsync: this, duration: Pace.launch);
+    halo = AnimationController(vsync: this, duration: haloLockTime, value: 1)
+      ..addListener(animateHalo);
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(readLaunchMotion());
+      // Do not consume the beginning of Nest behind the native launch image.
+      // The storage probe runs independently of these two artwork decodes.
+      final ready = widget.launchReady;
+      if (ready == null) {
+        intro.forward();
+      } else {
+        launchArtworkReady = false;
+        unawaited(
+          ready.then((_) {
+            if (!mounted) return;
+            launchArtworkReady = true;
+            if (intro.isDismissed &&
+                !intro.isAnimating &&
+                page == View.lock &&
+                !returningFromBackground &&
+                !reduced) {
+              intro.forward();
+            }
+          }),
+        );
+      }
+    } else {
+      intro.value = 1;
+    }
+    WidgetsBinding.instance.addObserver(this);
+    lifecycle.setMethodCallHandler((call) async {
+      if (!mounted) return false;
+      if (call.method == 'lockForCapture') {
+        setState(() {
+          reset();
+          stored = null;
+        });
+        return true;
+      }
+      if (call.method == 'showLock') {
+        if (page != View.lock || auth != null || owner != null) {
+          lock();
+        } else if (!returningFromBackground && !busy && stored == null) {
+          unawaited(status());
+        }
+        // The native app-switcher cover stays until a safe frame is drawn.
+        await WidgetsBinding.instance.endOfFrame;
+        return mounted && page == View.lock && owner == null;
+      }
+      throw MissingPluginException();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) status();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (!intro.isCompleted) intro.value = 1;
+      endHalo();
+    }
+  }
+
+  void touch() {
+    idle?.cancel();
+    if (page != View.lock)
+      idle = Timer(
+        Duration(seconds: owner == null ? 300 : folioTimes[(options >> 4) & 3]),
+        () => lock(idleLock: true),
+      );
+  }
+
+  void forget() {
+    clearAnswers();
+    positions.clear();
+    words.fillRange(0, words.length, 0);
+    words.clear();
+    prefix = '';
+  }
+
+  void reset({bool coverLaunch = false}) {
+    endHalo();
+    if (coverLaunch) {
+      // Stop at the same public frame as the native scene cover. Never
+      // force the artwork visible between inactive and hidden.
+      intro.value = 0;
+    } else if (!intro.isCompleted) {
+      intro.value = 1;
+    }
+    openingWallet = false;
+    unawaited(lifecycle.invokeMethod<void>('close').catchError((Object _) {}));
+    folio?.close();
+    folio = null;
+    sheets.clear();
+    sessionScroll = PageStorageBucket();
+    walletPull = null;
+    outcomeVisit = 0;
+    approving = null;
+    justSubmitted = null;
+    outcomeId = null;
+    firstVisit = false;
+    captureFeedback = 0;
+    backFrom = null;
+    backOffset.value = 0;
+    if (page == View.scan) stopCamera();
+    stopPricing();
+    useFees(null);
+    speed = FeeSpeed.standard;
+    pickingFee = false;
+    _sendBalanceShown = false;
+    _initiallyEmpty = false;
+    lastBalance = null;
+    outbox = Outbox.empty;
+    outboxStale = false;
+    fundKey = null;
+    readyCoins = const [];
+    coinError = null;
+    lastUpdate = null;
+    payments = PaymentLog.empty;
+    notes = const FlowNotes();
+    retryId = null;
+    resetMaximum();
+    refreshTimer?.cancel();
+    refreshTimer = null;
+    readFailures = 0;
+    refreshDue = manualRefresh = false;
+    refreshing = writingOptions = false;
+    ++epoch;
+    ++edit;
+    idle?.cancel();
+    link?.close();
+    link = null;
+    final id = auth;
+    auth = null;
+    if (id != null)
+      unawaited(
+        vault.invokeMethod<void>('cancel1120', id).catchError((Object _) {}),
+      );
+    owner = expected = null;
+    history = null;
+    plan = null;
+    checked = null;
+    reviewClock = null;
+    forget();
+    to.clear();
+    amount.clear();
+    rate.clear();
+    page = View.lock;
+    statusFailed = false;
+    typed.clear();
+    clearRemovalCheck();
+    understands = restoring = false;
+    hidden = consent = busy = false;
+    message = '';
+  }
+
+  void lock({
+    bool manual = false,
+    bool idleLock = false,
+    bool returnToWelcome = false,
+  }) {
+    if (!mounted) return;
+    final seal = owner != null && (manual || idleLock);
+    final animate =
+        !returningFromBackground &&
+        !reduced &&
+        (seal || returnToWelcome || idleLock);
+    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    setState(() {
+      // Close the session and remove private state before painting the lock.
+      reset();
+      if (animate) {
+        departure = seal ? HaloExit.seal : HaloExit.welcome;
+        manualPulse = manual && seal;
+        halo.duration = seal ? haloLockTime : haloBackTime;
+        halo.forward(from: 0);
+      }
+    });
+    status();
+  }
+
+  @override
+  void dispose() {
+    lifecycle.setMethodCallHandler(null);
+    WidgetsBinding.instance.removeObserver(this);
+    reset();
+    halo.dispose();
+    intro.dispose();
+    backOffset.dispose();
+    typed.dispose();
+    to.dispose();
+    amount.dispose();
+    amountFocus.dispose();
+    rate.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    // The system can temporarily deactivate the scene for Face ID or
+    // camera permission. A true background transition always closes it.
+    if (s == AppLifecycleState.inactive && (auth != null || askingCamera)) {
+      return;
+    }
+    if (s != AppLifecycleState.resumed) {
+      returningFromBackground =
+          defaultTargetPlatform == TargetPlatform.iOS &&
+          s != AppLifecycleState.detached;
+      ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+      setState(() {
+        reset(coverLaunch: returningFromBackground && !reduced);
+        stored = null;
+      });
+      return;
+    }
+    if (returningFromBackground) {
+      // Consume the return once, even if UIKit and Flutter both report it.
+      // If preloading is still running, its completion starts the same clock.
+      returningFromBackground = false;
+      if (!reduced && page == View.lock && owner == null && auth == null) {
+        if (launchArtworkReady) intro.forward(from: 0);
+      } else {
+        intro.value = 1;
+      }
+    }
+    if (page == View.lock && !busy && stored == null) status();
+  }
+
+  bool valid(int id) => mounted && epoch == id;
+  void guard(int id) {
+    if (!valid(id)) throw StateError('Closed');
+  }
+
+  Future<void> status() async {
+    if (busy || page != View.lock) return;
+    final id = ++epoch;
+    setState(() {
+      if (statusFailed) message = '';
+      needsPasscode = false;
+      statusFailed = false;
+      busy = true;
+      stored = null;
+    });
+    try {
+      final identity = await local
+          .invokeMethod<String>('checkStorage')
+          .timeout(const Duration(seconds: 10));
+      guard(id);
+      if (identity != 'btc-mainnet-v1') throw StateError('Storage');
+      // The first frame can arrive before the iPhone scene is active.
+      // Only retry a read that was interrupted or temporarily busy.
+      for (final delay in const [0, 120, 250, 500, 900, 1500]) {
+        if (delay != 0)
+          await Future<void>.delayed(Duration(milliseconds: delay));
+        guard(id);
+        final reply = await vault
+            .invokeMethod<String>('statusBTC')
+            .timeout(const Duration(seconds: 12));
+        guard(id);
+        if (reply == 'interrupted' || reply == 'busy') continue;
+        needsPasscode = reply == 'passcode';
+        stored = switch (reply) {
+          'empty' || 'absent' => false,
+          'stored' => true,
+          _ => null,
+        };
+        break;
+      }
+    } catch (_) {
+      // An unreadable record must never be treated as an empty wallet.
+    } finally {
+      if (valid(id))
+        setState(() {
+          busy = false;
+          statusFailed = stored == null;
+          if (statusFailed) message = '';
+        });
+    }
+  }
+
+  Future<Uint8List> unlock(String method, int id, [Uint8List? input]) async {
+    String? token;
+    try {
+      guard(id);
+      token = challenge();
+      auth = token;
+      final job = vault.invokeMethod<Object?>(
+        method,
+        input == null ? token : [token, input],
+      );
+      input?.fillRange(0, input.length, 0);
+      final r = await job
+          .then((r) {
+            if (r is List && r.length == 3 && r[2] is Uint8List) {
+              final bytes = r[2] as Uint8List;
+              try {
+                if (valid(id) &&
+                    auth == token &&
+                    r[0] == method &&
+                    r[1] == token &&
+                    bytes.length == 32)
+                  return Uint8List.fromList(bytes);
+              } finally {
+                try {
+                  bytes.fillRange(0, bytes.length, 0);
+                } catch (_) {}
+              }
+            }
+            if (r == 'passcode') throw const _PasscodeNeeded();
+            throw StateError('Approval incomplete');
+          })
+          .timeout(const Duration(seconds: 65));
+      return r;
+    } finally {
+      input?.fillRange(0, input.length, 0);
+      if (auth == token) auth = null;
+    }
+  }
+
+  Future<void> open({bool save = false}) async {
+    if (busy || stored != !save) return;
+    if (save) {
+      if (page != View.restore && page != View.verify) return;
+      if (!backupValid(words)) return;
+      if (page == View.verify) {
+        if (positions.length != 3 || answers.length != 3 || expected == null)
+          return;
+        if (positions.asMap().entries.any(
+          (e) => words[e.value] != answers[e.key],
+        )) {
+          feedback(SnugCue.warning);
+          setState(() {
+            clearAnswers();
+            message =
+                'Those words didn’t match. Check the word numbers and try again.';
+          });
+          return;
+        }
+        clearAnswers();
+      }
+    }
+    final id = ++epoch;
+    setState(() {
+      busy = true;
+      openingWallet = !save;
+      message = '';
+    });
+    Uint8List? bytes;
+    try {
+      if (save) {
+        final beat = setupBeat(haloApprovalTime);
+        await WidgetsBinding.instance.endOfFrame;
+        guard(id);
+        final address = await rebuildFromEntropy(verifiedEntropy(words));
+        guard(id);
+        if (page == View.verify && expected != address) {
+          throw StateError('Unexpected wallet');
+        }
+        await beat;
+        guard(id);
+        expected = address;
+        final input = verifiedEntropy(words);
+        forget();
+        bytes = await unlock('saveBTC', id, input);
+      } else {
+        // Commit a public frame before the system prompt. iOS can lift
+        // its privacy cover before the vault and local reads finish.
+        await WidgetsBinding.instance.endOfFrame;
+        guard(id);
+        bytes = await unlock('openBTC', id);
+      }
+      guard(id);
+      final result = await rebuildFromEntropy(bytes);
+      guard(id);
+      if (save && result != expected) throw StateError('Mismatch');
+      final last = await local
+          .invokeMethod<String>('pending', result)
+          .timeout(const Duration(seconds: 8));
+      guard(id);
+      if (last == null) throw StateError('History');
+      int? legacyRate;
+      if (Outbox.isLegacy(last)) {
+        final rate = await local
+            .invokeMethod<int>('pendingRate', last)
+            .timeout(const Duration(seconds: 2))
+            .catchError((Object _) => null);
+        guard(id);
+        if (rate != null && rate > 0 && rate <= 1000) legacyRate = rate;
+      }
+      final journal = Outbox.decode(last, legacyRate: legacyRate);
+      final interrupted = journal.beforeDispatch;
+      if (interrupted != null) {
+        // A staging marker can never authorise a network submission. A
+        // dispatch marker, even one with no reply, is deliberately retained.
+        if (!await replaceJournal(result, journal, interrupted)) {
+          throw StateError('Pending payments changed');
+        }
+        guard(id);
+      }
+      outbox = interrupted ?? journal;
+      final prefs = await local
+          .invokeMethod<int>('preferences')
+          .timeout(const Duration(seconds: 4))
+          .catchError((Object _) => null);
+      guard(id);
+      // Display preferences are optional. Keep amounts private on read failure.
+      options = prefs != null && prefs >= 0 && prefs <= 63 ? prefs : 1;
+      hidden = (options & 1) != 0;
+      await readLastBalance(result, id);
+      guard(id);
+      restorePendingRows();
+      // Both Create and Restore save a wallet. Only the generated backup
+      // passes through the three-word challenge, and local data takes priority.
+      _initiallyEmpty =
+          save && page == View.verify && last.isEmpty && lastBalance == null;
+      stored = true;
+      owner = result;
+      folio = FolioStore(local, result, () {
+        if (mounted && (page == View.settings || page == View.backupMatched)) {
+          setState(() {});
+        }
+      });
+      unawaited(precacheImage(folioArt, context));
+      feedback(SnugCue.success);
+      expected = null;
+      page = View.home;
+      firstVisit = true;
+      touch();
+    } catch (error) {
+      if (valid(id)) {
+        reset();
+        message = error is _PasscodeNeeded
+            ? 'Set an iPhone passcode in Settings before saving or opening a wallet.'
+            : 'Wallet closed. Check authentication and storage.';
+        await status();
+      }
+    } finally {
+      bytes?.fillRange(0, bytes.length, 0);
+      if (valid(id))
+        setState(() {
+          openingWallet = false;
+          busy = false;
+        });
+    }
+    if (valid(id) && page == View.home && owner != null) unawaited(sync());
+  }
+
+  Future<void> create() async {
+    if (busy || stored != false || !consent || page != View.notice || restoring)
+      return;
+    final id = ++epoch;
+    setState(() {
+      busy = true;
+      message = '';
+    });
+    try {
+      forget();
+      final beat = setupBeat(haloCreateTime);
+      await WidgetsBinding.instance.endOfFrame;
+      guard(id);
+      // Take ownership of the generated list. forget() wipes it when the
+      // challenge ends, including when the user locks or leaves setup.
+      words = newBackup();
+      final a = await rebuildFromEntropy(verifiedEntropy(words));
+      guard(id);
+      await beat;
+      guard(id);
+      expected = a;
+      page = View.backup;
+      touch();
+    } catch (_) {
+      if (valid(id)) {
+        forget();
+        message = 'Setup failed. Start again.';
+      }
+    } finally {
+      if (valid(id)) setState(() => busy = false);
+    }
+  }
+
+  void go(View next, {String? retryOriginal}) {
+    if (busy || next == page || departure != null) return;
+    firstVisit = false;
+    justSubmitted = null;
+    outcomeId = null;
+    direction =
+        next == View.home ||
+            page == View.scan ||
+            page == View.review ||
+            (next == View.settings &&
+                (page == View.privacy || backupScreen || removalScreen)) ||
+            (tab && next.index < page.index)
+        ? -1
+        : 1;
+    if (page == View.send) {
+      pickingFee = false;
+      captureFeedback = 0;
+      stopPricing();
+    }
+    if (page == View.checkBackup || next == View.checkBackup) forget();
+    if (next == View.home) retryId = null;
+    if (next == View.send && (page == View.home || page == View.activity)) {
+      _sendBalanceShown = false;
+      amount.clear();
+      rate.clear();
+      to.clear();
+      resetMaximum();
+      if (retryOriginal != null && !canReviewOriginal(retryOriginal)) return;
+      if (retryOriginal != null) {
+        try {
+          final original = outbox.originalPayment(history!, retryOriginal);
+          if (original != null) {
+            to.text = original.recipient;
+            amount.text = btcInput(original.amount);
+          }
+        } on FormatException {
+          setState(
+            () => message = 'The original payment could not be verified.',
+          );
+          return;
+        }
+      }
+      retryId = retryOriginal;
+      speed = FeeSpeed.standard;
+      feeTable = retryingOriginal ? null : recentFees;
+    }
+    if (tab && {View.home, View.settings, View.activity}.contains(next)) {
+      feedback();
+    } else if (next == View.notice ||
+        next == View.receive ||
+        (next == View.send && tab) ||
+        next == View.checkBackup) {
+      feedback(SnugCue.impact);
+    }
+    ++edit;
+    setState(() {
+      walletPull = null;
+      sheets.clear();
+      page = next;
+      message = '';
+      plan = null;
+      touch();
+    });
+    if (next == View.notice) unawaited(precacheImage(folioArt, context));
+    if (next == View.settings) unawaited(folio?.load());
+    refreshIfDue();
+    startPricingIfReady();
+  }
+
+  bool get backupScreen => const {
+    View.checkBackup,
+    View.checkingBackup,
+    View.backupMatched,
+    View.backupMismatch,
+    View.backupError,
+  }.contains(page);
+
+  // Only the same safe destinations as the visible Back button. Never start
+  // a gesture over a recovery word, scanner, approval or deletion workflow.
+  bool get canSwipeBack =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      !busy &&
+      auth == null &&
+      const {
+        View.send,
+        View.review,
+        View.receive,
+        View.activity,
+        View.settings,
+        View.privacy,
+        View.notice,
+      }.contains(page);
+
+  void back() {
+    if (departure != null) return;
+    if (pickingFee && page == View.send) {
+      finishPicking();
+      return;
+    }
+    if (page == View.settings && sheets.isNotEmpty) {
+      closeFolio();
+      return;
+    }
+    if (page == View.activity &&
+        activityKey.currentState?.dismissPanel() == true)
+      return;
+    if (removalScreen && !busy) {
+      cancelRemoval();
+      return;
+    }
+    if (backupScreen) {
+      go(View.settings);
+      return;
+    }
+    if (page == View.scan) {
+      leaveCamera();
+      return;
+    }
+    if (!busy && page == View.privacy) {
+      go(owner == null ? View.lock : View.settings);
+      return;
+    }
+    if (!busy && owner != null && page != View.home) {
+      go(page == View.review ? View.send : View.home);
+      return;
+    }
+    if (page != View.lock || busy)
+      lock(
+        returnToWelcome: const {
+          View.notice,
+          View.backup,
+          View.verify,
+          View.restore,
+        }.contains(page),
+      );
+    else
+      SystemNavigator.pop();
+  }
+
+  Future<void> sync({
+    bool review = false,
+    bool keepNotice = false,
+    bool manual = false,
+    Plan? quoted,
+  }) async {
+    if (busy || refreshing || owner == null) return;
+    if (review &&
+        (page != View.send ||
+            pickingFee ||
+            !canPrepare ||
+            (retryingOriginal && !outbox.items.containsKey(retryId))))
+      return;
+    refreshTimer?.cancel();
+    refreshDue = false;
+    final id = ++epoch;
+    final client = link = widget.connect();
+    final retry = retryId;
+    final destination = to.text;
+    final value = parseBtc(amount.text);
+    setState(() {
+      busy = review;
+      refreshing = !review;
+      manualRefresh = manual;
+      if (!keepNotice) message = '';
+    });
+    try {
+      final h = await client.sync(owner!);
+      guard(id);
+      if (h.address.text != owner) throw StateError('Address');
+      final before = outbox;
+      final next = before.reconcile(h);
+      await persist(next, id);
+      guard(id);
+      history = h;
+      checked = DateTime.now();
+      remember(h, checked!);
+      // Never infer success from a shorter journal. A different payment
+      // can confirm, or a conflicting spend can retire a reservation.
+      final target = page == View.home
+          ? outcomeId
+          : (page == View.send || page == View.scan)
+          ? retryId
+          : null;
+      if (target != null) {
+        final exact = h.entries.where((tx) => tx.txid == target).firstOrNull;
+        if (before.items.containsKey(target) &&
+            !next.items.containsKey(target)) {
+          message = exact?.height != null ? 'Payment confirmed.' : _conflict;
+          if (message == _conflict) justSubmitted = null;
+        } else if (exact != null &&
+            (message == _uncertain ||
+                message == _retryStopped ||
+                message == _conflict)) {
+          // A delayed reply or reorganization can change this exact result.
+          message = exact.height != null ? 'Payment confirmed.' : '';
+        } else if (message == 'Payment confirmed.' && exact?.height == null) {
+          message = '';
+        }
+      }
+      // If the original has appeared, never reinterpret its form as a new send.
+      if (retryingOriginal &&
+          (page == View.send || page == View.scan) &&
+          (!outbox.items.containsKey(retryId) ||
+              h.entries.any((e) => e.txid == retryId))) {
+        if (page == View.scan) stopCamera();
+        ++edit;
+        outcomeId = retryId;
+        retryId = null;
+        amount.clear();
+        to.clear();
+        rate.clear();
+        feeTable = null;
+        page = View.home;
+        return;
+      }
+      if (review) {
+        final hold = sendHold;
+        if (hold != null) {
+          message = hold;
+          resetMaximum();
+          return;
+        }
+        if (value == null || quoted == null) return;
+        // Never reprice a retry. A fresh payment must still match the
+        // exact rate for the speed chosen in this draft.
+        if (retry == null) {
+          NetworkFees? latest;
+          try {
+            latest = await client.fees().timeout(const Duration(seconds: 14));
+          } catch (_) {
+            // The existing bounded retry path handles a missing estimate.
+          }
+          guard(id);
+          useFees(latest);
+          if (feeRate == null) {
+            resetMaximum();
+            retryFee();
+            return;
+          }
+        }
+        final fee = retry == null ? feeRate! : quoted.rate;
+        if (fee != quoted.rate) {
+          resetMaximum();
+          message =
+              'Network fee updated. Check the new total before continuing.';
+          return;
+        }
+        try {
+          final coins = funds;
+          final fresh = usingMax
+              ? Plan.maximum(owner!, coins, destination, fee)
+              : outbox.payment(owner!, coins, destination, value, fee);
+          if (fresh.binding != quoted.binding || fresh.amount != value) {
+            resetMaximum();
+            message = 'Your funds changed. Check the updated amount and fee.';
+            return;
+          }
+          plan = fresh;
+        } on FormatException catch (e) {
+          resetMaximum();
+          message = e.message;
+          return;
+        }
+        if (retry != null && plan!.txid != retry) {
+          plan = null;
+          message =
+              'This would create a different payment. Only the original transaction can be retried.';
+          return;
+        }
+        direction = 1;
+        page = View.review;
+        reviewClock = Stopwatch()..start();
+        touch();
+      }
+    } catch (_) {
+      if (valid(id)) {
+        history = null;
+        if (page == View.send && !retryingOriginal) {
+          stopPricing();
+          useFees(null);
+          resetMaximum();
+        }
+      }
+    } finally {
+      client.close();
+      if (valid(id)) {
+        setState(() {
+          busy = false;
+          refreshing = manualRefresh = false;
+          link = null;
+          if (!review) resolveMaximum();
+        });
+        scheduleRefresh(failed: history == null);
+        // Send may have opened while the dashboard lookup was in flight.
+        if (!review) startPricingIfReady();
+      }
+    }
+  }
+
+  Future<void> send() async {
+    final p = plan;
+    if (busy ||
+        page != View.review ||
+        p == null ||
+        p.source != owner ||
+        outboxStale ||
+        (retryingOriginal && retryId != p.txid))
+      return;
+    final id = ++epoch;
+    final binding = p.binding;
+    final client = link = widget.connect();
+    setState(() {
+      busy = true;
+      approving = p.amount;
+      plan = null;
+      message = '';
+    });
+    Uint8List? bytes;
+    var submissionStarted = false;
+    final retry = retryId;
+    outcomeId = retry;
+    try {
+      void fresh() {
+        guard(id);
+        if (reviewClock!.elapsed.inSeconds >= 90) throw StateError('Expired');
+      }
+
+      fresh();
+      bytes = await unlock('sendBTC', id);
+      fresh();
+      final wire = await signPayment(bytes, p, binding);
+      bytes.fillRange(0, bytes.length, 0);
+      fresh();
+      final h = await client.sync(owner!);
+      final observed = DateTime.now();
+      fresh();
+      if (h.address.text != owner) throw StateError('Changed');
+      final snapshot = outbox.reconcile(h);
+      final available = snapshot.available(h, retry: retryId);
+      final finalPlan = usingMax
+          ? Plan.maximum(owner!, available, p.recipient, p.rate)
+          : snapshot.payment(owner!, available, p.recipient, p.amount, p.rate);
+      if (finalPlan.binding != binding) throw StateError('Changed');
+      // Keep a new payment recoverable while opening the connection. A
+      // retry was already potentially sent, so never roll it back.
+      final attempt = retry == null ? snapshot.prepare(p) : null;
+      try {
+        if (attempt == null) {
+          await persist(snapshot.reserve(p, retry: retry), id, verify: true);
+        } else {
+          await persist(attempt.staged, id);
+        }
+        fresh();
+        await client.broadcast(
+          wire,
+          p.txid,
+          beforeWrite: () async {
+            fresh();
+            if (submissionStarted) throw StateError('Already dispatched');
+            if (attempt != null) {
+              await persist(attempt.dispatch, id);
+              fresh();
+            }
+            // From this point even a socket error could be a lost reply.
+            submissionStarted = true;
+            outcomeId = p.txid;
+          },
+        );
+        if (!submissionStarted) throw StateError('Missing dispatch');
+      } catch (_) {
+        if (!submissionStarted && attempt != null) {
+          await abandonPreparation(p.source, attempt, snapshot, id);
+        }
+        rethrow;
+      }
+      guard(id);
+      final accepted = outbox.acknowledge(p.txid);
+      try {
+        await persist(accepted, id);
+      } catch (_) {
+        guard(id);
+        // Broadcast already succeeded. Keep its debit visible and block new
+        // sends until the durable reservation is reloaded on the next unlock.
+        outbox = accepted;
+        message = 'Payment submitted. Reopen the wallet to refresh its status.';
+      }
+      guard(id);
+      // Publish the acknowledged payment with its final preflight balance,
+      // before waiting for either explorer to index the transaction.
+      remember(h, observed, submitted: p);
+      justSubmitted = p.txid;
+      feedback(SnugCue.success);
+      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    } catch (_) {
+      if (valid(id))
+        message = submissionStarted
+            ? _uncertain
+            : outboxStale
+            ? 'Lock and reopen your wallet to update pending payments.'
+            : retry != null
+            ? _retryStopped
+            : 'Nothing sent. Check the payment details and try again.';
+    } finally {
+      bytes?.fillRange(0, bytes.length, 0);
+      client.close();
+      if (valid(id))
+        setState(() {
+          busy = false;
+          approving = null;
+          outcomeVisit++;
+          page = View.home;
+          retryId = null;
+          history = null;
+          amount.clear();
+          rate.clear();
+          to.clear();
+          touch();
+        });
+    }
+    if (valid(id) && owner != null && page == View.home)
+      unawaited(sync(keepNotice: true));
+  }
+
+  static const scanner = MethodChannel('com.coinsnug.bitcoin/scan');
+  int options = 0;
+  bool writingOptions = false, refreshing = false, askingCamera = false;
+  ui.Image? preview;
+  int turns = 0;
+  bool get useSats => (options & 2) != 0;
+
+  FolioStore? folio;
+  final sheets = <FolioPage>[];
+  bool returningToSheet = false;
+
+  void openFolio(FolioPage pane) {
+    if (page != View.settings || busy || owner == null || sheets.contains(pane))
+      return;
+    touch();
+    feedback();
+    setState(() {
+      returningToSheet = false;
+      sheets.add(pane);
+    });
+  }
+
+  void closeFolio() {
+    if (page != View.settings || sheets.isEmpty) return;
+    setState(() {
+      sheets.removeLast();
+      returningToSheet = sheets.isNotEmpty;
+    });
+  }
+
+  Future<bool> changeSetting(int mask, int bits) async {
+    final session = folio;
+    if (writingOptions ||
+        session == null ||
+        owner == null ||
+        page != View.settings)
+      return false;
+    final next = (options & ~mask) | bits;
+    if (next == options) return true;
+    setState(() {
+      writingOptions = true;
+      message = '';
+    });
+    try {
+      if (await local
+              .invokeMethod<bool>('setPreferences', next)
+              .timeout(const Duration(seconds: 5)) !=
+          true) {
+        throw StateError('settings');
+      }
+      if (!mounted || session != folio) return false;
+      setState(() {
+        options = next;
+        if (mask == 1) hidden = bits != 0;
+        if (mask == 48) touch();
+      });
+      if (page == View.settings && mask != 4 && mask != 48) feedback();
+      return true;
+    } catch (_) {
+      if (mounted && session == folio && page == View.settings && mask != 48) {
+        setState(() => message = 'Couldn’t save this setting. Try again.');
+      }
+      return false;
+    } finally {
+      if (mounted && session == folio) setState(() => writingOptions = false);
+    }
+  }
+
+  void stopCamera() {
+    askingCamera = false;
+    preview?.dispose();
+    preview = null;
+    unawaited(scanner.invokeMethod<void>('stop').catchError((Object _) {}));
+  }
+
+  void leaveCamera({String? address, String notice = ''}) {
+    if (page != View.scan) return;
+    stopCamera();
+    go(View.send);
+    if (address != null) {
+      feedback();
+      to.text = address;
+      captureFeedback++;
+    }
+    resolveMaximum();
+    message = notice;
+  }
+
+  Future<void> scan() async {
+    if (page != View.send || busy || owner == null) return;
+    FocusScope.of(context).unfocus();
+    go(View.scan);
+    final token = edit;
+    bool active() =>
+        mounted && token == edit && page == View.scan && owner != null;
+    try {
+      askingCamera = true;
+      final allowed = await scanner
+          .invokeMethod<bool>('permit')
+          .timeout(const Duration(seconds: 40));
+      if (!active()) return;
+      // A permission dialog may return before the iPhone scene resumes.
+      for (
+        var n = 0;
+        n < 30 &&
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+        n++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (!active()) return;
+      }
+      askingCamera = false;
+      if (allowed != true) {
+        leaveCamera(
+          notice:
+              'Allow camera access in Settings to scan, or paste an address.',
+        );
+        return;
+      }
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+        throw StateError('inactive');
+      final result = await scanner
+          .invokeMethod<String>('start')
+          .timeout(const Duration(seconds: 4));
+      if (!active()) return;
+      if (result != 'ok') throw StateError('Camera');
+      final timer = Stopwatch()..start();
+      while (active()) {
+        await Future<void>.delayed(const Duration(milliseconds: 95));
+        if (!active()) return;
+        if (timer.elapsed.inSeconds >= (preview == null ? 9 : 45)) {
+          leaveCamera(
+            notice: 'Scan timed out. Try again or paste the address.',
+          );
+          return;
+        }
+        final data = await scanner
+            .invokeMethod<Object>('frame')
+            .timeout(const Duration(seconds: 3));
+        if (!active()) return;
+        if (data == null) continue;
+        if (data is String) {
+          final raw = data.toLowerCase().startsWith('bitcoin:')
+              ? data.substring(8)
+              : data;
+          final address = raw == raw.trim() ? BitcoinAddress.parse(raw) : null;
+          if (address == null) {
+            leaveCamera(
+              notice:
+                  'Scan one Bitcoin address without an amount or payment request.',
+            );
+          } else {
+            leaveCamera(
+              address: address.text,
+              notice: 'Address scanned. Check it before sending.',
+            );
+          }
+          return;
+        }
+        if (data is! Uint8List || data.length < 5)
+          throw const FormatException();
+        final w = data[0] * 256 + data[1], h = data[2] * 256 + data[3];
+        if (w < 32 ||
+            h < 32 ||
+            w > 1280 ||
+            h > 1280 ||
+            w * h > 921600 ||
+            data.length != w * h + 5)
+          throw const FormatException();
+        final rgba = Uint32List(w * h);
+        for (int i = 0; i < rgba.length; i++) {
+          rgba[i] = 0xff000000 + data[i + 5] * 0x10101;
+        }
+        final ready = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          rgba.buffer.asUint8List(),
+          w,
+          h,
+          ui.PixelFormat.rgba8888,
+          ready.complete,
+        );
+        final image = await ready.future;
+        if (!active()) {
+          image.dispose();
+          return;
+        }
+        setState(() {
+          turns = data[4] % 4;
+          preview?.dispose();
+          preview = image;
+        });
+      }
+    } catch (_) {
+      if (active())
+        leaveCamera(
+          notice: 'Camera unavailable. Try again or paste the address.',
+        );
+    }
+  }
+
+  List<Widget> cameraView() => [
+    title('Scan Bitcoin address'),
+    const Text(
+      'Centre one address QR code in the frame.',
+      style: TextStyle(color: Color(0xff465572)),
+    ),
+    const SizedBox(height: 20),
+    RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: AspectRatio(
+          aspectRatio: 1,
+          child: ColoredBox(
+            color: Snug.ink,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (preview == null)
+                  Center(
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: SnugLoader(size: 32, label: 'Starting camera'),
+                      ),
+                    ),
+                  )
+                else
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(begin: reduced ? 1.0 : 0.0, end: 1.0),
+                    duration: reduced ? Duration.zero : Snug.normal,
+                    builder: (_, t, child) => Opacity(opacity: t, child: child),
+                    child: RotatedBox(
+                      quarterTurns: turns,
+                      child: RawImage(image: preview, fit: BoxFit.contain),
+                    ),
+                  ),
+                const Center(
+                  child: FractionallySizedBox(
+                    widthFactor: .71,
+                    heightFactor: .71,
+                    child: CustomPaint(painter: ScanGuides(camera: true)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+    button('Cancel', () => leaveCamera(), plain: true),
+  ];
+
+  Widget motionSize({
+    required Duration duration,
+    required Alignment alignment,
+    required Curve curve,
+    required Widget child,
+  }) => duration == Duration.zero
+      ? child
+      : AnimatedSize(
+          alignment: alignment,
+          duration: duration,
+          curve: curve,
+          child: child,
+        );
+
+  Widget button(String label, VoidCallback? tap, {bool plain = false}) {
+    final action = busy ? null : tap;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: PressScale(
+        enabled: action != null,
+        raised: !plain,
+        child: plain
+            ? OutlinedButton(
+                onPressed: action,
+                child: Text(label, textAlign: TextAlign.center),
+              )
+            : FilledButton(
+                onPressed: action,
+                child: Text(label, textAlign: TextAlign.center),
+              ),
+      ),
+    );
+  }
+
+  Widget title(String s) => Semantics(
+    header: true,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
+      child: Text(s, style: Snug.title),
+    ),
+  );
+  Widget card(List<Widget> children) => SnugSurface(
+    padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 360 ? 16 : 20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
+  List<Widget> editor() {
+    final checking = page == View.verify;
+    final comparing = page == View.checkBackup;
+    final entered = checking ? answers : words;
+    final count = checking ? 3 : 24;
+    final matches = prefix.isEmpty
+        ? <String>[]
+        : backupEnglish.where((w) => w.startsWith(prefix)).toList();
+    final motion = reduced ? Duration.zero : Snug.normal;
+    const accent = Snug.blue;
+    final scale = MediaQuery.textScalerOf(context);
+    final keyHeight = (scale.scale(16) * 1.5 + 12).clamp(48.0, double.infinity);
+    final complete = entered.length == count;
+    final validWords = complete && !checking && backupValid(words);
+    final undoBelow = scale.scale(16) > 22;
+    final canUndo = prefix.isNotEmpty || entered.isNotEmpty;
+    const figures = [ui.FontFeature.tabularFigures()];
+    const helper = TextStyle(fontSize: 14, height: 1.4, color: Snug.muted);
+
+    Widget letter(String ch, bool compact) {
+      final enabled =
+          prefix.length < 4 &&
+          backupEnglish.any((word) => word.startsWith(prefix + ch));
+      return PressScale(
+        enabled: enabled,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            animationDuration: reduced ? Duration.zero : Snug.quick,
+            foregroundColor: Snug.ink,
+            disabledForegroundColor: const Color(0xff7783a0),
+            disabledBackgroundColor: const Color(0xffedf0f8),
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+            side: compact
+                ? const BorderSide(width: 2, color: Snug.paper)
+                : BorderSide(
+                    color: enabled
+                        ? const Color(0xffd3dbef)
+                        : Colors.transparent,
+                  ),
+            textStyle: Snug.action,
+          ),
+          onPressed: enabled ? () => setState(() => prefix += ch) : null,
+          child: Text(ch.toUpperCase()),
+        ),
+      );
+    }
+
+    // Keep the words themselves out of animation widgets and their old frames.
+    Widget challenge(int i, bool stack) {
+      final active = i == entered.length;
+      final done = i < entered.length;
+      final rank = positions[i] + 1;
+      final label = Text(
+        'Word $rank',
+        style: TextStyle(
+          fontSize: 14,
+          height: 1.3,
+          color: active ? Snug.blue : Snug.muted,
+          fontWeight: FontWeight.bold,
+          fontFeatures: figures,
+        ),
+      );
+      final value = Text(
+        done
+            ? backupEnglish[answers[i]]
+            : active && prefix.isNotEmpty
+            ? prefix
+            : '—',
+        textAlign: stack ? TextAlign.end : TextAlign.start,
+        style: Snug.action.copyWith(
+          fontSize: stack ? 16 : 14,
+          color: active ? Snug.blue : Snug.ink,
+        ),
+      );
+      return Semantics(
+        container: true,
+        selected: active,
+        child: AnimatedContainer(
+          duration: motion,
+          curve: Snug.ease,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xffedf2ff) : Colors.white,
+            border: Border.all(
+              color: active ? Snug.blue : Snug.rule,
+              width: 1.4,
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: EdgeInsets.symmetric(
+            vertical: 9,
+            horizontal: stack ? 10 : 7,
+          ),
+          child: stack
+              ? Row(
+                  children: [
+                    Expanded(child: label),
+                    Expanded(child: value),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    label,
+                    const SizedBox(height: 4),
+                    FittedBox(fit: BoxFit.scaleDown, child: value),
+                  ],
+                ),
+        ),
+      );
+    }
+
+    final undo = TextButton.icon(
+      icon: const Icon(Icons.backspace_outlined, size: 18),
+      label: const Text('Undo'),
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+      ),
+      onPressed: !canUndo
+          ? null
+          : () => setState(() {
+              if (prefix.isNotEmpty) {
+                prefix = prefix.substring(0, prefix.length - 1);
+              } else {
+                entered.removeLast();
+              }
+            }),
+    );
+
+    return [
+      if (comparing)
+        title('Verify backup')
+      else if (checking)
+        const HaloHeading('Confirm your backup', 3, 3)
+      else
+        const HaloHeading('Restore wallet', 2, 2),
+      Text(
+        comparing
+            ? 'Enter your 24 words in order. This check stays on your phone and won’t change your wallet.'
+            : checking
+            ? 'Find these three words on your paper backup. Start with the highlighted number.'
+            : 'Enter your 24 CoinSnug recovery words in order.',
+        style: helper,
+      ),
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: !comparing
+                ? HaloCount(entered.length, count)
+                : TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: entered.length / count),
+                    duration: motion,
+                    curve: Snug.ease,
+                    builder: (context, v, _) => LinearProgressIndicator(
+                      value: v,
+                      color: accent,
+                      semanticsLabel:
+                          'Words entered, ${entered.length} of $count',
+                      minHeight: 6,
+                      borderRadius: BorderRadius.circular(6),
+                      backgroundColor: const Color(0xffdbe1f2),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          ExcludeSemantics(
+            child: Text(
+              '${entered.length} / $count',
+              style: Snug.action.copyWith(
+                fontSize: 14,
+                color: accent,
+                fontFeatures: figures,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (!undoBelow) undo,
+        ],
+      ),
+      const SizedBox(height: 4),
+      if (checking)
+        LayoutBuilder(
+          builder: (context, c) {
+            final stack = c.maxWidth < scale.scale(14) * 16 + 64;
+            if (stack) {
+              return Column(
+                children: [
+                  for (int i = 0; i < 3; i++) ...[
+                    if (i != 0) const SizedBox(height: 6),
+                    challenge(i, true),
+                  ],
+                ],
+              );
+            }
+            return Row(
+              children: [
+                for (int i = 0; i < 3; i++) ...[
+                  if (i != 0) const SizedBox(width: 8),
+                  Expanded(child: challenge(i, false)),
+                ],
+              ],
+            );
+          },
+        )
+      else if (!complete)
+        SnugSurface(
+          radius: 16,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Text(
+                'Word ${words.length + 1}',
+                style: Snug.action.copyWith(
+                  color: accent,
+                  fontFeatures: figures,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(height: 22, width: 1, color: Snug.rule),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  prefix.isEmpty ? '—' : '$prefix▏',
+                  style: Snug.action,
+                ),
+              ),
+            ],
+          ),
+        ),
+      if (!complete) ...[
+        // A constant track height keeps the keyboard still, even with no matches.
+        SizedBox(
+          height: (scale.scale(14) * 1.6 + 32).clamp(60.0, double.infinity),
+          child:
+              matches.isEmpty || (matches.length > 8 && matches.first != prefix)
+              ? Center(
+                  child: Text(
+                    prefix.isEmpty ? 'Tap the first letters' : 'Keep typing',
+                    style: helper,
+                  ),
+                )
+              : SingleChildScrollView(
+                  key: ValueKey((entered.length, prefix.length)),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final w in matches.take(8))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            materialTapTargetSize: MaterialTapTargetSize.padded,
+                            backgroundColor: const Color(0xffe5ebff),
+                            labelStyle: Snug.action.copyWith(
+                              fontSize: 14,
+                              color: Snug.navy,
+                            ),
+                            side: BorderSide.none,
+                            label: Text(w),
+                            onPressed: () {
+                              if (busy || entered.length >= count) return;
+                              if (!comparing) feedback();
+                              setState(() {
+                                entered.add(backupEnglish.indexOf(w));
+                                prefix = '';
+                                message = '';
+                              });
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        LayoutBuilder(
+          builder: (context, c) {
+            final width = (scale.scale(16) * 1.4 + 8).clamp(
+              48.0,
+              double.infinity,
+            );
+            // On a 320 dp phone all six columns still get a full 48 dp.
+            // Draw separation inside the keys when no outside gap will fit.
+            final columns = (c.maxWidth / width).floor().clamp(1, 6);
+            final compact = c.maxWidth < columns * width + (columns - 1) * 5;
+            final gap = compact ? 0.0 : 5.0;
+            final keyWidth = (c.maxWidth + gap) / columns - gap;
+            return Wrap(
+              alignment: WrapAlignment.center,
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final ch in 'abcdefghijklmnopqrstuvwxyz'.split(''))
+                  SizedBox(
+                    width: keyWidth > width + .001 ? keyWidth - .001 : keyWidth,
+                    height: keyHeight,
+                    child: letter(ch, compact),
+                  ),
+              ],
+            );
+          },
+        ),
+      ] else if (checking)
+        HaloNext('Verify', () => open(save: true), finish: true)
+      else if (comparing) ...[
+        if (!validWords)
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'These words don’t form a valid backup. Check the words and order.',
+              style: TextStyle(color: danger, fontWeight: FontWeight.bold),
+            ),
+          ),
+        button('Verify', validWords ? verifyWrittenBackup : null),
+      ] else ...[
+        if (!validWords)
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'These words don’t form a valid backup. Check the words and order.',
+              style: TextStyle(color: danger, fontWeight: FontWeight.bold),
+            ),
+          ),
+        HaloNext(
+          'Verify',
+          validWords ? () => open(save: true) : null,
+          finish: true,
+        ),
+      ],
+      if (undoBelow) undo,
+      if (!checking && words.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Text(
+            'Last word  ·  ${words.length}. ${backupEnglish[words.last]}',
+            textAlign: TextAlign.center,
+            style: helper,
+          ),
+        ),
+      if (comparing && entered.isNotEmpty)
+        TextButton(
+          onPressed: () => setState(forget),
+          child: const Text('Start over'),
+        ),
+    ];
+  }
+
+  bool restoring = false, understands = false;
+  final typed = TextEditingController();
+  static const danger = Color(0xffb42334);
+  static const email = 'help@coinsnug.com';
+  static const publisher = coinSnugPublisher;
+  static const terms = [
+    (
+      'Your wallet',
+      'CoinSnug is a self-custody Bitcoin wallet. You do not need an account. The encrypted wallet stays on this device. Your recovery words and private keys are never sent to CoinSnug or the blockchain services.',
+    ),
+    (
+      'Network services',
+      'When you create, restore or unlock your wallet, while Wallet, Activity or Receive is open, and when you refresh activity, prepare a payment or check your balance before deletion in Settings, the app connects to Blockstream and mempool.space. These services receive your IP address and public Bitcoin address to return block, balance and transaction information. Blockstream also provides fee estimates and receives signed transactions for broadcast. The app automatically retries interrupted balance, payment history and fee checks while the wallet is open. It does not automatically resend payments. Connections use HTTPS. When you choose View on mempool.space, iOS opens the selected transaction in a browser or another app. The link includes its transaction ID. The site can see your IP address.',
+    ),
+    (
+      'Public transactions',
+      'Bitcoin transactions, including addresses and amounts, are public and permanent. This wallet uses the same address for deposits and change, which can link payments. Deleting the wallet cannot erase the blockchain or provider records. The providers apply their own retention and privacy policies.',
+    ),
+    (
+      'Device data',
+      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
+    ),
+    (
+      'Camera and display settings',
+      'The camera is optional. It runs when you scan a Bitcoin address. Images are processed on your phone and are not saved or uploaded. Display settings are saved on your phone until changed or app data is removed. The last successful backup check date and any reminder schedule stay in this wallet on this iPhone. Reminders appear only in Settings.',
+    ),
+    (
+      'Your choices',
+      'The app has no advertising or analytics SDK. It reads your clipboard when you paste and writes to it when you copy. Clipboard content may remain available outside the app. Backup verification in Settings runs locally. The app does not save the words you enter for this check. Deleting a wallet from Settings or the lock screen requires typing DELETE and approving on your iPhone. We do not ask for your recovery words to delete a wallet. Keep your words private, even when contacting support.',
+    ),
+    (
+      'Support',
+      'If you email support, $publisher receives your email address and what you choose to send. We use this information to answer your request. The coinsnug.com link opens in your browser and includes no wallet details. Contact $email for privacy or deletion enquiries. Never include recovery words or private keys.',
+    ),
+  ];
+  Widget note(
+    String label,
+    String text,
+    IconData icon, {
+    bool warning = false,
+  }) {
+    final large = MediaQuery.textScalerOf(context).scale(16) > 22;
+    final heading = Text(label, style: Snug.action);
+    final detail = Text(
+      text,
+      style: const TextStyle(fontSize: 14, height: 1.46, color: Snug.muted),
+    );
+    final mark = Padding(
+      padding: const EdgeInsets.only(top: 1),
+      child: icon == Icons.shield_outlined
+          ? const SnugIcon(SnugGlyph.privacy, size: 21, color: Snug.blue)
+          : Icon(icon, size: 21, color: warning ? danger : Snug.blue),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: large
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [heading, const SizedBox(height: 6), detail],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                mark,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [heading, const SizedBox(height: 4), detail],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget primary(
+    String label,
+    IconData icon,
+    VoidCallback? press, {
+    bool red = false,
+  }) => Padding(
+    padding: EdgeInsets.only(top: page == View.lock ? 8 : 16),
+    child: PressScale(
+      enabled: !busy && press != null,
+      raised: !red,
+      child: FilledButton.icon(
+        style: red ? FilledButton.styleFrom(backgroundColor: danger) : null,
+        onPressed: busy ? null : press,
+        icon: switch (icon) {
+          Icons.lock_open_rounded => const SnugIcon(SnugGlyph.unlock, size: 21),
+          Icons.lock_outline_rounded => const SnugIcon(
+            SnugGlyph.lock,
+            size: 21,
+          ),
+          Icons.add_rounded => const SnugIcon(SnugGlyph.wallet, size: 21),
+          _ => Icon(icon, size: 20),
+        },
+        label: Text(label, textAlign: TextAlign.center),
+      ),
+    ),
+  );
+  List<Widget> landing(BoxConstraints viewport) {
+    const actionGap = SizedBox(height: 11.5);
+    final locked = stored == true;
+    final waiting = busy || (stored == null && !statusFailed);
+    final motion = reduced ? Duration.zero : const Duration(milliseconds: 200);
+    // Reserve space for both actions and the version before sizing the art.
+    // In short windows the page remains scrollable, even with larger type.
+    final typeGrowth = (MediaQuery.textScalerOf(context).scale(17) - 17).clamp(
+      0.0,
+      34.0,
+    );
+    final available = (viewport.maxHeight - 180 - typeGrowth * 4).clamp(
+      130.0,
+      620.0,
+    );
+    final height = (viewport.maxWidth / WelcomeArt.aspectRatio).clamp(
+      130.0,
+      available,
+    );
+    final safe = MediaQuery.paddingOf(context);
+    final toolbar =
+        Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight;
+    final origin = Offset(
+      (safe.right - safe.left) / 2,
+      MediaQuery.sizeOf(context).height / 2 - safe.top - toolbar,
+    );
+    return [
+      SizedBox(
+        height: height,
+        child: HaloLanding(
+          clock: halo,
+          exit: departure,
+          intro: intro,
+          origin: origin,
+        ),
+      ),
+      HaloActions(
+        clock: halo,
+        exit: departure,
+        child: LaunchCard(
+          clock: intro,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: viewport.maxWidth < 360 ? 24 : 38,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 444,
+                  minHeight: 120.5,
+                ),
+                child: motionSize(
+                  alignment: Alignment.topCenter,
+                  duration: motion,
+                  curve: Curves.easeOutCubic,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (waiting)
+                        const SizedBox(
+                          height: 120.5,
+                          child: Center(
+                            child: SnugLoader(
+                              size: 36,
+                              label: 'Checking wallet',
+                            ),
+                          ),
+                        )
+                      else if (locked) ...[
+                        EngravedActionButton(
+                          kind: EngravedAction.unlock,
+                          onPressed: busy ? null : () => open(),
+                        ),
+                        actionGap,
+                        EngravedActionButton(
+                          kind: EngravedAction.delete,
+                          onPressed: busy ? null : beginRemoval,
+                        ),
+                      ] else if (stored == false) ...[
+                        EngravedActionButton(
+                          kind: EngravedAction.create,
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  restoring = false;
+                                  consent = false;
+                                  go(View.notice);
+                                },
+                        ),
+                        actionGap,
+                        EngravedActionButton(
+                          kind: EngravedAction.restore,
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  restoring = true;
+                                  consent = false;
+                                  go(View.notice);
+                                },
+                        ),
+                      ] else ...[
+                        title(
+                          needsPasscode
+                              ? 'Set an iPhone passcode'
+                              : 'Wallet unavailable',
+                        ),
+                        Text(
+                          needsPasscode
+                              ? 'Add a passcode in Settings, then try again. Your passcode protects access to this wallet.'
+                              : 'Check your iPhone passcode and try again. Keep your app data. If you removed your passcode, restore from your 24 words on a separate trusted device.',
+                        ),
+
+                        button('Try again', status),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> setupIntro() => [
+    HaloIntro(restoring: restoring),
+    const SizedBox(height: 14),
+    AnimatedContainer(
+      duration: reduced ? Duration.zero : Snug.normal,
+      curve: Snug.ease,
+      decoration: BoxDecoration(
+        color: consent ? const Color(0xffe8eeff) : Colors.white,
+        border: Border.all(
+          color: consent ? Snug.blue : const Color(0xffc9d4ee),
+        ),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: CheckboxListTile(
+        contentPadding: const EdgeInsets.only(
+          left: 8,
+          right: 16,
+          top: 4,
+          bottom: 4,
+        ),
+        activeColor: Snug.blue,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text(
+          'I understand that I’m responsible for my backup.',
+          style: Snug.action,
+        ),
+        value: consent,
+        onChanged: (v) {
+          feedback();
+          setState(() => consent = v == true);
+        },
+      ),
+    ),
+    HaloNext(
+      restoring ? 'Enter recovery words' : 'Show recovery words',
+      consent
+          ? restoring
+                ? () => go(View.restore)
+                : create
+          : null,
+    ),
+  ];
+
+  bool get removalScreen =>
+      page == View.checkingRemoval ||
+      page == View.remove ||
+      page == View.finalDelete;
+
+  // Only the authenticated Settings path can look up an address. This read
+  // never writes the balance cache or relaxes a pending-payment reservation.
+  Live? removalClient;
+  _RemovalFunds? removalFunds;
+
+  void clearRemovalCheck() {
+    removalClient?.close();
+    removalClient = null;
+    removalFunds = null;
+  }
+
+  Future<_RemovalFunds?> readRemovalFunds() async {
+    final address = owner;
+    // An unfinished background read cannot establish that a wallet is empty.
+    // Avoid a duplicate request and show the unverified warning in that case.
+    if (address == null || refreshing) return null;
+    Live? client;
+    try {
+      client = removalClient = widget.connect();
+      final h = await client.sync(address).timeout(const Duration(seconds: 8));
+      if (h.address.text != address ||
+          h.pendingTruncated ||
+          h.cursor != null ||
+          h.entries.length != h.confirmedCount + h.pendingCount) {
+        return null;
+      }
+      return (
+        confirmed: h.balance,
+        incoming: h.entries
+            .where((e) => e.height == null && e.delta > 0)
+            .fold<int>(0, (sum, e) => sum + e.delta),
+        pending: h.pendingCount,
+      );
+    } catch (_) {
+      // Never infer zero from a stale cache or an interrupted lookup.
+      return null;
+    } finally {
+      if (identical(removalClient, client)) {
+        removalClient = null;
+        client?.close();
+      }
+    }
+  }
+
+  String get removalWarning {
+    final check = removalFunds;
+    if (owner == null) {
+      return 'Balance unverified. Choose Keep wallet and unlock it to check for Bitcoin and incoming payments before deleting.';
+    }
+    if (check == null) {
+      return 'Balance unverified. Bitcoin may still be here or on its way. Choose Keep wallet and check again before deleting.';
+    }
+    final messages = <String>[
+      if (check.confirmed > 0)
+        hidden
+            ? 'This wallet still holds Bitcoin.'
+            : 'Confirmed balance · ${bitcoinText(check.confirmed)}.',
+      if (check.incoming > 0)
+        hidden
+            ? 'An incoming Bitcoin payment is awaiting confirmation.'
+            : 'Incoming · ${bitcoinText(check.incoming)} awaiting confirmation.'
+      else if (check.pending > 0)
+        'A payment is awaiting confirmation.',
+    ];
+    if (messages.isEmpty) return '';
+    return '${messages.join(' ')} Choose Keep wallet and check that all funds have moved before deleting.';
+  }
+
+  void cancelRemoval() {
+    if (!removalScreen || busy) return;
+    // The lock screen never has an authenticated session to return to.
+    if (owner == null) {
+      lock();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    typed.clear();
+    clearRemovalCheck();
+    understands = false;
+    go(View.settings);
+  }
+
+  Future<void> beginRemoval() async {
+    final settings = page == View.settings && owner != null;
+    if ((!settings && page != View.lock) || stored != true || busy) return;
+    // The warnings are reversible. Keep an existing session and its normal
+    // idle lock until the user explicitly requests permanent deletion.
+    if (settings) {
+      ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+      go(View.checkingRemoval);
+    } else {
+      setState(() {
+        busy = true;
+        message = '';
+      });
+    }
+    // Navigation invalidates a late local probe independently of any
+    // dashboard refresh that was already in progress.
+    final request = ++edit;
+    String? pending;
+    try {
+      pending = await local
+          .invokeMethod<String>('pending')
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Unknown storage status must never allow deletion.
+    }
+    bool active() =>
+        mounted &&
+        edit == request &&
+        page == (settings ? View.checkingRemoval : View.lock);
+    if (!active()) return;
+    final funds = settings && pending == '' ? await readRemovalFunds() : null;
+    if (!active()) return;
+    setState(() {
+      busy = false;
+      if (pending != '') {
+        if (settings) reset();
+        message = pending == null
+            ? 'Could not check pending payments. Keep your wallet and try again.'
+            : 'Unlock your wallet and wait for the pending payment to confirm before deleting.';
+        return;
+      }
+      removalFunds = funds;
+      page = View.remove;
+      touch();
+    });
+  }
+
+  void finalWarning() {
+    if (page != View.remove || stored != true || busy || !understands) return;
+    typed.clear();
+    go(View.finalDelete);
+  }
+
+  Future<void> erase() async {
+    final confirmation = typed.text;
+    if (page != View.finalDelete ||
+        !understands ||
+        confirmation != 'DELETE' ||
+        busy ||
+        stored != true)
+      return;
+    if (owner != null) {
+      // Recheck before authorising removal. A changed amount, incoming
+      // payment or loss of verification requires new acknowledgement.
+      FocusScope.of(context).unfocus();
+      typed.clear();
+      understands = false;
+      go(View.checkingRemoval);
+      final request = edit;
+      final latest = await readRemovalFunds();
+      if (!mounted || edit != request || page != View.checkingRemoval) return;
+      if (latest != removalFunds) {
+        removalFunds = latest;
+        go(View.remove);
+        return;
+      }
+      // Close the session before the second local pending-payment check
+      // and the separate iPhone approval. The lock route is already closed.
+      reset();
+      page = View.finalDelete;
+    }
+    final id = ++epoch;
+    typed.clear();
+    setState(() {
+      busy = true;
+      understands = false;
+      message = '';
+    });
+    String result =
+        'Could not check pending payments. Keep your wallet and try again.';
+    try {
+      final tx = await local
+          .invokeMethod<String>('pending')
+          .timeout(const Duration(seconds: 5));
+      guard(id);
+      if (tx == null) throw StateError('storage');
+      if (tx.isNotEmpty) {
+        result = 'Check the pending payment before removing your wallet.';
+      } else {
+        result = 'Could not confirm deletion. Check your wallet status.';
+        // Bind the iPhone approval to this request only. No recovery
+        // material is entered or returned as part of deletion.
+        final token = challenge();
+        auth = token;
+        final response = await vault
+            .invokeMethod<String>('deleteBTC', [token, confirmation])
+            .timeout(const Duration(seconds: 65));
+        guard(id);
+        auth = null;
+        result = switch (response) {
+          'deleted' => 'Wallet removed from this phone.',
+          'pending' => 'Check the pending payment before removing your wallet.',
+          'cancelled' => 'Deletion cancelled. Your wallet is still saved.',
+          _ => 'Check wallet status before continuing.',
+        };
+      }
+    } catch (_) {}
+    if (valid(id)) {
+      reset();
+      message = result;
+      final next = epoch + 1;
+      await status();
+      if (valid(next) &&
+          stored == true &&
+          result == 'Wallet removed from this phone.') {
+        setState(
+          () => message = 'Your wallet is still saved. Please try again.',
+        );
+      }
+    }
+  }
+
+  List<Widget> removePage() => [
+    title('Delete wallet?'),
+    SnugSurface(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          note(
+            'You’ll lose access on this phone',
+            'This permanently removes the wallet and its keys from this phone.',
+            Icons.delete_outline_rounded,
+            warning: true,
+          ),
+          const Divider(height: 1),
+          note(
+            'Your Bitcoin stays on the network',
+            removalWarning.isEmpty
+                ? 'Deleting this wallet won’t move your Bitcoin or cancel payments. Old addresses can still receive Bitcoin.'
+                : '$removalWarning Deleting this wallet won’t move your Bitcoin or cancel payments.',
+            Icons.currency_bitcoin_rounded,
+            warning: true,
+          ),
+          const Divider(height: 1),
+          note(
+            'Without your 24 words, you could lose access forever',
+            'If you’ve lost your backup, move your Bitcoin to another wallet you control. Wait for confirmation before deleting.',
+            Icons.warning_amber_rounded,
+            warning: true,
+          ),
+        ],
+      ),
+    ),
+    const SizedBox(height: 16),
+    AnimatedContainer(
+      duration: reduced ? Duration.zero : Snug.normal,
+      curve: Snug.ease,
+      decoration: BoxDecoration(
+        color: understands ? const Color(0xffffedf0) : Colors.white,
+        border: Border.all(
+          color: understands ? danger : const Color(0xffc9d4ee),
+        ),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: CheckboxListTile(
+        contentPadding: const EdgeInsets.only(
+          left: 8,
+          right: 16,
+          top: 4,
+          bottom: 4,
+        ),
+        activeColor: danger,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text(
+          'I understand I could lose access to my Bitcoin permanently.',
+          style: Snug.action,
+        ),
+        value: understands,
+        onChanged: (v) => setState(() => understands = v == true),
+      ),
+    ),
+    button('Keep wallet', cancelRemoval),
+    button(
+      'Continue to final warning',
+      understands ? finalWarning : null,
+      plain: true,
+    ),
+  ];
+
+  List<Widget> confirmRemoval() => [
+    title('Remove from this phone?'),
+    card([
+      const Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 24, color: danger),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'This action is permanent',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: danger,
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (removalWarning.isNotEmpty) ...[
+        Text(
+          removalWarning,
+          style: const TextStyle(height: 1.42, color: danger),
+        ),
+        const SizedBox(height: 8),
+      ],
+      const Text(
+        'iPhone approval will delete this wallet from your phone. CoinSnug won’t check your backup. You’ll need your 24 words to restore the wallet.',
+        style: TextStyle(height: 1.48, color: Snug.muted),
+      ),
+      const Divider(height: 32),
+      const Text('Type DELETE to confirm', style: Snug.action),
+      const SizedBox(height: 10),
+      Semantics(
+        label: 'Type DELETE to confirm',
+        child: TextField(
+          controller: typed,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          textCapitalization: TextCapitalization.characters,
+          decoration: InputDecoration(
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: danger, width: 1.5),
+            ),
+            suffixIcon: typed.text == 'DELETE'
+                ? const Icon(Icons.check_rounded, color: danger)
+                : null,
+          ),
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.6,
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
+    ]),
+    button('Keep wallet', cancelRemoval),
+    primary(
+      'Delete permanently',
+      Icons.delete_forever_outlined,
+      understands && typed.text == 'DELETE' ? erase : null,
+      red: true,
+    ),
+  ];
+
+  void feedback([SnugCue cue = SnugCue.selection]) {
+    if (!reduced && options & 8 == 0) snugHaptic(cue);
+  }
+
+  bool get reduced =>
+      (options & 4) != 0 || MediaQuery.disableAnimationsOf(context);
+
+  Widget shortcut(SnugGlyph icon, String label, VoidCallback tap) =>
+      WalletShortcut(icon: icon, label: label, onPressed: busy ? null : tap);
+
+  bool canReviewOriginal(String id) {
+    final h = history;
+    if (hidden ||
+        h == null ||
+        refreshing ||
+        outboxStale ||
+        !outbox.items.containsKey(id) ||
+        h.entries.any((e) => e.txid == id))
+      return false;
+    try {
+      return outbox.available(h, retry: id).isNotEmpty;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  List<Widget> dashboard() {
+    final shown = _initiallyEmpty ? 0 : displayedBalance;
+    final known = {
+      for (final p in payments.entries)
+        if (!p.missing) p.txid,
+    };
+    final uncertain = outbox.items.keys.where((id) => !known.contains(id));
+    final block = MaterialLocalizations.of(context).formatDecimal(payments.tip);
+
+    final count = payments.entries
+        .where((p) => p.height == null && p.delta < 0 && !p.missing)
+        .length;
+    // The last observed block anchors these statuses, including during a
+    // failed read. The initial zero has no block or confirmation status.
+    final hasBlock = payments.tip > 0;
+    final prefix = hasBlock ? 'Block $block · ' : '';
+    final status = hidden
+        ? 'Balance hidden'
+        : uncertain.isNotEmpty
+        ? '${prefix}Checking payment'
+        : count > 0
+        ? (count > 1
+              ? '$prefix$count payments pending'
+              : '${prefix}Send pending')
+        : hasBlock
+        ? '${prefix}Confirmed'
+        : '';
+    final big = MediaQuery.textScalerOf(context).scale(16) > 21;
+    final send = Settle(
+      enabled: firstVisit,
+      child: shortcut(SnugGlyph.send, 'Send', () => go(View.send)),
+    );
+    final receive = Settle(
+      enabled: firstVisit,
+      child: shortcut(SnugGlyph.receive, 'Receive', () => go(View.receive)),
+    );
+    return [
+      BitcoinPanel(
+        key: const ValueKey('balance panel'),
+        unlocked: firstVisit,
+        sentVisit: justSubmitted == null ? null : outcomeVisit,
+        value: shown == null ? null : displayAmount(shown, useSats),
+        concealed: hidden,
+        status: status,
+        pending: count > 0 || uncertain.isNotEmpty,
+        onToggle: () {
+          feedback();
+          setState(() {
+            hidden = !hidden;
+            justSubmitted = null;
+          });
+        },
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: big
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [send, const SizedBox(height: 10), receive],
+              )
+            : Row(
+                children: [
+                  Expanded(child: send),
+                  const SizedBox(width: 13),
+                  Expanded(child: receive),
+                ],
+              ),
+      ),
+      if (busy) ...[
+        const SizedBox(height: 16),
+        const Center(child: SnugLoader(label: 'Processing payment')),
+      ],
+      for (final txid in uncertain) ...[
+        const SizedBox(height: 14),
+        card([
+          note(
+            'Checking payment status',
+            'We could not verify the submission yet. Check the transaction before trying again.',
+            Icons.schedule_rounded,
+          ),
+          if (!hidden) SelectableText(txid),
+          if (!hidden && canReviewOriginal(txid))
+            button(
+              'Review same transaction',
+              () => go(View.send, retryOriginal: txid),
+              plain: true,
+            ),
+        ]),
+      ],
+
+      if (hidden) const PaymentsHidden(),
+      if ((hasBlock || _initiallyEmpty) &&
+          !hidden &&
+          payments.entries.isEmpty &&
+          !payments.incomplete &&
+          outbox.items.isEmpty)
+        const Column(
+          children: [
+            SizedBox(height: 65),
+            PocketArt(PocketScene.empty, size: 116),
+            SizedBox(height: 2),
+            Text(
+              'No payments yet',
+              style: walletMessageTitle,
+              textAlign: TextAlign.center,
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Bitcoin you send or receive will appear here.',
+              textAlign: TextAlign.center,
+              style: walletMessageDetail,
+            ),
+          ],
+        ),
+      if (!hidden &&
+          !hasBlock &&
+          !_initiallyEmpty &&
+          payments.entries.isEmpty &&
+          outbox.items.isEmpty) ...[
+        const SizedBox(height: 20),
+        const FirstLookup(),
+      ],
+      if (payments.entries.isNotEmpty && !hidden) ...[
+        const SizedBox(height: 19),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: PaymentsHeading(onViewAll: () => go(View.activity)),
+        ),
+        const SizedBox(height: 3),
+        DashboardPayments(
+          justSubmitted: justSubmitted,
+          history: payments,
+          sats: useSats,
+          onPressed: busy ? null : () => go(View.activity),
+        ),
+        if (payments.incomplete)
+          const Text('History incomplete. Spending paused.'),
+      ],
+    ];
+  }
+
+  // Read-only check against the address established at authenticated unlock.
+  // A valid checksum alone cannot establish that a backup is for this wallet.
+  Future<void> verifyWrittenBackup() async {
+    final address = owner;
+    if (page != View.checkBackup ||
+        address == null ||
+        busy ||
+        !backupValid(words))
+      return;
+    // Consume the entry pad immediately. No separate caller copy survives
+    // while the worker runs or if the user leaves during verification.
+    final check = rebuild(words);
+    go(View.checkingBackup);
+    final session = epoch, operation = edit;
+    View outcome;
+    try {
+      final candidate = await check;
+      outcome = candidate == address ? View.backupMatched : View.backupMismatch;
+    } catch (_) {
+      outcome = View.backupError;
+    }
+    if (!valid(session) ||
+        operation != edit ||
+        owner != address ||
+        page != View.checkingBackup)
+      return;
+    go(outcome);
+    if (outcome == View.backupMatched) {
+      feedback(SnugCue.success);
+      unawaited(folio?.recordCheck());
+    }
+    if (outcome == View.backupMismatch) feedback(SnugCue.warning);
+  }
+
+  Widget lostBackupNote() => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xfffff7e7),
+      border: Border.all(color: const Color(0xfff7dfab)),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: const DefaultTextStyle(
+      style: TextStyle(
+        fontFamily: 'DMSans',
+        fontSize: 14,
+        height: 1.48,
+        color: Color(0xff533f21),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: Color(0xff865105),
+                size: 20,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Lost your 24 words?',
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: 1.3,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 10),
+          Text(
+            'Keep this wallet installed. On another trusted device, create a new wallet, write down its 24 words and verify them.',
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Send all your Bitcoin to the new wallet. Wait for confirmation there and check this wallet is empty. Stop using the old address.',
+          ),
+        ],
+      ),
+    ),
+  );
+
+  List<Widget> verificationResult() {
+    final matched = page == View.backupMatched;
+    final mismatch = page == View.backupMismatch;
+    return [
+      const SizedBox(height: 12),
+      card([
+        Center(
+          child: matched
+              ? const PocketArt(PocketScene.success, size: 106)
+              : mismatch
+              ? const PocketArt(PocketScene.warning, size: 96)
+              : const Icon(Icons.refresh_rounded, size: 48, color: Snug.blue),
+        ),
+        const SizedBox(height: 12),
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: Text(
+            matched
+                ? 'Backup verified'
+                : mismatch
+                ? 'Backup doesn’t match'
+                : 'Couldn’t check backup',
+            textAlign: TextAlign.center,
+            style: Snug.title,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          matched
+              ? 'These 24 words restore this wallet. Keep your written backup private and somewhere safe.'
+              : mismatch
+              ? 'These words belong to a different wallet. Check your written backup and the order of the words. Your wallet is unchanged.'
+              : 'The check could not finish. Your wallet is unchanged. Please try again.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, color: Snug.muted, height: 1.5),
+        ),
+        const SizedBox(height: 10),
+        if (matched && folio?.checkNotSaved == true)
+          const Text(
+            'The check date couldn’t be saved on this iPhone.',
+            style: TextStyle(color: Snug.muted),
+            textAlign: TextAlign.center,
+          ),
+        if (!matched) button('Try again', () => go(View.checkBackup)),
+        button('Done', () => go(View.settings), plain: !matched),
+      ]),
+      if (mismatch) ...[const SizedBox(height: 16), lostBackupNote()],
+    ];
+  }
+
+  List<Widget> preferences() => [
+    FolioSettings(
+      store: folio!,
+      options: options,
+      open: openFolio,
+      version: appVersion,
+      onToggle: writingOptions
+          ? null
+          : (mask, value) => changeSetting(mask, value ? mask : 0),
+      onPrivacy: () => go(View.privacy),
+      lock: () => lock(manual: true),
+      remove: beginRemoval,
+    ),
+  ];
+
+  Widget withFolio(Widget scaffold) {
+    final choosing =
+        pickingFee &&
+        page == View.send &&
+        !busy &&
+        owner != null &&
+        !retryingOriginal;
+    final visible =
+        page == View.settings &&
+        sheets.isNotEmpty &&
+        folio != null &&
+        owner != null;
+    final covered = visible || choosing;
+    return SnugFeedback(
+      enabled: options & 8 == 0,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(
+            excluding: covered,
+            child: ExcludeSemantics(
+              excluding: covered,
+              child: IgnorePointer(ignoring: covered, child: scaffold),
+            ),
+          ),
+          if (choosing)
+            FeePicker(
+              selected: speed,
+              quotes: {
+                for (final option in FeeSpeed.values)
+                  option: feePreview(option),
+              },
+              isMax: usingMax || amount.text.isEmpty,
+              pending: feeTable == null,
+              interact: touch,
+              choose: finishPicking,
+            ),
+          if (visible)
+            FolioSheet(
+              key: ValueKey(sheets.last),
+              pane: sheets.last,
+              nested: sheets.length > 1,
+              returning: returningToSheet,
+              store: folio!,
+              open: openFolio,
+              close: closeFolio,
+              options: options,
+              saveTimer: (code) => changeSetting(48, code << 4),
+              verify: () => go(View.checkBackup),
+              privacy: () => go(View.privacy),
+              interact: touch,
+              cue: () => feedback(),
+              address: owner!,
+              email: email,
+              active: (pane, store) =>
+                  mounted &&
+                  page == View.settings &&
+                  folio == store &&
+                  sheets.isNotEmpty &&
+                  sheets.last == pane,
+              version: appVersion,
+              guide: const _RecoveryGuide(key: ValueKey('recovery-guide')),
+              lost: lostBackupNote(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> privacy() => [
+    title('Privacy and support'),
+    card([
+      const Text(publisher, style: Snug.action),
+      if (email.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        SelectableText(
+          email,
+          style: const TextStyle(
+            color: Snug.blue,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+      const SizedBox(height: 12),
+      const Text(
+        'Never share your recovery words or private keys, even with support.',
+        style: TextStyle(fontSize: 14, height: 1.45, color: Snug.muted),
+      ),
+    ]),
+    const SizedBox(height: 16),
+    card([
+      Semantics(
+        header: true,
+        child: const Text(
+          'CoinSnug · Privacy policy',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 19,
+            letterSpacing: -.4,
+          ),
+        ),
+      ),
+      for (final line in terms) ...[
+        const Divider(height: 32),
+        Semantics(header: true, child: Text(line.$1, style: Snug.action)),
+        const SizedBox(height: 8),
+        Text(
+          line.$2,
+          style: const TextStyle(
+            fontSize: 16,
+            height: 1.55,
+            color: Color(0xff394462),
+          ),
+        ),
+      ],
+    ]),
+    const SizedBox(height: 16),
+    SnugSurface(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Column(
+        children: [
+          note(
+            'Wallet limits',
+            'CoinSnug checks your full payment history before sending. A payment can use up to 64 inputs. Fees are shown before approval.',
+            Icons.info_outline_rounded,
+          ),
+          const Divider(height: 1),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Open-source licences', style: Snug.action),
+            trailing: const SnugIcon(SnugGlyph.chevron, size: 21),
+            onTap: () =>
+                showLicensePage(context: context, applicationName: 'CoinSnug'),
+          ),
+        ],
+      ),
+    ),
+  ];
+
+  List<Widget> content(BoxConstraints viewport) {
+    if (page == View.lock) return landing(viewport);
+    if (busy && page == View.home) return dashboard();
+    if (busy) {
+      final label = switch (page) {
+        View.review => 'Checking payment…',
+        View.send => 'Preparing payment…',
+        View.notice => 'Preparing wallet…',
+        View.verify => 'Saving wallet…',
+        View.restore => 'Restoring wallet…',
+        View.finalDelete => 'Confirming deletion…',
+        _ => 'Checking…',
+      };
+      return [
+        RippleWait(
+          label,
+          warn: page == View.review,
+          approval: page == View.review && owner != null && approving != null
+              ? bitcoinText(approving!)
+              : null,
+        ),
+      ];
+    }
+    switch (page) {
+      case View.lock:
+        return landing(viewport);
+      case View.notice:
+        return setupIntro();
+      case View.settings:
+        return preferences();
+      case View.checkBackup:
+        return editor();
+      case View.checkingRemoval:
+      case View.checkingBackup:
+        final label = page == View.checkingRemoval
+            ? 'Checking payments'
+            : 'Checking backup';
+        return [RippleWait('$label…')];
+      case View.backupMatched:
+      case View.backupMismatch:
+      case View.backupError:
+        return verificationResult();
+      case View.privacy:
+        return privacy();
+      case View.remove:
+        return removePage();
+      case View.finalDelete:
+        return confirmRemoval();
+      case View.backup:
+        return [
+          const HaloHeading('Write down all 24 words', 2, 3),
+          const Text(
+            'Copy each number and word onto paper, in order. You’ll confirm three words next. Avoid photos and cloud copies.',
+            style: TextStyle(height: 1.45, color: Snug.muted),
+          ),
+          const SizedBox(height: 16),
+          SnugSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                // Reading and TalkBack order stay the same when type is enlarged.
+                final pairs =
+                    c.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(16) * 16 + 16;
+                final columns = pairs ? 2 : 1;
+                return Column(
+                  children: [
+                    for (int first = 0; first < 24; first += columns) ...[
+                      if (first != 0) const Divider(height: 1),
+                      Row(
+                        children: [
+                          for (int i = first; i < first + columns; i++) ...[
+                            if (i != first) const SizedBox(width: 16),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                ),
+                                child: Text(
+                                  '${i + 1}. ${backupEnglish[words[i]]}',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: Snug.ink,
+                                    height: 1.3,
+                                    fontFeatures: [
+                                      ui.FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 4),
+          HaloNext('Confirm my backup', () {
+            feedback();
+            startChallenge();
+          }),
+        ];
+      case View.verify:
+      case View.restore:
+        return editor();
+      case View.home:
+        return dashboard();
+      case View.receive:
+        return [
+          RippleReceive(address: owner!),
+          KeyedSubtree(
+            key: const ValueKey('copy-action'),
+            child: Settle(
+              enabled: !reduced,
+              travel: 8,
+              duration: Pace.forward,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 12, 2, 0),
+                child: CopyAddressButton(
+                  copy: () async {
+                    final id = epoch;
+                    try {
+                      await Clipboard.setData(ClipboardData(text: owner!));
+                      if (valid(id) && page == View.receive) {
+                        if (message == 'Copy unavailable.')
+                          setState(() => message = '');
+                        return true;
+                      }
+                    } catch (_) {
+                      if (valid(id) && page == View.receive)
+                        setState(() => message = 'Copy unavailable.');
+                    }
+                    return false;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ];
+      case View.scan:
+        return cameraView();
+      case View.send:
+        final live = history != null;
+        final balance = _maskSend
+            ? null
+            : live
+            ? availableSats
+            : displayedBalance;
+        final ready = canPrepare;
+        return [
+          if (retryingOriginal) title('Retry original transaction'),
+          if (retryingOriginal)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                outbox.items[retryId]?.recipient == null
+                    ? 'Enter the original address and BTC amount. Only the same transaction can be submitted.'
+                    : 'Check the saved address and amount. Only the same transaction can be submitted.',
+              ),
+            ),
+
+          ...paymentFields(
+            Text.rich(
+              TextSpan(
+                text: !live && balance != null
+                    ? 'Balance · '
+                    : live && retryingOriginal
+                    ? 'Original inputs · '
+                    : 'Available · ',
+                children: [
+                  TextSpan(
+                    text: balance == null ? '—' : bitcoinText(balance),
+                    style: TextStyle(
+                      color: const Color(0xff3b4c72),
+                      fontFamily: 'SnugFigures',
+                      fontFamilyFallback: const ['DMSans'],
+                      fontWeight: FontWeight.bold,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Snug.muted,
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+            [
+              if (ready &&
+                  !retryingOriginal &&
+                  outbox.items.values.any((p) => !p.accepted))
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 13),
+                  child: Text(
+                    'An earlier payment is still being checked. Only continue for a new payment.',
+                    style: TextStyle(color: Color(0xff795218), height: 1.4),
+                  ),
+                )
+              else if (ready && waitingForChange)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 13),
+                  child: Text(
+                    'Change from your last payment will be available once the network sees it.',
+                    style: TextStyle(color: Color(0xff485877), height: 1.4),
+                  ),
+                ),
+
+              if (!_maskSend &&
+                  ready &&
+                  live &&
+                  !retryingOriginal &&
+                  displayedBalance != balance &&
+                  !waitingForChange &&
+                  !outbox.items.values.any((p) => !p.accepted) &&
+                  !refreshing)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 13),
+                  child: Text(
+                    history!.entries.any(
+                          (tx) =>
+                              tx.coinbase &&
+                              tx.height != null &&
+                              history!.tip.height - tx.height! + 1 < 100,
+                        )
+                        ? 'A mining reward needs more confirmations before you can spend it.'
+                        : 'Available excludes Bitcoin tied up in pending payments.',
+                    style: const TextStyle(color: Snug.muted),
+                  ),
+                ),
+            ],
+          ),
+        ];
+      case View.review:
+        final p = plan!;
+        return [
+          card([
+            const Row(
+              children: [
+                SnugIcon(SnugGlyph.send, size: 18, color: Snug.blue),
+                SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Recipient gets',
+                    style: TextStyle(color: Snug.muted),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              bitcoinText(p.amount),
+              style: const TextStyle(
+                color: Snug.navy,
+                letterSpacing: -.5,
+                fontSize: 29,
+                fontWeight: FontWeight.bold,
+                fontFamily: 'SnugFigures',
+                fontFamilyFallback: ['DMSans'],
+                fontFeatures: [ui.FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 21),
+            const Text(
+              'Bitcoin address',
+              style: TextStyle(color: Color(0xff465572)),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              p.recipient,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                height: 1.5,
+                fontFamily: 'SnugFigures',
+                fontFamilyFallback: ['DMSans'],
+                fontFeatures: [ui.FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 10),
+            const ReceiptLine(),
+            costLine('Network fee', p.fee),
+            costLine('Total to pay', p.amount + p.fee, strong: true),
+          ]),
+          const SizedBox(height: 16),
+          const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 20,
+                color: Color(0xff465572),
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Check every character. Confirming sends Bitcoin. You cannot undo this payment. Review expires in 90 seconds.',
+                  style: TextStyle(height: 1.45, color: Color(0xff3e4e69)),
+                ),
+              ),
+            ],
+          ),
+          if (maximumWarning(p) case final warning?)
+            Padding(padding: const EdgeInsets.only(top: 12), child: warning),
+          if (retryingOriginal) Text('Same transaction ID · ${p.txid}'),
+          if (p.coins.any((c) => outbox.items.containsKey(c.txid)))
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text(
+                'This payment uses change from a pending send. It depends on that payment confirming.',
+              ),
+            ),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 18, 2, 0),
+            child: SilkPaymentButton(
+              label: retryingOriginal
+                  ? 'Submit same transaction'
+                  : 'Confirm and send',
+              action: send,
+            ),
+          ),
+          button('Edit payment', () => go(View.send), plain: true),
+        ];
+      case View.activity:
+        if (hidden)
+          return [
+            title('Activity'),
+            card([
+              note(
+                'Amounts hidden',
+                'Show your balance to see payment details.',
+                Icons.visibility_off_outlined,
+              ),
+              button('Show balance', () => setState(() => hidden = false)),
+            ]),
+          ];
+        // The unlocked timeline has its own lazy sliver body in build().
+        return const [];
+    }
+  }
+
+  Widget pageColumn(BoxConstraints viewport) {
+    final widgets = content(viewport);
+    final footer =
+        widgets.isNotEmpty &&
+            (widgets.last.key == const ValueKey('review-action') ||
+                widgets.last.key == const ValueKey('copy-action'))
+        ? widgets.last
+        : null;
+    final confirmed = message == 'Payment confirmed.';
+    final landingPage = page == View.lock;
+    return Column(
+      mainAxisAlignment: footer != null || landingPage
+          ? MainAxisAlignment.spaceBetween
+          : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (message.isNotEmpty && !confirmed)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: landingPage ? 20 : 0),
+                child: WalletNotice(message),
+              ),
+            ...widgets.take(widgets.length - (footer == null ? 0 : 1)),
+            // A routine confirmation must not move a button or an active field.
+            if (confirmed) WalletNotice(message, confirmed: true),
+          ],
+        ),
+        ?footer,
+        if (landingPage)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              viewport.maxWidth < 360 ? 16 : 20,
+              18,
+              viewport.maxWidth < 360 ? 16 : 20,
+              0,
+            ),
+            child: FadeTransition(
+              opacity: intro.drive(CurveTween(curve: Pace.version)),
+              child: const Text(
+                'Version $appVersion',
+                key: ValueKey('landing-version'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'DMSans',
+                  fontSize: 12.5,
+                  height: 1.28,
+                  fontWeight: FontWeight.w400,
+                  letterSpacing: .12,
+                  color: Color(0xff626e87),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // This wallet has one secure route. Translate only the current view while
+  // previewing Back. Never retain a second tree with a balance or backup in it.
+  final backOffset = ValueNotifier<double>(0);
+  View? backFrom;
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent event) {
+    if (!mounted ||
+        busy ||
+        page == View.lock ||
+        ModalRoute.of(context)?.isCurrent != true)
+      return false;
+    backFrom = page;
+    handleUpdateBackGestureProgress(event);
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent event) {
+    if (!mounted || backFrom != page || reduced || privateEntry) return;
+    backOffset.value =
+        (event.swipeEdge == SwipeEdge.left ? 1 : -1) * event.progress;
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    if (!mounted) return;
+    final previous = backFrom;
+    handleCancelBackGesture();
+    if (previous == page && !busy) back();
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    if (!mounted) return;
+    backFrom = null;
+    backOffset.value = 0;
+  }
+
+  @override
+  Widget build(BuildContext context) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+    child: PopScope(
+      canPop: page == View.lock && !busy && departure == null,
+      onPopInvokedWithResult: (pop, _) {
+        if (!pop) back();
+      },
+      child: LaunchFrame(
+        clock: intro,
+        unlocking: openingWallet && page == View.lock,
+        child: IgnorePointer(
+          ignoring: departure != null,
+          child: ExcludeFocus(
+            excluding: departure != null,
+            child: ExcludeSemantics(
+              excluding: departure != null,
+              child: withFolio(buildScaffold()),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget buildScaffold() => Scaffold(
+    bottomNavigationBar:
+        [View.home, View.activity, View.settings].contains(page)
+        ? Settle(
+            enabled: true,
+            duration: firstVisit ? Pace.unlock : Pace.back,
+            travel: 15,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(
+                  top: BorderSide(color: Color(0xffe2e7f4), width: .8),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x0817317a),
+                    blurRadius: 24,
+                    offset: Offset(0, -4),
+                  ),
+                ],
+              ),
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    child: NavigationBar(
+                      backgroundColor: Colors.transparent,
+                      labelPadding: const EdgeInsets.only(bottom: 12),
+                      animationDuration: reduced ? Duration.zero : Pace.tab,
+                      selectedIndex: [
+                        View.home,
+                        View.activity,
+                        View.settings,
+                      ].indexOf(page),
+                      onDestinationSelected: (i) {
+                        final target = [
+                          View.home,
+                          View.activity,
+                          View.settings,
+                        ][i];
+                        if (!busy && target != page) go(target);
+                      },
+                      destinations: const [
+                        NavigationDestination(
+                          icon: SnugIcon(SnugGlyph.wallet, size: 22.6),
+                          label: 'Wallet',
+                        ),
+                        NavigationDestination(
+                          icon: SnugIcon(SnugGlyph.activity, size: 22.6),
+                          label: 'Activity',
+                        ),
+                        NavigationDestination(
+                          icon: SnugIcon(SnugGlyph.settings, size: 22.6),
+                          label: 'Settings',
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 9,
+                    right: 9,
+                    child: IgnorePointer(
+                      child: AnimatedAlign(
+                        alignment: Alignment(
+                          page == View.home
+                              ? -1
+                              : page == View.activity
+                              ? 0
+                              : 1,
+                          0,
+                        ),
+                        duration: reduced ? Duration.zero : Pace.tab,
+                        curve: Pace.settle,
+                        child: const FractionallySizedBox(
+                          widthFactor: 1 / 3,
+                          child: Center(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Snug.blue,
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(2),
+                                ),
+                              ),
+                              child: SizedBox(width: 38, height: 2.7),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : null,
+    appBar: AppBar(
+      centerTitle:
+          page == View.send || page == View.receive || page == View.review,
+      leadingWidth:
+          page == View.send || page == View.receive || page == View.review
+          ? 64
+          : null,
+      automaticallyImplyLeading: false,
+      leading: page != View.home && page != View.lock
+          ? TweenAnimationBuilder<double>(
+              tween: Tween(begin: reduced || privateEntry ? 1 : 0, end: 1),
+              duration: reduced || privateEntry ? Duration.zero : Pace.detail,
+              curve: const Interval(.22, 1, curve: Curves.easeOut),
+              child: BackButton(onPressed: back),
+              builder: (_, t, button) => Opacity(opacity: t, child: button),
+            )
+          : null,
+      titleSpacing: page != View.home && page != View.lock ? 0 : 20,
+      title: page == View.lock
+          ? null
+          : const {View.send, View.review, View.receive}.contains(page)
+          ? Settle(
+              key: ValueKey(page),
+              enabled: true,
+              travel: 6,
+              duration: Pace.back,
+              child: Semantics(
+                header: true,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    switch (page) {
+                      View.send =>
+                        retryingOriginal ? 'Bitcoin' : 'Send Bitcoin',
+                      View.review => busy ? 'Payment' : 'Review payment',
+                      _ => 'Receive Bitcoin',
+                    },
+                    style: Snug.title.copyWith(
+                      fontSize: 20.5,
+                      letterSpacing: -.62,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : TweenAnimationBuilder<double>(
+              tween: Tween(end: page == View.home ? 0 : 36),
+              duration: reduced || privateEntry ? Duration.zero : Pace.tab,
+              curve: Pace.settle,
+              builder: (_, x, child) => Transform.translate(
+                offset: Offset(x - (page == View.home ? 0 : 36), 0),
+                child: child,
+              ),
+              child: const Image(
+                image: wordmark,
+                width: 136,
+                height: 136 * (395 / 1800),
+                semanticLabel: 'CoinSnug',
+                filterQuality: FilterQuality.medium,
+              ),
+            ),
+      actions: [
+        if (page == View.lock && !busy && (stored != null || statusFailed))
+          FadeTransition(
+            opacity: intro.drive(CurveTween(curve: Pace.shield)),
+            child: IconButton(
+              tooltip: 'Privacy and support',
+              onPressed: () => go(View.privacy),
+              icon: const SnugIcon(SnugGlyph.privacy, size: 23),
+            ),
+          ),
+        if (page == View.home && walletPull != null) pullFeedback(walletPull!),
+        if (owner != null && !removalScreen)
+          IconButton(
+            onPressed: () => lock(manual: true),
+            tooltip: 'Lock',
+            icon: const SnugIcon(SnugGlyph.lock, size: 23),
+          ),
+        const SizedBox(width: 8),
+      ],
+    ),
+    body: PageStorage(
+      bucket: sessionScroll,
+      child: SafeArea(
+        child: Listener(
+          onPointerDown: (_) => touch(),
+          child: ValueListenableBuilder<double>(
+            valueListenable: backOffset,
+            builder: (_, d, child) => AnimatedSlide(
+              offset: Offset(page == backFrom ? d * .075 : 0, 0),
+              duration: reduced || privateEntry || d != 0 || page == View.lock
+                  ? Duration.zero
+                  : Snug.normal,
+              curve: Snug.ease,
+              child: child,
+            ),
+            child: EdgeBack(
+              stationary: page == View.receive,
+              key: ValueKey(page),
+              onBack: canSwipeBack
+                  ? () {
+                      if (canSwipeBack) back();
+                    }
+                  : null,
+              child: ScreenEntrance(
+                kind: arrival,
+                direction: direction,
+                child:
+                    busy &&
+                        const {
+                          View.notice,
+                          View.restore,
+                          View.verify,
+                        }.contains(page)
+                    ? HaloWait(
+                        stage: switch (page) {
+                          View.notice => HaloStage.creating,
+                          View.restore => HaloStage.restoring,
+                          _ => HaloStage.saving,
+                        },
+                      )
+                    : page == View.activity && !busy && !hidden
+                    ? BitcoinResults(
+                        key: activityKey,
+                        notes: notes,
+                        onNotesChanged: updateFlowNotes,
+                        onInteraction: touch,
+                        history: payments,
+                        initiallyEmpty: _initiallyEmpty,
+                        retryable: outbox.items.keys
+                            .where(canReviewOriginal)
+                            .toSet(),
+                        reviewOriginal: (id) =>
+                            go(View.send, retryOriginal: id),
+                        sats: useSats,
+                        refreshing: refreshing && manualRefresh,
+                        refresh: () => sync(manual: true, keepNotice: true),
+                      )
+                    : LayoutBuilder(
+                        builder: (context, space) {
+                          final landingPage = page == View.lock;
+                          final topPadding =
+                              landingPage || page == View.settings
+                              ? 0.0
+                              : page == View.home
+                              ? 13.0
+                              : 12.0;
+                          final sidePadding = landingPage
+                              ? 0.0
+                              : space.maxWidth < 360
+                              ? 16.0
+                              : 20.0;
+                          final bottomPadding = page == View.lock
+                              ? 12.0
+                              : page == View.send || page == View.receive
+                              ? 19.0
+                              : 24.0;
+                          final scroll = SingleChildScrollView(
+                            physics: page == View.home
+                                ? const AlwaysScrollableScrollPhysics()
+                                : null,
+                            key: tab
+                                ? PageStorageKey((
+                                    page,
+                                    page == View.home ? outcomeVisit : 0,
+                                  ))
+                                : ValueKey((page, busy)),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: EdgeInsets.fromLTRB(
+                              sidePadding,
+                              topPadding,
+                              sidePadding,
+                              bottomPadding,
+                            ),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: landingPage ? space.maxWidth : 480,
+                                  minHeight:
+                                      (page == View.lock ||
+                                              ((page == View.send ||
+                                                      page == View.receive) &&
+                                                  !busy)) &&
+                                          space.hasBoundedHeight
+                                      ? (space.maxHeight -
+                                                topPadding -
+                                                bottomPadding)
+                                            .clamp(0.0, double.infinity)
+                                      : 0,
+                                ),
+                                child: pageColumn(space),
+                              ),
+                            ),
+                          );
+                          if (page != View.home) return scroll;
+                          return RefreshIndicator.noSpinner(
+                            onRefresh: pullWallet,
+                            onStatusChange: showWalletPull,
+                            semanticsLabel: 'Refresh balance and payments',
+                            // The indicator's Stack can shrink to a short
+                            // list. Fill the body so the clip and drag
+                            // area both extend to the tab bar.
+                            child: SizedBox.expand(child: scroll),
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Static instructions only. No wallet data or recovery words are needed.
+class _RecoveryGuide extends StatelessWidget {
+  const _RecoveryGuide({super.key});
+
+  static const steps = [
+    'On a trusted device, install a Bitcoin wallet from its official source. Look for BIP39 and Native SegWit (BIP84) support.',
+    'Choose Restore or Import. Enter your 24 words in order and leave the optional BIP39 passphrase blank.',
+    'Select Native SegWit if asked. Let the wallet sync, then check your balance and past payments.',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final large = scaler.scale(14) > 21;
+    final badgeSize = scaler.scale(12) * 1.5 + 3;
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xfff3f6ff),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Snug.mist),
+      ),
+      padding: EdgeInsets.all(large ? 12 : 16),
+      child: DefaultTextStyle(
+        style: const TextStyle(
+          fontFamily: 'DMSans',
+          fontSize: 14,
+          height: 1.45,
+          color: Color(0xff293959),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                'If CoinSnug stops operating',
+                style: Snug.action.copyWith(color: Snug.navy),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Your 24 words let you recover your Bitcoin in another wallet, even without CoinSnug or your original phone.',
+            ),
+            for (var i = 0; i < steps.length; i++) ...[
+              const SizedBox(height: 12),
+              MergeSemantics(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Snug.blue,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox.square(
+                        dimension: badgeSize,
+                        child: Center(
+                          child: Text(
+                            '${i + 1}',
+                            semanticsLabel: 'Step ${i + 1}.',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              height: 1.25,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(steps[i])),
+                  ],
+                ),
+              ),
+            ],
+            const Divider(height: 26, color: Snug.mist),
+            const Text(
+              'Never share your words or enter them on a website. Anyone with them can spend your Bitcoin.',
+              style: TextStyle(color: Snug.navy, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The action is pinned to the trailing edge of the payment list. At large
+/// text sizes the link has a separate line rather than splitting either label.
+class PaymentsHeading extends StatelessWidget {
+  const PaymentsHeading({super.key, required this.onViewAll});
+  final VoidCallback onViewAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final heading = Semantics(
+      header: true,
+      child: const Text(
+        'Payments',
+        style: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.bold,
+          letterSpacing: -.5,
+        ),
+      ),
+    );
+    final link = PressScale(
+      child: TextButton(
+        onPressed: onViewAll,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsetsDirectional.only(start: 12),
+          minimumSize: const Size(48, 48),
+          alignment: AlignmentDirectional.centerEnd,
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'View all',
+              style: TextStyle(fontSize: 14.6, letterSpacing: -.35),
+            ),
+            SizedBox(width: 4),
+            SnugIcon(SnugGlyph.chevron, size: 16),
+          ],
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context);
+        if (box.maxWidth < scale.scale(20) * 5.2 + scale.scale(15) * 3.8 + 46) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading,
+              Align(alignment: AlignmentDirectional.centerEnd, child: link),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: heading),
+            link,
+          ],
+        );
+      },
+    );
+  }
+}

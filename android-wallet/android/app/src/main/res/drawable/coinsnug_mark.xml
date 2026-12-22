@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brand mark in the central 72 dp of an adaptive icon's 108 dp canvas.
+     Keep both paths opaque so Android can also use their alpha as a themed icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group
+        android:translateX="25.13"
+        android:translateY="25.13"
+        android:scaleX="0.4974"
+        android:scaleY="0.4974">
+        <path
+            android:pathData="M44,14.5 A36,36 0,1 0,85.5 56"
+            android:strokeColor="#2545EB"
+            android:strokeWidth="22"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M45,39 A16,16 0,1 0,77 39 A16,16 0,1 0,45 39 Z"
+            android:fillColor="#FFB63F" />
+    </group>
+</vector>

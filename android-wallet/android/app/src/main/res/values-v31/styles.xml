@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="@style/NormalTheme">
+        <item name="android:windowSplashScreenBackground">@color/coinsnug_paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/coinsnug_splash</item>
+    </style>
+</resources>

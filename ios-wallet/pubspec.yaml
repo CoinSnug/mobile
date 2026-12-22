@@ -1,0 +1,35 @@
+name: coinsnug_btc
+description: CoinSnug Bitcoin wallet for iPhone
+publish_to: none
+version: 1.0.46+48
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+dependencies:
+  crypto: 3.0.7
+  pointycastle: 4.0.0
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo-primary.png
+    - assets/OFL.txt
+    - assets/reverse.png
+    - assets/app.png
+    - assets/inlay.png
+    - assets/folio.png
+  fonts:
+    - family: DMSans
+      fonts:
+        - asset: assets/DMSans_400Regular.ttf
+        - asset: assets/DMSans_700Bold.ttf
+          weight: 700
+    # Fixed-width decimal figures derived from the bundled DM Sans under assets/OFL.txt.
+    - family: SnugFigures
+      fonts:
+        - asset: assets/SnugFigures_400Regular.ttf
+        - asset: assets/SnugFigures_700Bold.ttf
+          weight: 700

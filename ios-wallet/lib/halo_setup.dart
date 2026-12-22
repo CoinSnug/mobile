@@ -1,0 +1,383 @@
+import 'package:flutter/material.dart';
+import 'coin_art.dart' show WalletArt;
+import 'engraved_actions.dart' show SilkSurface;
+import 'finish.dart';
+import 'folio_settings.dart' show folioArt;
+import 'motion.dart' show Pace, Settle;
+
+/// Only the heading moves. Word lists and keyboard targets stay still.
+class HaloHeading extends StatelessWidget {
+  const HaloHeading(
+    this.title,
+    this.step,
+    this.total, {
+    super.key,
+    this.cover = false,
+  });
+  final String title;
+  final int step, total;
+  final bool cover;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 360;
+    final tiny = compact && !cover;
+    return Settle(
+      enabled: true,
+      travel: cover ? 14 : 6,
+      duration: const Duration(milliseconds: 455),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: tiny ? 5 : 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                for (int i = 0; i < total; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: i + 1 == step
+                            ? Snug.blue
+                            : i < step
+                            ? const Color(0xff849fff)
+                            : const Color(0xffdce3f6),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: SizedBox(width: i + 1 == step ? 16 : 6, height: 6),
+                    ),
+                  ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    'Step $step of $total',
+                    style: Snug.action.copyWith(
+                      fontSize: 12.5,
+                      letterSpacing: .05,
+                      color: Snug.blue,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: tiny ? 3 : 7),
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: Snug.title.copyWith(
+                  fontSize: compact ? 24 : 27,
+                  letterSpacing: -.97,
+                  height: 1.12,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The same engraved sleeve from Settings travels through the setup flow.
+class HaloIntro extends StatelessWidget {
+  const HaloIntro({super.key, required this.restoring});
+  final bool restoring;
+
+  @override
+  Widget build(BuildContext context) {
+    final large = MediaQuery.textScalerOf(context).scale(16) > 20;
+    final compact = MediaQuery.sizeOf(context).width < 360;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            if (!large)
+              Positioned(
+                bottom: -7,
+                left: -20,
+                right: -20,
+                height: 81,
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (r) => const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.transparent,
+                      Colors.transparent,
+                      Color(0xc0ffffff),
+                      Color(0xefffffff),
+                    ],
+                    stops: [0, .31, .71, 1],
+                  ).createShader(r),
+                  child: const FittedBox(
+                    fit: BoxFit.fill,
+                    child: SizedBox(
+                      width: 393,
+                      height: 141,
+                      child: WalletArt(unlocked: false),
+                    ),
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: HaloHeading(
+                    restoring ? 'Restore your wallet' : 'Back up your wallet',
+                    1,
+                    restoring ? 2 : 3,
+                    cover: true,
+                  ),
+                ),
+                if (!large)
+                  Settle(
+                    enabled: true,
+                    travel: 18,
+                    duration: const Duration(milliseconds: 615),
+                    child: SizedBox.square(
+                      dimension: compact ? 98 : 117,
+                      child: const Image(
+                        image: folioArt,
+                        fit: BoxFit.contain,
+                        excludeFromSemantics: true,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Settle(
+          enabled: true,
+          travel: 10,
+          duration: const Duration(milliseconds: 520),
+          child: SnugSurface(
+            radius: 24,
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 13 : 16,
+              vertical: 3,
+            ),
+            child: Column(
+              children: [
+                _Guidance(
+                  icon: const Icon(
+                    Icons.edit_note_rounded,
+                    size: 23,
+                    color: Snug.blue,
+                  ),
+                  heading: restoring
+                      ? 'Find your backup'
+                      : 'Have a pen and paper ready',
+                  detail: restoring
+                      ? 'Enter your 24 CoinSnug recovery words in the order you wrote them down.'
+                      : 'Write down all 24 words in order. You’ll confirm three words chosen at random.',
+                ),
+                const Divider(height: 1),
+                const _Guidance(
+                  icon: SnugIcon(SnugGlyph.privacy, size: 20, color: Snug.blue),
+                  heading: 'Keep your words private',
+                  detail:
+                      'Anyone with these words can spend your Bitcoin. Never share them or take a screenshot. You’ll need them if you remove your iPhone passcode.',
+                ),
+                const Divider(height: 1),
+                const _Guidance(
+                  icon: Icon(Icons.public_rounded, size: 20, color: Snug.blue),
+                  heading: 'Automatic balance updates',
+                  detail:
+                      'For balance checks, Blockstream and mempool.space receive your public address and IP address. Blockstream broadcasts your signed payments.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Guidance extends StatelessWidget {
+  const _Guidance({
+    required this.icon,
+    required this.heading,
+    required this.detail,
+  });
+  final Widget icon;
+  final String heading, detail;
+  @override
+  Widget build(BuildContext context) {
+    final large = MediaQuery.textScalerOf(context).scale(16) > 21;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 13),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!large) ...[
+            ExcludeSemantics(
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xfff1f5ff), Color(0xffe5ecff)],
+                  ),
+                ),
+                child: Center(child: icon),
+              ),
+            ),
+            const SizedBox(width: 11),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  heading,
+                  style: Snug.action.copyWith(
+                    fontSize: 15.7,
+                    letterSpacing: -.4,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  detail,
+                  style: const TextStyle(
+                    fontSize: 14.1,
+                    height: 1.39,
+                    color: Snug.muted,
+                    letterSpacing: -.14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HaloNext extends StatelessWidget {
+  const HaloNext(this.label, this.tap, {super.key, this.finish = false});
+  final String label;
+  final VoidCallback? tap;
+  final bool finish;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(1, 15, 1, 6),
+    child: PressScale(
+      enabled: tap != null,
+      child: AnimatedOpacity(
+        opacity: tap == null ? .53 : 1,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : Snug.normal,
+        child: CustomPaint(
+          painter: const SilkSurface(),
+          child: FilledButton(
+            onPressed: tap,
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              disabledBackgroundColor: Colors.transparent,
+              disabledForegroundColor: Colors.white,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 55),
+              shape: const StadiumBorder(),
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: Snug.action.copyWith(fontSize: 16.6),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (finish)
+                  const SnugIcon(SnugGlyph.check, size: 20, color: Colors.white)
+                else
+                  const Icon(Icons.arrow_forward_rounded, size: 20),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Animate counts only, never the words, suggestions or a previous frame.
+class HaloCount extends StatelessWidget {
+  const HaloCount(this.entered, this.total, {super.key});
+  final int entered, total;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Words entered, $entered of $total',
+    child: TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: entered.toDouble()),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 265),
+      curve: Pace.settle,
+      builder: (_, v, _) => CustomPaint(
+        painter: _Rail(v, total),
+        size: const Size(double.infinity, 8),
+      ),
+    ),
+  );
+}
+
+class _Rail extends CustomPainter {
+  const _Rail(this.progress, this.total);
+  final double progress;
+  final int total;
+  @override
+  void paint(Canvas c, Size s) {
+    final gap = total == 3 ? 5.0 : 1.6;
+    final pitch = (s.width + gap) / total;
+    final width = pitch - gap;
+    if (width <= 0) return;
+    final track = Paint()..color = const Color(0xffdbe3f7);
+    final done = Paint()..color = Snug.blue;
+    for (int i = 0; i < total; i++) {
+      final p = (progress - i).clamp(0.0, 1.0);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(i * pitch, 1, width, 6),
+        const Radius.circular(3),
+      );
+      c.drawRRect(rect, track);
+      if (p > 0) {
+        c.save();
+        c.clipRect(Rect.fromLTWH(i * pitch, 0, width * p, s.height));
+        c.drawRRect(rect, done);
+        c.restore();
+      }
+    }
+    if (progress > 0 && progress < total) {
+      final x = (progress * pitch - gap * .5).clamp(
+        3.0,
+        s.width < 6 ? 3.0 : s.width - 3,
+      );
+      c.drawCircle(Offset(x, 4), 4.6, Paint()..color = Snug.paper);
+      c.drawCircle(Offset(x, 4), 3.2, Paint()..color = Snug.gold);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rail old) =>
+      progress != old.progress || total != old.total;
+}

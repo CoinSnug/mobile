@@ -1,0 +1,493 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'coin_art.dart' show WalletArt;
+import 'finish.dart';
+import 'qr.dart';
+
+const _secondary = Color(0xff455679);
+const _figure = TextStyle(
+  fontFamily: 'SnugFigures',
+  fontFamilyFallback: ['DMSans'],
+  fontFeatures: [FontFeature.tabularFigures()],
+  fontWeight: FontWeight.bold,
+  letterSpacing: -.19,
+  color: Snug.ink,
+);
+
+/// Reuse the dashboard's artwork at its native proportions. The crest follows
+/// the bottom of the content, including when a label needs another line.
+class RippleBand extends StatelessWidget {
+  const RippleBand({super.key, required this.child, this.extension = 16});
+  final Widget child;
+  final double extension;
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: -inset,
+          right: -inset,
+          top: -12,
+          bottom: -extension,
+          child: const WalletArt(unlocked: true),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+double _measure(String text, TextStyle style, TextScaler scale) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: scale,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+/// Size the editable number itself. The real iOS selection handles and caret
+/// stay in the same coordinate system as the text, even on a long Max amount.
+class RippleAmount extends StatelessWidget {
+  const RippleAmount({
+    super.key,
+    required this.controller,
+    required this.focus,
+    required this.onChanged,
+    required this.onMaximum,
+    required this.selected,
+    required this.waiting,
+    required this.balance,
+    this.onShowBalance,
+  });
+  final TextEditingController controller;
+  final FocusNode focus;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onMaximum, onShowBalance;
+  final bool selected, waiting;
+  final Widget balance;
+
+  Widget _max(BuildContext context) {
+    final motion = !MediaQuery.disableAnimationsOf(context);
+    return PressScale(
+      enabled: onMaximum != null,
+      child: Semantics(
+        selected: selected,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(59, 35),
+            foregroundColor: selected ? Colors.white : Snug.blue,
+            backgroundColor: selected ? Snug.blue : const Color(0xffedf2ff),
+            disabledForegroundColor: const Color(0xff61708a),
+            disabledBackgroundColor: const Color(0xffe5eafa),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            textStyle: Snug.action.copyWith(fontSize: 14.6),
+            shape: const StadiumBorder(),
+            animationDuration: motion ? Snug.normal : Duration.zero,
+          ),
+          onPressed: onMaximum,
+          child: const Text('Max'),
+        ),
+      ),
+    );
+  }
+
+  Widget _editor(BuildContext context, double available) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final hint = waiting ? '—' : '0.00';
+    final value = controller.text;
+    final display = value.isEmpty ? hint : value;
+    final digits = _figure.copyWith(
+      fontSize: 45.5,
+      height: 1.12,
+      letterSpacing: -2.05,
+    );
+    final unit = Snug.action.copyWith(
+      fontSize: 22.3,
+      height: 1.12,
+      letterSpacing: -.95,
+      color: const Color(0xff3b4c72),
+    );
+    // Measure at most the first 24 characters. Longer, invalid pastes remain
+    // scrollable and are rejected by the unchanged payment validator.
+    final sample = display.length > 24 ? display.substring(0, 24) : display;
+    final operand = _measure(sample, digits, scaler);
+    final currency = _measure('BTC', unit, scaler);
+    final factor = math.min(1.0, (available - 15) / (operand + currency));
+    var size = (scaler.scale(45.5) * factor).clamp(15.5, 83.0);
+    final suffix = unit.copyWith(
+      fontSize: math.max(13.0, size * .49),
+      letterSpacing: -size * .024,
+    );
+    const none = TextScaler.noScaling;
+    final cap = math.max(48.0, available - _measure('BTC', suffix, none) - 6);
+    TextStyle digitsAt(double value) =>
+        digits.copyWith(fontSize: value, letterSpacing: -value * .045);
+    // For large balances the unit reaches its minimum first. Reserve room
+    // for it and the platform caret before measuring the final editable run.
+    final trial = _measure(sample, digitsAt(size), none);
+    if (trial + 8 > cap) size = math.max(15.5, size * (cap - 9) / trial);
+    final style = digitsAt(size);
+    final fieldWidth = (_measure(sample, style, none) + 8).clamp(48.0, cap);
+
+    final height = scaler.scale(59).clamp(59.0, 101.0);
+    // Font sizes above already incorporate Dynamic Type. Use a single
+    // explicit scale for the editable runs and the currency baseline.
+    return MediaQuery.withNoTextScaling(
+      child: SizedBox(
+        height: height,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: focus.requestFocus,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: fieldWidth,
+                child: Semantics(
+                  label: 'Amount in BTC',
+                  child: TextField(
+                    key: const ValueKey('ripple-amount'),
+                    controller: controller,
+                    focusNode: focus,
+                    maxLines: null,
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textInputAction: TextInputAction.done,
+                    scrollPadding: const EdgeInsets.only(bottom: 110),
+                    style: style,
+                    textAlign: TextAlign.center,
+                    textAlignVertical: TextAlignVertical.center,
+                    cursorHeight: size * .85,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onChanged: onChanged,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      constraints: const BoxConstraints(minHeight: 50),
+                      contentPadding: EdgeInsets.zero,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      border: InputBorder.none,
+                      filled: false,
+                      hintStyle: style.copyWith(color: const Color(0xff7888a4)),
+                      hintText: hint,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Padding(
+                padding: EdgeInsets.only(top: size * .37),
+                child: ExcludeSemantics(child: Text('BTC', style: suffix)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context);
+    return RippleBand(
+      extension: 0,
+      child: Column(
+        children: [
+          const SizedBox(height: 7),
+          const ExcludeSemantics(
+            child: Text(
+              'Amount',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 15.4,
+                height: 1.3,
+                letterSpacing: -.25,
+                color: Color(0xff3b4c72),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          LayoutBuilder(
+            builder: (context, box) {
+              final stacked = scale.scale(15) > 19.5 || box.maxWidth < 255;
+              final inset = stacked
+                  ? 0.0
+                  : math.max(71.0, scale.scale(14.6) * 2.55 + 38);
+              // Free the left margin for long amounts before reducing type.
+              final regularWidth = box.maxWidth - 2 * inset;
+              final extra = stacked
+                  ? 0.0
+                  : (185 -
+                            regularWidth +
+                            (controller.text.length - 10).clamp(0, 9) * 9)
+                        .clamp(0.0, inset);
+              final editor = Padding(
+                padding: EdgeInsets.only(right: extra),
+                child: _editor(context, regularWidth + extra),
+              );
+              if (stacked) return Column(children: [editor, _max(context)]);
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  editor,
+                  Positioned(right: 4, child: _max(context)),
+                ],
+              );
+            },
+          ),
+          if (onShowBalance != null) ...[
+            TextButton.icon(
+              onPressed: onShowBalance,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                textStyle: Snug.action.copyWith(fontSize: 14),
+                foregroundColor: Snug.blue,
+              ),
+              icon: const SnugIcon(
+                SnugGlyph.hidden,
+                size: 17,
+                color: Snug.blue,
+              ),
+              label: const Text('Show balance'),
+            ),
+            // Keep the crest stationary across the 48-point reveal target
+            // and the standard one-line balance underneath the editor.
+            SizedBox(height: 9 + scale.scale(14) * 1.4 + 103 - 48),
+          ] else ...[
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const SnugIcon(SnugGlyph.wallet, size: 17, color: Snug.blue),
+                const SizedBox(width: 7),
+                Flexible(child: balance),
+              ],
+            ),
+            const SizedBox(height: 103),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class RippleReceive extends StatelessWidget {
+  const RippleReceive({super.key, required this.address});
+  final String address;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final compact = MediaQuery.sizeOf(context).height < 750;
+    final scale = MediaQuery.textScalerOf(context);
+    final style = _figure.copyWith(fontSize: 17.6, height: 1.42);
+    // Set a balanced wrap width without inserting whitespace or extra
+    // characters in the address or its accessibility label.
+    final middle = address.length ~/ 2;
+    final wrap =
+        math
+            .max(
+              _measure(address.substring(0, middle), style, scale),
+              _measure(address.substring(middle), style, scale),
+            )
+            .ceilToDouble() +
+        1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RippleBand(
+          extension: 41,
+          child: Column(
+            children: [
+              const SizedBox(height: 7),
+              const _Caption(
+                'Only send Bitcoin over the Bitcoin network.',
+                SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
+              ),
+              SizedBox(height: compact ? 18 : 30),
+              LayoutBuilder(
+                builder: (_, box) {
+                  final limit = math.min(
+                    box.maxWidth - 20,
+                    compact ? 235.0 : 260.0,
+                  );
+                  final physical = (limit * dpr / AddressQR.size).floor();
+                  final edge = physical * AddressQR.size / dpr;
+                  return Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(
+                          color: const Color(0xffe2e9f9),
+                          width: .8,
+                        ),
+                        borderRadius: BorderRadius.circular(22),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x2116388b),
+                            offset: Offset(0, 8),
+                            blurRadius: 31,
+                            spreadRadius: -2,
+                          ),
+                          BoxShadow(
+                            color: Color(0x1222479b),
+                            offset: Offset(0, 2),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(9),
+                        child: Semantics(
+                          image: true,
+                          label: 'Bitcoin address QR code',
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              size: Size.square(edge),
+                              painter: AddressPainter(address),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: compact ? 39 : 52),
+        const Text(
+          'Your Bitcoin address',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 16.8,
+            height: 1.32,
+            letterSpacing: -.4,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: SizedBox(
+            width: wrap,
+            child: Text(
+              address,
+              style: style,
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+        ),
+        SizedBox(height: compact ? 19 : 37),
+        const _Caption(
+          'This address remains valid permanently.',
+          Icon(Icons.all_inclusive_rounded, color: Snug.blue, size: 21),
+        ),
+        const SizedBox(height: 19),
+      ],
+    );
+  }
+}
+
+class _Caption extends StatelessWidget {
+  const _Caption(this.text, this.icon);
+  final String text;
+  final Widget icon;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      ExcludeSemantics(child: icon),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 13.7,
+            height: 1.46,
+            color: _secondary,
+            letterSpacing: -.15,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// A single live destination while the current task runs. Never retain the
+/// address form, the review or the backup editor beneath a progress overlay.
+class RippleWait extends StatelessWidget {
+  const RippleWait(this.label, {super.key, this.approval, this.warn = false});
+  final String label;
+  final String? approval;
+  final bool warn;
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return RippleBand(
+      extension: 0,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height * .15).clamp(
+              40.0,
+              155.0,
+            ),
+          ),
+          SnugLoader(size: 54, label: label),
+          const SizedBox(height: 20),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: reduce ? 1 : 0, end: 1),
+            duration: reduce
+                ? Duration.zero
+                : const Duration(milliseconds: 360),
+            curve: const Cubic(.22, .74, .2, 1),
+            child: ExcludeSemantics(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: Snug.title.copyWith(fontSize: 21, letterSpacing: -.62),
+              ),
+            ),
+            builder: (_, t, child) => Transform.translate(
+              offset: Offset(0, 5 * (1 - t)),
+              child: Opacity(opacity: .8 + .2 * t, child: child),
+            ),
+          ),
+          if (approval != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              approval!,
+              textAlign: TextAlign.center,
+              style: _figure.copyWith(fontSize: 28, letterSpacing: -.5),
+            ),
+          ],
+          if (warn)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text(
+                'If interrupted, check the wallet before sending again.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Snug.muted),
+              ),
+            ),
+          const SizedBox(height: 120),
+        ],
+      ),
+    );
+  }
+}

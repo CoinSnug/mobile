@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keep the same paper colour as Flutter, including in system dark mode.
+         Inherit the normal API-specific launch theme in both appearances. -->
+    <color name="coinsnug_paper">#F8F9FD</color>
+</resources>

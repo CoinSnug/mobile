@@ -1,0 +1,108 @@
+import 'package:coinsnug_btc/coin_art.dart' as art;
+import 'package:coinsnug_btc/engraved_actions.dart' show EngravedActionButton;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'motion122_test.dart' show MotionFixture;
+
+// These are layout and hit-testing checks only. No button is activated.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    for (final family in ['DMSans', 'SnugFigures']) {
+      await (FontLoader(family)
+            ..addFont(rootBundle.load('assets/${family}_400Regular.ttf'))
+            ..addFont(rootBundle.load('assets/${family}_700Bold.ttf')))
+          .load();
+    }
+    await (FontLoader(
+      'MaterialIcons',
+    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
+  });
+
+  const locked = ['Unlock wallet', 'Delete wallet'];
+  const welcome = ['Create wallet', 'Restore wallet'];
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  for (final empty in [false, true]) {
+    for (final (width, height, top, bottom) in const [
+      (393.0, 852.0, 59.0, 34.0),
+      (320.0, 568.0, 20.0, 0.0),
+    ]) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          '${empty ? "Welcome" : "Locked"} buttons ${width}x$height at ${scale}x text',
+          (t) async {
+            final fixture = MotionFixture();
+            t.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+            await fixture.start(t, empty: empty);
+            final pad = FakeViewPadding(top: top * 2, bottom: bottom * 2);
+            t.view
+              ..physicalSize = Size(width * 2, height * 2)
+              ..padding = pad
+              ..viewPadding = pad;
+            await t.pumpAndSettle();
+            expect(t.takeException(), isNull);
+
+            final actions = find.byType(EngravedActionButton);
+            expect(actions, findsNWidgets(2));
+            for (final label in empty ? locked : welcome) {
+              expect(find.text(label), findsNothing);
+            }
+            final labels = empty ? welcome : locked;
+            final buttons = <Finder>[];
+            for (final label in labels) {
+              final text = find.text(label);
+              expect(text, findsOneWidget);
+              final button = find.ancestor(of: text, matching: actions);
+              expect(button, findsOneWidget);
+              buttons.add(button);
+            }
+            final first = t.getRect(buttons.first);
+            final second = t.getRect(buttons.last);
+            expect(
+              first.top,
+              greaterThanOrEqualTo(
+                t.getBottomLeft(find.byType(art.WelcomeArt)).dy - .01,
+              ),
+            );
+            expect(second.top, greaterThanOrEqualTo(first.bottom));
+
+            for (var i = 0; i < labels.length; i++) {
+              final button = buttons[i];
+              final text = find.text(labels[i]);
+              if (scale > 1) {
+                await t.ensureVisible(button);
+                await t.pumpAndSettle();
+              }
+              expect(button.hitTestable(), findsOneWidget);
+              expect(text.hitTestable(), findsOneWidget);
+              final rect = t.getRect(button);
+              expect(rect.width, greaterThanOrEqualTo(44));
+              expect(rect.height, greaterThanOrEqualTo(44));
+              expect(rect.left, greaterThanOrEqualTo(0));
+              expect(rect.right, lessThanOrEqualTo(width));
+              expect(rect.top, greaterThanOrEqualTo(top - .01));
+              expect(rect.bottom, lessThanOrEqualTo(height - bottom + .01));
+              final paragraph = t.renderObject<RenderParagraph>(text);
+              expect(paragraph.didExceedMaxLines, isFalse);
+              final labelBounds = t.getRect(text);
+              expect(rect.inflate(.01).contains(labelBounds.topLeft), isTrue);
+              expect(
+                rect.inflate(.01).contains(labelBounds.bottomRight),
+                isTrue,
+              );
+              expect(t.takeException(), isNull);
+            }
+            expect(fixture.calls, ['checkStorage', 'statusBTC']);
+            expect(fixture.service.events, isEmpty);
+            await t.pumpWidget(const SizedBox.shrink());
+          },
+          variant: ios,
+        );
+      }
+    }
+  }
+}

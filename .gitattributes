@@ -1,0 +1,5 @@
+# Preserve the bytes of the reviewed snapshot on every OS.
+* -text
+*.jar binary
+*.png binary
+*.ttf binary
