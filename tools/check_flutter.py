@@ -84,14 +84,16 @@ def main():
         check(total == {'android-wallet':591,'ios-wallet':588}[name], 'Unexpected test count')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
-            with tempfile.TemporaryDirectory(prefix='cs-local-', dir=app) as folder:
-                report = Path(folder) / 'review.json'
-                suite = Path('test/connection_test.dart')
-                run('test', '--no-pub', '--concurrency=1', '-r', 'expanded',
-                    '--dart-define=COINSNUG_LOCAL_REVIEW=true',
-                    '--file-reporter=json:' + report.relative_to(app).as_posix(),
-                    suite.as_posix())
-                check(completed(report, [suite]) == 20, 'Incomplete local connection checks')
+            suite = Path('test/connection_test.dart')
+            for channel in ('COINSNUG_LOCAL_REVIEW', 'COINSNUG_DIRECT_APK'):
+                with tempfile.TemporaryDirectory(prefix='cs-channel-', dir=app) as folder:
+                    report = Path(folder) / 'connection.json'
+                    run('test', '--no-pub', '--concurrency=1', '-r', 'expanded',
+                        f'--dart-define={channel}=true',
+                        '--file-reporter=json:' + report.relative_to(app).as_posix(),
+                        suite.as_posix())
+                    check(completed(report, [suite]) == 20, f'Incomplete {channel} checks')
+                    print(channel, '20 connection tests passed.', flush=True)
         run('build','bundle','--no-pub')
         for src in (ROOT/name/'assets').iterdir():
             if src.is_file():

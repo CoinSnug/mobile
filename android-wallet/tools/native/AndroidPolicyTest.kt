@@ -6,9 +6,9 @@ private val address = "bc1qp8eaefs2twc9y5fagtc2d3jm7vtk4u76yudl2k"
 
 private fun testStorePolicy() {
     fun local(enabled: Boolean = true, minimum: Int = 0, installer: String? = null,
-              initiator: String? = null, unspecified: Boolean = true,
+              initiator: String? = null, source: UpdatePolicy.Source = UpdatePolicy.Source.UNSPECIFIED,
               owner: String? = null, system: Boolean = false) =
-        UpdatePolicy.localReview(enabled, minimum, installer, initiator, unspecified, owner, system)
+        UpdatePolicy.localReview(enabled, minimum, installer, initiator, source, owner, system)
     check(local())
     check(local(installer = "com.android.shell", initiator = "com.android.shell"))
     check(local(initiator = "com.android.shell"))
@@ -21,12 +21,42 @@ private fun testStorePolicy() {
         check(!local(initiator = name))
         check(!local(owner = name))
     }
-    check(!local(unspecified = false))
+    // Plain adb install -r on Android 16 can record no installer,
+    // com.android.shell as initiator and PACKAGE_SOURCE_OTHER.
+    val other = UpdatePolicy.Source.OTHER
+    val shell = "com.android.shell"
+    check(local(initiator = shell, source = other))
+    check(local(installer = shell, initiator = shell, source = other))
+    check(!local(source = other))
+    check(!local(installer = shell, source = other))
+    check(!local(initiator = shell, source = UpdatePolicy.Source.EXTERNAL))
+    check(!local(source = UpdatePolicy.Source.EXTERNAL))
+    check(!local(enabled = false, initiator = shell, source = other))
+    check(!local(minimum = 53, initiator = shell, source = other))
+    check(!local(minimum = 54, initiator = shell, source = other))
+    check(!local(initiator = shell, source = other, system = true))
+    for (name in listOf(UpdatePolicy.STORE, "com.android.packageinstaller", "com.example.store", "")) {
+        check(!local(initiator = name, source = other))
+        check(!local(installer = name, initiator = shell, source = other))
+        check(!local(initiator = shell, source = other, owner = name))
+    }
     check(!local(system = true))
 
     check(UpdatePolicy.PACKAGE == "com.coinsnug.wallet.bitcoin")
     check(UpdatePolicy.URL == "https://play.google.com/store/apps/details?id=com.coinsnug.wallet.bitcoin")
     check(UpdatePolicy.STORE == "com.android.vending")
+    val prefix = "coinsnug-android-direct-v1 com.coinsnug.wallet.bitcoin "
+    fun direct(record: String) = UpdatePolicy.directMinimum(record.toByteArray())
+    check(direct(prefix + "53\n") == 53)
+    check(direct(prefix + "54\n") == 54)
+    for (bad in listOf("", " ", "-1", "+53", "0", "053", "54.0", "53\n54",
+            "2147483648", "2100000001", "play", "53 ", "53\r", "5".repeat(100))) {
+        check(runCatching { direct(prefix + bad + "\n") }.isFailure)
+    }
+    for (bad in listOf(prefix + "53", "<html>53</html>\n", prefix + "53\n\n",
+            prefix.replace("bitcoin", "other") + "53\n", prefix + "53\nhttps://example.org")) {
+        check(runCatching { direct(bad) }.isFailure)
+    }
     val name = UpdatePolicy.PACKAGE
     check(UpdatePolicy.playMinimum(5, 0, name, null) == 5)
     check(UpdatePolicy.playMinimum(5, 0, name, 7) == 7)

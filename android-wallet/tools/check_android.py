@@ -1,4 +1,4 @@
-"""CoinSnug 12.5.3 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.5.4 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,12 +36,12 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.49+52", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.50+53", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
          "1bc79e03c9e5a5cec6c7802afe68110ff97fc61094fe815625bc4353ea93d954", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.49';" in main, "App label mismatch")
+    need("const String appVersion = '1.0.50';" in main, "App label mismatch")
     for name in ("lib/live.dart", "lib/bitcoin_reader.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
@@ -58,9 +58,34 @@ def check():
          and [x.attrib for x in config.iter("certificates")] == [{"src":"system"}], "Incorrect TLS policy")
     gradle = contents("android/app/build.gradle.kts")
     for value in ('applicationId = "com.coinsnug.wallet.bitcoin"', 'minSdk = 30', 'isDebuggable = false',
-                  'com.google.android.play:app-update:2.1.0', 'COINSNUG_LOCAL_REVIEW=true',
+                  'com.google.android.play:app-update:2.1.0', 'coinSnugFlag("COINSNUG_LOCAL_REVIEW")',
+                  'coinSnugFlag("COINSNUG_DIRECT_APK")', 'require(!(localReview && directApk))',
+                  '"COINSNUG_DIRECT_APK", directApk.toString()', 'CS_DIRECT_CERT_SHA256',
+                  'manifestPlaceholders["coinSnugChannel"]', 'if (localReview || directApk)',
+                  'manifest.srcFile("src/localReview/AndroidManifest.xml")',
                   '"COINSNUG_LOCAL_REVIEW", localReview.toString()', 'assembleRelease'):
         need(value in gradle, "Check Android build configuration for " + value)
+    channel = [node.get(android+'value') for node in app.findall('meta-data')
+               if node.get(android+'name')=='com.coinsnug.wallet.CHANNEL']
+    need(channel == ['${coinSnugChannel}'], 'Unexpected Android channel configuration')
+    usb = ET.fromstring(contents("android/app/src/localReview/AndroidManifest.xml"))
+    need([p.get(android+'name') for p in usb.findall('queries/package')] == ['com.android.shell'],
+         'Missing private USB visibility query')
+    for flag in ('COINSNUG_LOCAL_REVIEW', 'COINSNUG_DIRECT_APK'):
+        need("bool.fromEnvironment('"+flag+"')" in main, "Missing Dart channel flag "+flag)
+    native = base+"kotlin/com/coinsnug/wallet/"
+    updates = contents(native+"DirectUpdates.kt")
+    for value in ('https://coinsnug.com/api/android/version', 'conn.instanceFollowRedirects = false',
+                  'BuildConfig.CS_DIRECT_CERT_SHA256', 'PackageManager.GET_SIGNING_CERTIFICATES',
+                  'UpdatePolicy.directMinimum(', 'conn.responseCode == 200'):
+        need(value in updates, "Direct version check differs at "+value)
+    need(not any(k in updates for k in ('setSSLSocketFactory','setHostnameVerifier',
+                                       'setDefaultSSLSocketFactory','setDefaultHostnameVerifier')),
+         'Review TLS policy in direct update check')
+    policy = contents(native+"PlayUpdates.kt")
+    need('PackageInstaller.PACKAGE_SOURCE_OTHER -> UpdatePolicy.Source.OTHER' in policy
+         and 'DirectUpdates.check(app, installed)' in policy and 'if (updateRequired) return StoreStatus.REQUIRED' in policy,
+         'Review channel and version checks')
     wrapper = ROOT / "android/gradle/wrapper/gradle-wrapper.jar"
     if wrapper.exists():
         need(hashlib.sha256(wrapper.read_bytes()).hexdigest() == WRAPPER, "Unexpected Gradle bootstrap")
@@ -69,7 +94,7 @@ def check():
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
     need(len(list((ROOT / "test").glob("*_test.dart"))) == 66, "Incomplete test tree")
-    print("Android source checks passed for CoinSnug 1.0.49 (52).")
+    print("Android source checks passed for CoinSnug 1.0.50 (53).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

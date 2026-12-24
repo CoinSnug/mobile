@@ -35,6 +35,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <meta-data android:name="com.coinsnug.wallet.CHANNEL" android:value="${coinSnugChannel}" />
         <meta-data android:name="flutterEmbedding" android:value="2" />
         <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
     </application>

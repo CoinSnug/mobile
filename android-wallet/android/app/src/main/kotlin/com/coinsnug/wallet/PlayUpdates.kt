@@ -65,13 +65,17 @@ internal class PlayUpdates(
                     main.post { complete(lookup, status) }
                 }
             }
-            "allowUnlisted" -> reply.success(BuildConfig.COINSNUG_LOCAL_REVIEW &&
+            "allowUnlisted" -> reply.success(!BuildConfig.COINSNUG_DIRECT_APK && BuildConfig.COINSNUG_LOCAL_REVIEW &&
                 Floor.minimum == 0 && visit.store.allowUnlisted(SystemClock.elapsedRealtime()))
             "openUpdate" -> {
                 val opened = visit.store.needsUpdate() && updateRequired &&
                     activity.hasWindowFocus() && try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.URL))
-                            .setPackage(UpdatePolicy.STORE))
+                        val intent = if (BuildConfig.COINSNUG_DIRECT_APK)
+                            Intent(Intent.ACTION_VIEW, Uri.parse(DirectUpdates.DOWNLOAD))
+                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                        else Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.URL))
+                            .setPackage(UpdatePolicy.STORE)
+                        activity.startActivity(intent)
                         true
                     } catch (_: RuntimeException) { false }
                 reply.success(opened)
@@ -98,9 +102,9 @@ internal class PlayUpdates(
         val updateRequired get() = Floor.minimum > BuildConfig.VERSION_CODE
     }
 
-    /** The only persisted value is the highest version code Play confirmed.
-     * No grant is cached. A successful check of the current build also ends
-     * eligibility for future local-review exceptions on this installation. */
+    /** Both distribution channels honour the existing monotonic version floor.
+     * Keep the filename for upgrades. No network grant is cached. A successful
+     * distribution check ends eligibility for private USB review on this install. */
     private object Floor : SampleStorage("play-minimum.v1", 4) {
         @Volatile var minimum = 0
             private set
@@ -123,7 +127,12 @@ internal class PlayUpdates(
             val flags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
             return UpdatePolicy.localReview(BuildConfig.COINSNUG_LOCAL_REVIEW, minimum,
                 source.installingPackageName, source.initiatingPackageName,
-                Build.VERSION.SDK_INT < 33 || source.packageSource == PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED,
+                if (Build.VERSION.SDK_INT < 33) UpdatePolicy.Source.UNSPECIFIED
+                else when (source.packageSource) {
+                    PackageInstaller.PACKAGE_SOURCE_UNSPECIFIED -> UpdatePolicy.Source.UNSPECIFIED
+                    PackageInstaller.PACKAGE_SOURCE_OTHER -> UpdatePolicy.Source.OTHER
+                    else -> UpdatePolicy.Source.EXTERNAL
+                },
                 if (Build.VERSION.SDK_INT >= 34) source.updateOwnerPackageName else null,
                 app.applicationInfo.flags and flags != 0)
         }
@@ -136,6 +145,17 @@ internal class PlayUpdates(
             minimum = maxOf(saved, minimum)
             if (minimum > saved) save(app, minimum)
             if (updateRequired) return StoreStatus.REQUIRED
+            if (BuildConfig.COINSNUG_DIRECT_APK) {
+                // Never treat a failed Play check or a sideload as direct distribution.
+                // Only the dedicated, signed APK is built with this channel enabled.
+                check(!BuildConfig.COINSNUG_LOCAL_REVIEW)
+                val installed = BuildConfig.VERSION_CODE
+                val required = DirectUpdates.check(app, installed)
+                check(required in 1..2_100_000_000)
+                minimum = maxOf(minimum, installed, required)
+                if (minimum > saved) save(app, minimum)
+                return if (updateRequired) StoreStatus.REQUIRED else StoreStatus.OK
+            }
             if (review(app)) return StoreStatus.UNLISTED
             val remaining = deadline - SystemClock.elapsedRealtime()
             check(remaining > 0)

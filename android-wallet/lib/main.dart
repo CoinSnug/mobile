@@ -34,10 +34,11 @@ import 'halo.dart';
 import 'halo_setup.dart';
 
 // The landing and Settings labels are checked against pubspec.yaml.
-const String appVersion = '1.0.49';
+const String appVersion = '1.0.50';
 // Set only by the private USB test build for pre-publication testing. An ordinary release
 // needs a verified listing. No runtime preference can enable review mode.
 const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
+const bool _directApk = bool.fromEnvironment('COINSNUG_DIRECT_APK');
 
 void main() {
   LicenseRegistry.addLicense(() async* {
@@ -1020,7 +1021,8 @@ class _Home extends State<Home>
 
   Future<void> connectWallet() async {
     if (busy || owner == null || page != View.home || onlineAllowed ||
-        updateState == 'checking' || updateState == 'offline' || openingStore) {
+        updateState == 'checking' || updateState == 'offline' ||
+        updateState == 'required' || openingStore) {
       return;
     }
     final operation = ++connectionRequest;
@@ -1034,7 +1036,7 @@ class _Home extends State<Home>
       result = await local.invokeMethod<String>('checkForUpdate')
           .timeout(const Duration(seconds: 14));
       if (!current()) return;
-      if (_localReview && result == 'unlisted') {
+      if (_localReview && !_directApk && result == 'unlisted') {
         // Only a private USB test install without a recorded Play version
         // may consume a one-use grant for this authenticated visit.
         final allowed = await local.invokeMethod<bool>('allowUnlisted')
@@ -1083,18 +1085,25 @@ class _Home extends State<Home>
 
   Widget connectionCard() {
     final required = updateState == 'required';
+    const unavailable = _directApk
+        ? 'Could not check for updates at coinsnug.com. Check your internet connection and try again. You can still view your address and verify your backup.'
+        : 'Could not check for updates. You can still view your address and verify your backup.';
+    const update = _directApk
+        ? 'Install the latest Android version from coinsnug.com to go online. Your address and backup check are still available offline.'
+        : 'Install the latest CoinSnug version to go online. Your address and backup check are still available offline.';
     return card([
       note(
         required ? 'Update required' : 'Wallet offline',
-        required
-            ? 'Install the latest CoinSnug version to go online. Your address and backup check are still available offline.'
-            : 'Could not check for updates. You can still view your address and verify your backup.',
+        required ? update : unavailable,
         Icons.shield_outlined,
       ),
       if (storeFailed)
-        const Text('Could not open Google Play. Find CoinSnug in Google Play to update.'),
+        const Text(_directApk
+            ? 'Could not open coinsnug.com. Visit https://coinsnug.com/download/android/ in your browser.'
+            : 'Could not open Google Play. Find CoinSnug in Google Play to update.'),
       if (required)
-        button('Open Google Play', openingStore ? null : openStore)
+        button(_directApk ? 'Open coinsnug.com' : 'Open Google Play',
+            openingStore ? null : openStore)
       else
         button('Check again', connectWallet),
     ]);
@@ -2793,6 +2802,9 @@ class _Home extends State<Home>
   static const danger = Color(0xffb42334);
   static const email = 'help@coinsnug.com';
   static const publisher = coinSnugPublisher;
+  static const updatePrivacy = _directApk
+      ? 'CoinSnug checks for updates at coinsnug.com over HTTPS. The site can see your IP address. The update check sends no wallet data.'
+      : 'CoinSnug checks for updates through Google Play. Google Play can see your IP address and the app identifier. Private USB test builds can check the installation locally.';
   static const terms = [
     (
       'Your wallet',
@@ -2800,7 +2812,7 @@ class _Home extends State<Home>
     ),
     (
       'Automatic connections',
-      'After setup, restoration or a regular unlock, CoinSnug checks for updates through Google Play. Google Play can see your IP address and the app identifier. Private USB test builds can check the installation locally. If the version check allows it, the wallet connects automatically. Lock the wallet to disconnect. To skip both the update check and the wallet connection for one session, choose Unlock offline under Privacy and support on the lock screen.',
+      'After setup, restoration or a regular unlock, $updatePrivacy If the version check allows it, the wallet connects automatically. Lock the wallet to disconnect. To skip both the update check and the wallet connection for one session, choose Unlock offline under Privacy and support on the lock screen.',
     ),
     (
       'Network services',

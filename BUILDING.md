@@ -25,7 +25,39 @@ The verifier checks file bytes against `SHA256SUMS`. Supply `--expected` followe
 
 The Flutter check enforces the lockfile, runs analysis and groups of up to 16 test files, builds an asset bundle, and checks the source and assets again. It requires a complete report from each group and exactly 591 Android or 588 iPhone tests for this snapshot. For lower memory use add `--jobs 1`. Add `--offline` with a populated package cache. The asset bundle cannot be installed on a phone.
 
-For a single CI job, set `COINSNUG_ANDROID_FLUTTER` and `COINSNUG_IOS_FLUTTER` to the respective absolute Flutter executable paths, including `flutter.bat` on Windows. Run `python3 -IB tools/check_flutter.py both`. Each platform falls back to PATH when its override is unset. The checker validates both revisions before running the first suite. The Android run also verifies source and SDK pins with `tools/check_android.py --sdk` inside the Android directory and runs the synthetic payment checks. It reruns the 20 connection cases separately with the private test flag set only in the test process. For the commands below, use a separate shell with the matching Flutter and Dart binaries on PATH.
+For a single CI job, set `COINSNUG_ANDROID_FLUTTER` and `COINSNUG_IOS_FLUTTER` to the respective absolute Flutter executable paths, including `flutter.bat` on Windows. Run `python3 -IB tools/check_flutter.py both`. Each platform falls back to PATH when its override is unset. The checker validates both revisions before running the first suite. The Android run also verifies source and SDK pins with `tools/check_android.py --sdk` inside the Android directory and runs the synthetic payment checks. It reruns the 20 connection cases twice, once for private USB and once for the Direct APK. Each test process sets only its own channel flag. For the commands below, use a separate shell with the matching Flutter and Dart binaries on PATH.
+
+## Verify the Direct APK
+
+Download `CoinSnug-1.0.50-Direct.apk` from [CoinSnug](https://coinsnug.com/download/android/) into a separate folder. Keep the APK outside Git. Use the [checksum from this source revision](releases/android/CoinSnug-1.0.50-Direct.apk.sha256) and Android SDK Build Tools. In a POSIX shell, start at the repository root.
+
+```sh
+checksum="$PWD/releases/android/CoinSnug-1.0.50-Direct.apk.sha256"
+cd /path/to/downloads
+sha256sum -c "$checksum"
+apksigner verify --verbose --print-certs CoinSnug-1.0.50-Direct.apk
+```
+
+On Windows, run these commands in PowerShell from the download folder with Android Build Tools on PATH.
+
+```powershell
+Get-FileHash .\CoinSnug-1.0.50-Direct.apk -Algorithm SHA256
+apksigner.bat verify --verbose --print-certs .\CoinSnug-1.0.50-Direct.apk
+```
+
+Compare the file digest and the single signer’s **certificate** SHA-256 with the [release record](SNAPSHOT.md#android-direct-apk). Obtain the expected signer fingerprint through an independently trusted channel. Stop if a check fails or a fingerprint differs. Never remove a wallet to work around a signing mismatch.
+
+## Android release channels
+
+The [Gradle configuration](android-wallet/android/app/build.gradle.kts) and Flutter app read the same build flag. The 12.5.4 Direct build uses Flutter 3.50.4, the locked dependencies and the following release arguments.
+
+```text
+flutter --no-version-check build apk --release --target-platform=android-arm64,android-x64 --no-pub --dart-define=COINSNUG_DIRECT_APK=true
+```
+
+This command records the publisher’s build configuration. It requires the pinned wrapper and private signing setup. The build passes the signing certificate’s lowercase SHA-256 hex digest as `CS_DIRECT_CERT_SHA256` and leaves `COINSNUG_LOCAL_REVIEW` unset. No private key is needed for the source and signature checks above. Never supply signing credentials to a review checkout.
+
+The Direct build checks the installed package and signer before reading the [minimum supported build](https://coinsnug.com/api/android/version) over HTTPS. It keeps the highest known distribution minimum. A failed check grants no online access. The private USB flag selects a separate path for testing on an empty device. The two flags cannot be combined.
 
 ## Android receipt contrast
 
@@ -75,7 +107,7 @@ The original project disables debug variants and expects private signing variabl
 
 The expected result is `android-wallet/build/review/CoinSnug-review-unsigned.aab` for ARM64 and x86-64. The helper refuses to overwrite an existing output. Keep the file local. This build path still needs a complete Android SDK run. Do not commit a generated wrapper or sign a review bundle.
 
-Keep `COINSNUG_LOCAL_REVIEW` unset for bundles, store releases and standard verification. Its Android use is restricted to an opt-in APK for a private ADB test with disposable wallets. Installer metadata alone cannot prove how an APK was installed. Never treat an ADB test as evidence of the Google Play update path. A signed Play-track upgrade, Android Keystore and physical device tests remain separate release checks.
+Leave both `COINSNUG_LOCAL_REVIEW` and `COINSNUG_DIRECT_APK` unset for Play bundles and the unsigned review helper. The helper produces an AAB for inspecting the Play configuration. It does not reproduce the signed Direct APK. Installer metadata alone cannot prove how an APK was installed. Never treat an ADB test as evidence of the Google Play update path. A signed Play-track upgrade, Android Keystore and physical device tests remain separate release checks.
 
 ## iPhone simulator and unsigned device build
 
