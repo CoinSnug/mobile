@@ -1,10 +1,23 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
-    id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Keep the Dart and native sides in the same build mode. Distribution
+// bundles must never contain the private pre-listing USB review mode.
+val localReview = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(",").contains(Base64.getEncoder().encodeToString("COINSNUG_LOCAL_REVIEW=true".toByteArray()))
+if (localReview) {
+    require(gradle.startParameter.taskNames.isNotEmpty() &&
+        gradle.startParameter.taskNames.all { it.substringAfterLast(':').equals("assembleRelease", true) }) {
+        "Local review is restricted to the private release APK task"
+    }
+}
+
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.coinsnug.wallet"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -12,9 +25,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
     // Flutter's ARM64 debug engine also supplies a developer-only Vulkan
     // validation layer. This target needs only libflutter.so on each CPU.
@@ -39,6 +49,7 @@ android {
         }
     }
     defaultConfig {
+        buildConfigField("boolean", "COINSNUG_LOCAL_REVIEW", localReview.toString())
         applicationId = "com.coinsnug.wallet.bitcoin"
         minSdk = 30
         targetSdk = flutter.targetSdkVersion
@@ -47,9 +58,14 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+}
+
 androidComponents { beforeVariants { if (it.buildType != "release") it.enable = false } }
 flutter { source = "../.." }
 
 dependencies {
+    implementation("com.google.android.play:app-update:2.1.0")
     implementation(files("libs/zxing-core-3.5.3.jar"))
 }

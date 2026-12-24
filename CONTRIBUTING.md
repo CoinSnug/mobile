@@ -4,7 +4,7 @@ Use a fresh branch and a pull request. Identify the affected platform and provid
 
 1. Verify an unchanged checkout first with `python3 -IB tools/verify.py`.
 2. Use invented data. Keep device backups, transaction screenshots, configuration, build outputs, signing material and personal logs outside Git.
-3. Add a regression test. From the changed app folder run `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub` and `flutter test --no-pub --concurrency=2`. Run the other app’s tests if it shares the behaviour.
+3. Add a regression test. Select the platform SDK in [BUILDING.md](BUILDING.md). From the changed app folder run `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub` and `flutter test --no-pub --concurrency=2`. Run the other app’s tests if it shares the behaviour.
 4. Describe the results and any native tests still needed. Include device model and OS version only if relevant. Never attach an installer.
 5. Keep dependency upgrades and build-system changes separate from wallet logic. Explain changes to permissions, network destinations, signing or data migration.
 

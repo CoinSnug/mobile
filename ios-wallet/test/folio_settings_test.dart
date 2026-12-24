@@ -347,6 +347,9 @@ void main() {
     expect(links.last.arguments, isNull);
     expect(find.textContaining('Couldn’t open coinsnug.com'), findsNothing);
     await phone.tap('Privacy policy');
+    expect(find.text('Automatic connections'), findsOneWidget);
+    expect(find.textContaining('your IP address and public Bitcoin address'), findsOneWidget);
+    expect(find.textContaining('can link your payments'), findsOneWidget);
     expect(find.text('CoinSnug Pty Ltd'), findsOneWidget);
     expect(find.textContaining('CoinSnug Pty Ltd receives'), findsOneWidget);
     await phone.finish();

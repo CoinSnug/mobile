@@ -10,7 +10,7 @@ import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/payment_log.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'package:coinsnug_btc/wallet.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixtures112.dart';

@@ -1,13 +1,13 @@
 # CoinSnug for Android and iPhone
 
-CoinSnug is a self-custody Bitcoin wallet. The two Flutter projects below preserve the app code for version **1.0.46, build 48**. Each has its own device integration, tests and release history.
+CoinSnug is a self-custody Bitcoin wallet. Both 12.5.3 review candidates use **1.0.49, build 52**. See the [changelog](CHANGELOG.md) for the new privacy policy layout and the Android receipt contrast fix.
 
 > **Source for review only.** Both apps target Bitcoin mainnet. Do not import a real recovery phrase, use a funded wallet or send funds with a review build. No installer or signed store release is supplied here.
 
 | Platform | Source snapshot | Native code | Minimum OS |
 | --- | --- | --- | --- |
-| [Android](android-wallet/) | 12.4 including the receipt contrast fix | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | 12.2.27 | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.5.3 review notes](android-wallet/REVIEW.md) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.5.3 review notes](ios-wallet/REVIEW.md) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
 ## Start with the source
 
@@ -19,22 +19,28 @@ Both app directories contain a complete Flutter project. Keep their separate loc
 | Network requests | `lib/live.dart`, `lib/bitcoin_reader.dart` and `lib/bitcoin_probe.dart` |
 | Payment state | `lib/payment_log.dart` and `lib/pending_sends.dart` |
 | Receipt presentation | `lib/flow_receipt.dart` |
-| Tests | `test/`, plus `ios/RunnerTests/` in the iPhone project |
+| Tests | `test/`, plus `tools/native/` on Android and `ios/RunnerTests/` on iPhone |
 
 ## Check a clean checkout
 
-Use Python 3.10+ and Flutter 3.41.5. On Windows replace `python3` with `py -3`.
+Use Python 3.10+ with Flutter **3.50.4 for Android** or **3.41.5 for iPhone**. Put the corresponding SDK on PATH and run the command for the app under review. On Windows replace `python3` with `py -3`.
 
 ```sh
 python3 -IB tools/verify.py
-python3 -IB tools/check_flutter.py both
+python3 -IB tools/check_flutter.py android-wallet
+# In a shell using Flutter 3.41.5
+python3 -IB tools/check_flutter.py ios-wallet
 ```
 
 See [build instructions](BUILDING.md) for simulator, unsigned Android, and isolated Bitcoin Core checks. The [snapshot notes](SNAPSHOT.md) describe the changes to packaging and the limits of verification.
 
 ## Protect your wallet
 
-The app can send a public Bitcoin address and the device IP address to Blockstream and mempool.space. Blockstream also supplies fee estimates and handles signed transaction broadcasts. The wallet reuses one address for deposits and change. This can link payments. Fixtures and sample addresses in this repository are public. Never fund one.
+After successful authentication during setup, restoration or a normal unlock, each app checks its version. Google Play on Android or Apple on iPhone can see the app identifier and IP address. If the check permits a connection, the wallet refreshes automatically. Blockstream and mempool.space see the public Bitcoin address and device IP address. Locking ends the session. Each payment still requires separate approval.
+
+Tap the shield on the lock screen to read the privacy policy before unlocking. Choose **Unlock offline** there to skip the automatic connection for one session. The [Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) notes explain the private test settings for use before store listing.
+
+Both apps use Blockstream and mempool.space for Bitcoin data. Blockstream also supplies fee estimates and handles signed transaction broadcasts. The wallet reuses one address for deposits and change. This can link payments. Fixtures and sample addresses in this repository are public. Never fund one.
 
 CoinSnug will never ask for recovery words in an issue, pull request, support message or website. Use [private reporting](SECURITY.md) for security problems. Review builds and community forks carry no statement of store approval.
 

@@ -1,9 +1,16 @@
+import 'dart:convert';
+
+import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/flow_receipt.dart';
 import 'package:coinsnug_btc/payment_log.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/pending_sends.dart';
+import 'package:coinsnug_btc/wallet.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'wallet_test.dart' as vector;
 
 final _id = '0123456789abcdef' * 4;
 final _time = DateTime(2026, 12, 16, 10).millisecondsSinceEpoch ~/ 1000;
@@ -17,6 +24,10 @@ Future<void> _show(
   double width = 390,
   double scale = 1,
   bool sats = false,
+  bool stale = false,
+  DateTime? verifiedAt,
+  PendingSend? approved,
+  String? owner,
   String label = '',
   VoidCallback? review,
   VoidCallback? explorer,
@@ -37,6 +48,10 @@ Future<void> _show(
             item: item,
             tip: 950000,
             sats: sats,
+            stale: stale,
+            verifiedAt: verifiedAt,
+            approved: approved,
+            owner: owner,
             label: label,
             onCopy: copy ?? () {},
             onExplorer: explorer,
@@ -132,6 +147,142 @@ void main() {
         expect(find.textContaining('confirmation'), findsNothing);
         expect(find.text('Review same transaction'), findsNothing);
         expect(find.text('Block'), findsNothing);
+      }
+    },
+  );
+
+  testWidgets(
+    'A stale receipt keeps the amount and last check without depth or retry',
+    (t) async {
+      final last = DateTime(2026, 12, 24, 14, 5);
+      const checked = 'Last checked 24 Dec 2026, 14:05 · Block 950,000';
+      for (final item in [_pending, _confirmed, _income]) {
+        await _show(
+          t,
+          item,
+          width: 320,
+          scale: 2,
+          verifiedAt: last,
+          stale: true,
+          review: () => fail('Stale payment offered for retry'),
+        );
+        expect(find.text(checked), findsOneWidget);
+        expect(find.text('Status unknown', findRichText: true), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(RegExp('Status unknown.*$checked')),
+          findsOneWidget,
+        );
+        expect(find.text('Confirmed', findRichText: true), findsNothing);
+        expect(find.text('Received', findRichText: true), findsNothing);
+        expect(find.text('Sent', findRichText: true), findsNothing);
+        expect(find.textContaining('confirmation'), findsNothing);
+        expect(find.text('Review same transaction'), findsNothing);
+        expect(find.text('Block'), findsNothing);
+        expect(find.text(_id), findsOneWidget);
+        expect(t.takeException(), isNull);
+      }
+      await _show(t, _confirmed, stale: true);
+      expect(
+        find.text('Last check unavailable · Block 950,000'),
+        findsOneWidget,
+      );
+      expect(find.text('−164,000 sats'), findsOneWidget);
+      expect(find.textContaining('confirmation'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Only an exact local plan identifies an approved output and first attempt',
+    (t) async {
+      final plan = Plan.make(
+        vector.a,
+        [
+          (
+            txid: 'c' * 64,
+            vout: 0,
+            sats: 100000,
+            script: BitcoinAddress.parse(vector.a)!.scriptHex,
+          ),
+        ],
+        vector.b,
+        5000,
+        2,
+      );
+      final row = PendingSend.plan(
+        plan,
+        firstAttemptAt: DateTime(2026, 12, 15, 9, 7),
+      );
+      final debit = Payment(plan.txid, -5284, 284, null, null, false);
+      await _show(
+        t,
+        debit,
+        approved: row,
+        owner: vector.a,
+        width: 320,
+        scale: 2,
+      );
+      expect(find.text('Total debit'), findsOneWidget);
+      expect(find.text('−5,284 sats'), findsOneWidget);
+      expect(find.text('Total network fee'), findsOneWidget);
+      expect(find.text('284 sats'), findsOneWidget);
+      expect(find.text('Approved recipient amount'), findsOneWidget);
+      expect(find.text('5,000 sats'), findsOneWidget);
+      expect(find.text(vector.b), findsOneWidget);
+      expect(find.text('First attempt'), findsOneWidget);
+      expect(find.text('15 Dec 2026, 09:07'), findsOneWidget);
+      expect(find.text('Sent', findRichText: true), findsNothing);
+      expect(find.textContaining('invoice was paid in full'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await _show(t, debit, approved: row, owner: vector.a, stale: true);
+      expect(find.text('15 Dec 2026, 09:07'), findsOneWidget);
+      expect(find.text(vector.b), findsNothing);
+      expect(find.text('Sent', findRichText: true), findsNothing);
+      await _show(
+        t,
+        debit,
+        approved: PendingSend.plan(plan).acknowledge(),
+        owner: vector.a,
+      );
+      expect(find.text(vector.b), findsOneWidget);
+      expect(find.text('First attempt'), findsNothing);
+      // A structurally valid entry with the same amount and fee but a
+      // different transaction cannot name a payee on this receipt.
+      final changed = row.data()..[0] = _id;
+      final unrelated = Outbox.decode(jsonEncode([changed])).items[_id]!;
+      await _show(
+        t,
+        Payment(_id, -5284, 284, null, null, false),
+        approved: unrelated,
+        owner: vector.a,
+      );
+      expect(find.text(vector.b), findsNothing);
+      expect(find.text('5,000 sats'), findsNothing);
+      expect(find.text('First attempt'), findsNothing);
+      expect(find.text('−5,284 sats'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Net wallet movement alone cannot establish invoice payment or payee',
+    (t) async {
+      for (final delta in [4999, -5284, -284, 0]) {
+        final row = Payment(_id, delta, 284, 949999, _time, false);
+        await _show(t, row);
+        expect(find.textContaining('invoice was paid in full'), findsOneWidget);
+        expect(find.text('Approved recipient amount'), findsNothing);
+        expect(find.text('Approved address'), findsNothing);
+        expect(find.text('5,000 sats'), findsNothing);
+        if (delta > 0) {
+          expect(find.text('Wallet credit'), findsOneWidget);
+          expect(find.text('+4,999 sats'), findsOneWidget);
+          expect(find.text('Total network fee'), findsNothing);
+        } else if (delta < 0) {
+          expect(find.text('Total debit'), findsOneWidget);
+          expect(find.text('284 sats'), findsOneWidget);
+        } else {
+          expect(find.text('Wallet change'), findsOneWidget);
+          expect(find.text('0 sats'), findsOneWidget);
+        }
       }
     },
   );

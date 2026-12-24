@@ -5,7 +5,7 @@ import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/finish.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -84,6 +84,23 @@ Future<void> _pull(
 }
 
 void main() {
+  testWidgets('A stalled lookup cannot leave a confirmation on screen', (t) async {
+    final network = _SlowReads(1);
+    await _unlock(t, network);
+    expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
+    await t.pump(const Duration(seconds: 31));
+    expect(network.requests, hasLength(1));
+    await t.pump(const Duration(seconds: 60));
+    expect(find.textContaining('Confirmed'), findsNothing);
+    expect(find.text('Balance unverified'), findsOneWidget);
+    expect(find.text('Status unknown'), findsOneWidget);
+    network.requests.single.complete(network.history(2));
+    await t.pumpAndSettle();
+    expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
+    expect(find.text('Balance unverified'), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'Wallet refreshes even when the page is short and repeated pulls share one read',
     (t) async {
@@ -127,12 +144,16 @@ void main() {
       final network = _SlowReads(1);
       await _unlock(t, network);
       const known = '0.001 BTC';
-      void retained() {
+      void retained({bool stale = false}) {
         expect(find.text(known), findsOneWidget);
-        expect(find.text('Received'), findsOneWidget);
+        expect(find.text(stale ? 'Incoming' : 'Received'), findsOneWidget);
         expect(find.text('0 BTC'), findsNothing);
-        expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
-        expect(find.textContaining('Last updated'), findsNothing);
+        expect(find.text(stale ? 'Balance unverified' : 'Block 950,000 · Confirmed'), findsOneWidget);
+        expect(find.textContaining('Last checked'), stale ? findsWidgets : findsNothing);
+        if (stale) {
+          expect(find.textContaining('Confirmed'), findsNothing);
+          expect(find.text('Status unknown'), findsOneWidget);
+        }
         expect(find.textContaining('reconnect'), findsNothing);
         expect(find.text('Retry'), findsNothing);
       }
@@ -141,9 +162,9 @@ void main() {
       retained();
       network.requests.single.completeError(StateError('offline'));
       await t.pumpAndSettle();
-      retained();
+      retained(stale: true);
       await _pull(t, known);
-      retained();
+      retained(stale: true);
       expect(network.requests, hasLength(2));
       network.requests.last.complete(network.history(2));
       await t.pumpAndSettle();
@@ -179,8 +200,8 @@ void main() {
         await t.pump();
         await nextRead(delay);
         expect(find.text(known), findsOneWidget);
-        expect(find.text('Received'), findsOneWidget);
-        expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
+        expect(find.text('Incoming'), findsOneWidget);
+        expect(find.text('Balance unverified'), findsOneWidget);
         expect(find.textContaining('reconnect'), findsNothing);
         expect(find.textContaining('Last updated'), findsNothing);
         expect(find.byType(SnackBar), findsNothing);

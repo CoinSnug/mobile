@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'coin_art.dart' show WelcomeArt;
 import 'finish.dart';
 import 'folio_settings.dart' show folioArt;

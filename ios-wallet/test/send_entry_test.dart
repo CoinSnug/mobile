@@ -178,7 +178,7 @@ void main() {
         expect(
           find.textContaining(
             RegExp(
-              'reconnect|connection|offline|couldn.t (get|verify|update)|last known|checking your balance',
+              'reconnect|connection|offline|couldn.t (get|verify|update)|checking your balance',
               caseSensitive: false,
             ),
           ),
@@ -274,7 +274,7 @@ void main() {
           _ => 1,
         };
         if (state == _State.offline) {
-          expect(find.text('Balance · 0.001 BTC'), findsOneWidget);
+          expect(find.text('Last known · 0.001 BTC'), findsOneWidget);
           expect(find.textContaining('Available ·'), findsNothing);
           quiet();
           await t.pump(const Duration(seconds: 5));

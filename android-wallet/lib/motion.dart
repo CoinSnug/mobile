@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'finish.dart';
 
 // Both the launch overlay and the toolbar use this exact decoded wordmark.

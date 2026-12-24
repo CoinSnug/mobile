@@ -3,7 +3,7 @@ import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/inlay.dart';
 import 'package:coinsnug_btc/motion.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;

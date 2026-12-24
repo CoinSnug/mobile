@@ -25,6 +25,28 @@ def completed(report, files):
     return len(results)
 
 
+SDK = {
+    'android-wallet': ('COINSNUG_ANDROID_FLUTTER', '3.50.4', 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3'),
+    'ios-wallet': ('COINSNUG_IOS_FLUTTER', '3.41.5', '2c9eb20739dfec95e2c74bd3dfa4601b0a8a36aa'),
+}
+
+
+def toolchain(name):
+    key, version, expected = SDK[name]
+    flutter = shutil.which(os.environ.get(key) or 'flutter')
+    check(flutter, f'Install Flutter {version} for {name} or check {key}')
+    flutter = str(Path(flutter).absolute())
+    env = dict(os.environ, FLUTTER_SUPPRESS_ANALYTICS='true', DART_SUPPRESS_ANALYTICS='true')
+    for k in ('CS_BTC_FILE','CS_BTC_PASS'):
+        env.pop(k, None)
+    env['PATH'] = str(Path(flutter).parent) + os.pathsep + env.get('PATH', '')
+    env['FLUTTER_ROOT'] = str(Path(flutter).resolve().parent.parent)
+    base = [flutter, '--no-version-check']
+    metadata = json.loads(subprocess.check_output(base+['--version','--machine'],env=env))
+    check(metadata.get('frameworkRevision') == expected, f'Use Flutter {version} for {name}. Check {key}.')
+    return base, env
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('app', choices=('ios-wallet','android-wallet','both'))
@@ -33,23 +55,23 @@ def main():
     args = p.parse_args()
     files = manifest()
     verify(files)
-    flutter = shutil.which('flutter')
-    check(flutter, 'Install Flutter 3.41.5 first')
-    env = dict(os.environ, FLUTTER_SUPPRESS_ANALYTICS='true', DART_SUPPRESS_ANALYTICS='true')
-    for k in ('CS_BTC_FILE','CS_BTC_PASS'):
-        env.pop(k, None)
-    base = [flutter,'--no-version-check']
-    version = json.loads(subprocess.check_output(base+['--version','--machine'],env=env))
-    check(version['frameworkRevision'] == '2c9eb20739dfec95e2c74bd3dfa4601b0a8a36aa', 'Use Flutter 3.41.5')
-    for name in (['android-wallet','ios-wallet'] if args.app == 'both' else [args.app]):
+    names = list(SDK) if args.app == 'both' else [args.app]
+    selected = {name: toolchain(name) for name in names}
+    for name in names:
+        base, env = selected[name]
         print('Checking', name, flush=True)
+        if name == 'android-wallet':
+            subprocess.run([sys.executable, '-IB', 'tools/check_android.py', '--sdk'],
+                           cwd=ROOT/name, env=env, check=True)
+            subprocess.run([sys.executable, '-IB', 'tools/verify_android_payments.py'],
+                           cwd=ROOT/name, env=env, check=True)
         def run(*cmd):
             subprocess.run(base+list(cmd),check=True,cwd=ROOT/name,env=env)
         run('pub','get','--enforce-lockfile', *(['--offline'] if args.offline else []))
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == 64, 'Expected 64 test suites in this snapshot')
+        check(len(tests) == {'android-wallet':66,'ios-wallet':66}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -59,8 +81,17 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        check(total == {'android-wallet':552,'ios-wallet':549}[name], 'Unexpected test count')
-        print(name, total, 'tests passed in 64 suites.', flush=True)
+        check(total == {'android-wallet':591,'ios-wallet':588}[name], 'Unexpected test count')
+        print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
+        if name == 'android-wallet':
+            with tempfile.TemporaryDirectory(prefix='cs-local-', dir=app) as folder:
+                report = Path(folder) / 'review.json'
+                suite = Path('test/connection_test.dart')
+                run('test', '--no-pub', '--concurrency=1', '-r', 'expanded',
+                    '--dart-define=COINSNUG_LOCAL_REVIEW=true',
+                    '--file-reporter=json:' + report.relative_to(app).as_posix(),
+                    suite.as_posix())
+                check(completed(report, [suite]) == 20, 'Incomplete local connection checks')
         run('build','bundle','--no-pub')
         for src in (ROOT/name/'assets').iterdir():
             if src.is_file():

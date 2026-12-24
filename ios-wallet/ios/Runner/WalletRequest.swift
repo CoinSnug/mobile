@@ -43,7 +43,7 @@ struct WalletRequest {
             value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    // Only the two public destinations below are available to Flutter.
+    // Only these two destinations are available on the explorer channel.
     // The website never receives an address, identifier or caller-supplied URL.
     static func externalURL(_ method: String, argument: Any?) -> URL? {
         switch method {
@@ -56,5 +56,187 @@ struct WalletRequest {
     static func explorer(_ argument: Any?) -> URL? {
         guard let id = argument as? String, validID(id) else { return nil }
         return URL(string: "https://mempool.space/tx/" + id)
+    }
+}
+
+/// A time-limited online permission is separate from device authentication.
+/// Both are required before handing back a payment approval.
+struct StoreGrant {
+    private var consentUntil: DispatchTime?
+    private var payUntil: DispatchTime?
+
+    init() {}
+
+    mutating func record(_ status: StorePolicy.Status, now: DispatchTime = .now()) {
+        consentUntil = status == .unlisted ? now + .seconds(60) : nil
+        payUntil = status == .ok ? now + .seconds(900) : nil
+    }
+
+    mutating func allowUnlisted(now: DispatchTime = .now()) -> Bool {
+        guard let limit = consentUntil, now < limit else { return false }
+        consentUntil = nil
+        payUntil = now + .seconds(900)
+        return true
+    }
+
+    func permitsPayment(now: DispatchTime = .now()) -> Bool {
+        guard let limit = payUntil else { return false }
+        return now < limit
+    }
+}
+
+/// Public release metadata only. The country and public bundle ID do not
+/// depend on the user's locale, signing team, address or recovery material.
+struct StorePolicy {
+    enum Status: String { case ok, unlisted, required, unavailable }
+
+    static let bundle = "com.coinsnug.wallet.bitcoin"
+    static let lookupURL = URL(string: "https://itunes.apple.com/lookup?bundleId=" + bundle + "&country=au")!
+    static let limit = 256 * 1024
+    private static let key = "CoinSnug.store.au.v1"
+
+    private struct Listing: Codable {
+        let bundleId: String
+        let version: String
+        let trackId: Int64
+        var valid: Bool {
+            bundleId == StorePolicy.bundle && trackId > 0 && StorePolicy.components(version) != nil
+        }
+    }
+
+    private struct Response: Decodable {
+        let resultCount: Int
+        let results: [Listing]
+    }
+
+    private let installed: [Int]?
+    private let defaults: UserDefaults
+
+    init(version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+         defaults: UserDefaults = .standard) {
+        installed = version.flatMap(Self.components)
+        self.defaults = defaults
+    }
+
+    // Marketing versions have up to three numeric components. A missing
+    // trailing component is zero. Reject malformed input, including signs.
+    private static func components(_ value: String) -> [Int]? {
+        guard (1...29).contains(value.utf8.count) else { return nil }
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { return nil }
+        var result = [0, 0, 0]
+        for (index, part) in parts.enumerated() {
+            guard (1...9).contains(part.utf8.count), part.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let number = Int(part) else { return nil }
+            result[index] = number
+        }
+        return result == [0, 0, 0] ? nil : result
+    }
+
+    private var saved: Listing? {
+        guard let data = defaults.data(forKey: Self.key),
+              let entry = try? JSONDecoder().decode(Listing.self, from: data),
+              entry.valid else { return nil }
+        return entry
+    }
+
+    var updateURL: URL? {
+        guard let entry = saved, let current = installed,
+              let minimum = Self.components(entry.version),
+              current.lexicographicallyPrecedes(minimum) else { return nil }
+        // Never trust a URL in a provider response or one supplied by Flutter.
+        return URL(string: "https://apps.apple.com/au/app/id" + String(entry.trackId))
+    }
+
+    /// Called on the main queue. A previously observed newer listing always
+    /// wins, including after relaunch, lookup failure or a stale store result.
+    func evaluate(_ data: Data?) -> Status {
+        let fallback: Status = updateURL == nil ? .unavailable : .required
+        guard let current = installed, let data = data, data.count <= Self.limit,
+              let response = try? JSONDecoder().decode(Response.self, from: data),
+              response.resultCount == response.results.count else { return fallback }
+        let previous = saved
+        if previous == nil && defaults.object(forKey: Self.key) != nil { return .unavailable }
+        // The local review build can redeem this result once before first publication.
+        if response.results.isEmpty && previous == nil { return .unlisted }
+        guard response.results.count == 1, let entry = response.results.first, entry.valid,
+              let version = Self.components(entry.version) else { return fallback }
+        if let known = previous {
+            guard entry.trackId == known.trackId, let minimum = Self.components(known.version),
+                  !version.lexicographicallyPrecedes(minimum) else { return fallback }
+        }
+        guard let encoded = try? JSONEncoder().encode(entry) else { return fallback }
+        defaults.set(encoded, forKey: Self.key)
+        guard defaults.data(forKey: Self.key) == encoded else { return fallback }
+        return current.lexicographicallyPrecedes(version) ? .required : .ok
+    }
+}
+
+/// One use, no automatic redirects, cookies or cached answers. All mutable
+/// state is accessed on the main queue, including URLSession delegate calls.
+final class StoreLookup: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private var session: URLSession?
+    private var completion: ((Data?) -> Void)?
+    private var payload = Data()
+    private var accepted = false
+
+    func start(_ reply: @escaping (Data?) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        completion = reply
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 7
+        config.timeoutIntervalForResource = 10
+        let client = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+        session = client
+        client.dataTask(with: StorePolicy.lookupURL).resume()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(10)) { [weak self] in self?.cancel() }
+    }
+
+    func cancel() { finish(nil) }
+
+    private func finish(_ result: Data?) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let done = completion
+        completion = nil
+        session?.invalidateAndCancel()
+        session = nil
+        done?(result)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+        cancel()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard completion != nil, !accepted, response.url == StorePolicy.lookupURL,
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              response.expectedContentLength <= Int64(StorePolicy.limit) else {
+            completionHandler(.cancel)
+            cancel()
+            return
+        }
+        accepted = true
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard completion != nil, accepted, data.count <= StorePolicy.limit - payload.count else {
+            cancel()
+            return
+        }
+        payload.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        finish(accepted && error == nil ? payload : nil)
     }
 }

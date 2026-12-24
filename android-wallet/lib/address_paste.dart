@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'finish.dart';
 import 'payment_finish.dart' show ScanResponse;
 

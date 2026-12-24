@@ -5,13 +5,14 @@ import 'flow_header.dart';
 import 'flow_month.dart';
 import 'flow_notes.dart';
 import 'flow_receipt.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'artwork.dart';
 import 'finish.dart';
 import 'motion.dart';
 import 'payment_log.dart';
+import 'pending_sends.dart' show PendingSend;
 export 'dashboard.dart';
 
 part 'flow_activity.dart';
@@ -81,6 +82,19 @@ String _date(DateTime time) {
   return '${time.day} ${months[time.month - 1]} ${time.year}';
 }
 
+String localCheckTime(DateTime time) {
+  final local = time.toLocal();
+  String digits(int n) => n.toString().padLeft(2, '0');
+  return '${_date(local)}, ${digits(local.hour)}:${digits(local.minute)}';
+}
+
+String lastCheckText(DateTime? verifiedAt, int tip) {
+  final check = verifiedAt == null
+      ? 'Last check unavailable'
+      : 'Last checked ${localCheckTime(verifiedAt)}';
+  return tip > 0 ? '$check · Block ${_group(tip)}' : check;
+}
+
 const _walletCaption = TextStyle(
   fontFamily: 'DMSans',
   fontSize: 13,
@@ -97,8 +111,12 @@ class DashboardPayments extends StatelessWidget {
     required this.sats,
     this.onPressed,
     this.justSubmitted,
+    this.verifiedAt,
+    this.stale = false,
   });
   final String? justSubmitted;
+  final DateTime? verifiedAt;
+  final bool stale;
   final PaymentLog history;
   final bool sats;
   final VoidCallback? onPressed;
@@ -130,6 +148,8 @@ class DashboardPayments extends StatelessWidget {
               item: tx,
               sats: sats,
               tip: history.tip,
+              verifiedAt: verifiedAt,
+              stale: stale,
               first: tx == history.entries.first,
               last:
                   tx == history.entries.last ||
@@ -207,6 +227,8 @@ class _Entry extends StatefulWidget {
     required this.item,
     required this.sats,
     required this.tip,
+    required this.verifiedAt,
+    required this.stale,
     required this.first,
     required this.last,
     this.dashboard = false,
@@ -215,6 +237,8 @@ class _Entry extends StatefulWidget {
     this.note,
   });
   final Payment item;
+  final bool stale;
+  final DateTime? verifiedAt;
   final bool sats, first, last, dashboard, arrived;
   final int tip;
   final VoidCallback? onPressed;
@@ -231,24 +255,14 @@ class _EntryState extends State<_Entry> {
     final onTap = widget.onPressed;
     final gain = tx.delta > 0;
     final flat = tx.delta == 0;
-    final direction = tx.coinbase
-        ? 'Mining reward'
-        : flat
-        ? 'No net change'
-        : gain
-        ? 'Received'
-        : 'Sent';
+    final status = FlowMonth.statusOf(tx, widget.tip, stale: widget.stale);
+    final direction = FlowMonth.directionOf(tx, status);
     final amount = displayAmount(tx.delta, widget.sats, signed: true);
-    final status = tx.missing
-        ? 'Status unknown'
-        : tx.height == null
-        ? 'Pending'
-        : 'Confirmed';
-    final date = tx.timestamp != null && !tx.missing
+    final date = status == PaymentStatus.confirmed
         ? _date(DateTime.fromMillisecondsSinceEpoch(tx.timestamp! * 1000))
         : null;
     final wallet = widget.dashboard;
-    final neutral = tx.missing || flat;
+    final neutral = status == PaymentStatus.unknown || flat;
     final accent = neutral
         ? Snug.muted
         : gain
@@ -284,7 +298,7 @@ class _EntryState extends State<_Entry> {
             ),
     );
     // Never translate the amount or re-run the acknowledgement on refresh.
-    final leading = widget.arrived && !reduced
+    final leading = widget.arrived && !neutral && !reduced
         ? TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: 1),
             duration: const Duration(milliseconds: 590),
@@ -334,7 +348,7 @@ class _EntryState extends State<_Entry> {
       spacing: 8,
       overflowSpacing: 4,
       children: [
-        _Status(tx: tx, label: status, caption: caption),
+        _Status(tx: tx, status: status, caption: caption),
         if (date != null) Text(date, style: caption),
       ],
     );
@@ -392,7 +406,14 @@ class _EntryState extends State<_Entry> {
           enabled: onTap != null,
 
           onTap: onTap,
-          label: [?widget.note, direction, amount, status, ?date].join(', '),
+          label: [
+            ?widget.note,
+            direction,
+            amount,
+            status.label,
+            ?date,
+            if (widget.stale) lastCheckText(widget.verifiedAt, widget.tip),
+          ].join(', '),
           excludeSemantics: true,
           child: InkWell(
             key: ValueKey('tx-${tx.txid}'),
@@ -456,19 +477,23 @@ class _EntryState extends State<_Entry> {
 }
 
 class _Status extends StatelessWidget {
-  const _Status({required this.tx, required this.label, required this.caption});
+  const _Status({
+    required this.tx,
+    required this.status,
+    required this.caption,
+  });
   final TextStyle caption;
   final Payment tx;
-  final String label;
+  final PaymentStatus status;
 
   @override
   Widget build(BuildContext context) {
-    final pending = tx.height == null;
+    final pending = status == PaymentStatus.pending;
     final reduced = MediaQuery.disableAnimationsOf(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (tx.missing)
+        if (status == PaymentStatus.unknown)
           const Icon(Icons.help_outline_rounded, size: 15, color: Snug.muted)
         else
           RepaintBoundary(
@@ -486,10 +511,8 @@ class _Status extends StatelessWidget {
         const SizedBox(width: 4),
         Flexible(
           child: Text(
-            label,
-            style: !tx.missing && pending
-                ? caption.copyWith(color: _amber)
-                : caption,
+            status.label,
+            style: pending ? caption.copyWith(color: _amber) : caption,
           ),
         ),
       ],

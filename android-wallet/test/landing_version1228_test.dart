@@ -2,7 +2,7 @@ import 'dart:io';
 import 'package:coinsnug_btc/coin_art.dart' show WelcomeArt;
 import 'package:coinsnug_btc/engraved_actions.dart' show EngravedActionButton;
 import 'package:coinsnug_btc/motion.dart' show LaunchCard;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;

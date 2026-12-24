@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'bitcoin_address.dart';
 
 /// Fixed-size byte-mode QR version 3-L for a canonical 42-byte bc1q address.

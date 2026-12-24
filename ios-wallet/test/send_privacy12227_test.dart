@@ -91,7 +91,7 @@ void main() {
         await data.tap(t, 'Show balance');
         expect(
           find.text(
-            cacheOnly ? 'Balance · 0.001 BTC' : 'Available · 0.001 BTC',
+            cacheOnly ? 'Last known · 0.001 BTC' : 'Available · 0.001 BTC',
           ),
           findsOneWidget,
         );

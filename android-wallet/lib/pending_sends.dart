@@ -6,11 +6,19 @@ import 'wallet.dart';
 
 // Inside the encrypted wallet record, new rows also keep the canonical
 // recipient until reconciliation. No signed bytes or signing keys are saved.
-// Seven-field rows from earlier builds remain byte-for-byte readable.
+// Seven- and eight-field rows from earlier builds stay byte-for-byte readable.
 final class PendingSend {
   final String id;
   final int? rate;
   final String? recipient;
+  // Device-clock time of the first local attempt. This is presentation data,
+  // never evidence of a broadcast, a confirmation or permission to spend.
+  final int? _firstAttemptMs;
+  DateTime? get firstAttemptAt {
+    final ms = _firstAttemptMs;
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
   final Map<String, int> inputs;
   final int total, fee, change;
   final bool accepted;
@@ -24,9 +32,10 @@ final class PendingSend {
     this.change,
     this.accepted, [
     this.recipient,
+    this._firstAttemptMs,
   ]) : inputs = Map.unmodifiable(points);
 
-  factory PendingSend.plan(Plan p) => PendingSend._(
+  factory PendingSend.plan(Plan p, {DateTime? firstAttemptAt}) => PendingSend._(
     p.txid,
     p.rate,
     {for (final c in p.coins) '${c.txid}:${c.vout}': c.sats},
@@ -35,11 +44,14 @@ final class PendingSend {
     p.change,
     false,
     p.recipient,
+    firstAttemptAt?.millisecondsSinceEpoch,
   );
 
   PendingSend acknowledge() => accepted
       ? this
-      : PendingSend._(id, rate, inputs, total, fee, change, true, recipient);
+      : PendingSend._(
+          id, rate, inputs, total, fee, change, true, recipient, _firstAttemptMs,
+        );
 
   List<Object?> data() => [
     id,
@@ -50,6 +62,7 @@ final class PendingSend {
     change,
     accepted,
     if (recipient != null) recipient,
+    if (_firstAttemptMs != null) _firstAttemptMs,
   ];
   static final _id = RegExp(r'^[0-9a-f]{64}$');
   static final _key = RegExp(r'^[0-9a-f]{64}:(0|[1-9][0-9]{0,5})$');
@@ -60,6 +73,10 @@ final class PendingSend {
         (rate != null && (rate! < 1 || rate! > 1000)))
       throw const FormatException();
     final to = recipient;
+    final ms = _firstAttemptMs;
+    if (ms != null && (to == null || ms < 1231006505000 || ms > 253402300799999)) {
+      throw const FormatException();
+    }
     if (to != null &&
         (legacy ||
             rate == null ||
@@ -166,8 +183,10 @@ final class Outbox {
 
   // A unique compare-and-replace value prevents late cleanup from touching
   // a newer attempt, even when its inputs and transaction ID are identical.
-  ({Outbox staged, Outbox dispatch}) prepare(Plan plan) {
-    final next = reserve(plan);
+  ({Outbox staged, Outbox dispatch}) prepare(Plan plan, {DateTime? now}) {
+    // Save the same start time in both phases. The pre-write rollback still
+    // discards the new row. Retry and acknowledgement preserve its first time.
+    final next = _reserve(plan, firstAttemptAt: now ?? DateTime.now());
     final random = Random.secure();
     final nonce = List.generate(
       16,
@@ -196,7 +215,7 @@ final class Outbox {
       final result = Outbox._pack(
         rows.map((v) {
           final row = v as List;
-          if (row.length != 7 && row.length != 8) throw const FormatException();
+          if (row.length < 7 || row.length > 9) throw const FormatException();
           return PendingSend._(
             row[0],
             row[1],
@@ -205,7 +224,8 @@ final class Outbox {
             row[4],
             row[5],
             row[6],
-            row.length == 8 ? row[7] as String : null,
+            row.length >= 8 ? row[7] as String : null,
+            row.length == 9 ? row[8] as int : null,
           );
         }),
       );
@@ -237,9 +257,11 @@ final class Outbox {
     return Outbox._(raw, Map.unmodifiable(byId));
   }
 
-  Outbox reserve(Plan p, {String? retry}) {
+  Outbox reserve(Plan p, {String? retry}) => _reserve(p, retry: retry);
+
+  Outbox _reserve(Plan p, {String? retry, DateTime? firstAttemptAt}) {
     if (beforeDispatch != null) throw const FormatException();
-    final entry = PendingSend.plan(p);
+    final entry = PendingSend.plan(p, firstAttemptAt: firstAttemptAt);
     if (retry != null) {
       final prior = items[retry];
       if (retry != p.txid ||
@@ -308,6 +330,11 @@ final class Outbox {
     );
   }
 
+  static bool historyComplete(AddressHistory h) =>
+      h.cursor == null &&
+      !h.pendingTruncated &&
+      h.entries.length == h.confirmedCount + h.pendingCount;
+
   // Missing rows may just be waiting to be indexed. Only a different
   // confirmed spend of the same outpoint in a complete, agreed history
   // can release a reservation. Mempool conflicts affect display only.
@@ -316,11 +343,7 @@ final class Outbox {
     Iterable<PendingSend> missing, {
     required bool confirmedOnly,
   }) {
-    if (confirmedOnly &&
-        (h.pendingTruncated ||
-            h.entries.length != h.confirmedCount + h.pendingCount)) {
-      return const {};
-    }
+    if (confirmedOnly && !historyComplete(h)) return const {};
     // _pack enforces one reservation per outpoint. Legacy rows without
     // inputs must wait for their own transaction ID.
     final waiting = <String, PendingSend>{
@@ -354,7 +377,8 @@ final class Outbox {
   }
 
   Outbox reconcile(AddressHistory h) {
-    if (items.isEmpty) return this;
+    // A partial history cannot retire even an apparently matching hold.
+    if (items.isEmpty || !historyComplete(h)) return this;
     final byId = {for (final t in h.entries) t.txid: t};
     final conflicts = conflictingIds(
       h,

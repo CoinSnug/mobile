@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 
 import 'bitcoin_probe.dart' show ProbeFailure;
 import 'service_limits.dart';

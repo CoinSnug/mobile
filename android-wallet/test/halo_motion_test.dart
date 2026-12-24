@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:coinsnug_btc/finish.dart' show Snug;
 import 'package:coinsnug_btc/halo.dart' show HaloStage, HaloWait;
 import 'package:coinsnug_btc/main.dart' as app;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

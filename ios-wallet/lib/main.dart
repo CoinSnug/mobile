@@ -2,7 +2,7 @@ import "dart:typed_data" show Uint32List;
 import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart'
-    show LicenseRegistry, LicenseEntryWithLineBreaks, defaultTargetPlatform;
+    show LicenseRegistry, LicenseEntryWithLineBreaks, defaultTargetPlatform, kReleaseMode;
 import 'dart:math' show Random;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,12 +27,16 @@ import 'flow_notes.dart';
 import 'folio_settings.dart';
 import 'folio_store.dart';
 import 'pending_sends.dart';
+import 'pending_notice.dart';
 import 'ripple.dart';
 import 'halo.dart';
 import 'halo_setup.dart';
 
 // The landing and Settings labels are checked against pubspec.yaml.
-const String appVersion = '1.0.46';
+const String appVersion = '1.0.49';
+// Set only by run-iphone.sh for pre-publication testing. An ordinary release
+// needs a verified listing. No runtime preference can enable review mode.
+const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
 
 void main() {
   LicenseRegistry.addLicense(() async* {
@@ -67,20 +71,37 @@ class _PasscodeNeeded implements Exception {
 }
 
 class BitcoinApp extends StatelessWidget {
-  const BitcoinApp({super.key, this.connect = Live.new, this.launchReady});
-  final Live Function() connect;
+  const BitcoinApp({
+    super.key,
+    this.connect,
+    this.launchReady,
+    this.checkUpdates = false,
+  });
+  final Live Function()? connect;
+  final bool checkUpdates;
   final Future<void>? launchReady;
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'CoinSnug',
     theme: Snug.theme(),
-    home: Home(connect, launchReady: launchReady),
+    home: Home(
+      connect ?? Live.new,
+      launchReady: launchReady,
+      // Always check Apple before using real network clients. A debug-only
+      // fixture can test wallet operations independently of the Store.
+      checkUpdates: kReleaseMode || connect == null || connect == Live.new || checkUpdates,
+    ),
   );
 }
 
 class Home extends StatefulWidget {
-  const Home(this.connect, {super.key, this.launchReady});
+  const Home(this.connect, {
+    super.key,
+    this.launchReady,
+    this.checkUpdates = true,
+  });
+  final bool checkUpdates;
   final Live Function() connect;
   final Future<void>? launchReady;
   @override
@@ -583,7 +604,7 @@ class _Home extends State<Home>
 
   // A previous live snapshot can start a fee lookup alongside a refresh.
   // A display-only balance can never enable Max or supply payment inputs.
-  bool get hasFunds => history != null && sendHold == null;
+  bool get hasFunds => onlineAllowed && !snapshotStale && sendHold == null;
   bool get canPrepare => !refreshing && hasFunds;
 
   void startPricingIfReady() {
@@ -609,6 +630,7 @@ class _Home extends State<Home>
   }
 
   Future<void> loadFee() async {
+    if (!onlineAllowed) return;
     if (ServiceLimits.remaining(ServiceGroup.bitcoin) > Duration.zero) {
       retryFee();
       return;
@@ -979,7 +1001,114 @@ class _Home extends State<Home>
   DateTime? checked;
   Plan? plan;
   Stopwatch? reviewClock;
-  Timer? idle, refreshTimer;
+  Timer? idle, refreshTimer, expiryTimer, sessionTimer;
+  bool expired = false;
+  bool get snapshotStale => history == null || expired;
+
+  // No wallet network calls before authentication and a fresh version check.
+  // The offline option lasts only until the wallet locks.
+  bool connected = false;
+  bool get onlineAllowed => updateState != 'offline' && (connected ||
+      (!kReleaseMode && !widget.checkUpdates && widget.connect != Live.new));
+  String updateState = '';
+  bool openingStore = false, storeFailed = false;
+  int connectionRequest = 0;
+
+  Future<void> connectWallet() async {
+    if (busy || owner == null || page != View.home || onlineAllowed ||
+        updateState == 'checking' || updateState == 'offline' || openingStore) {
+      return;
+    }
+    final operation = ++connectionRequest;
+    bool current() => mounted && operation == connectionRequest && owner != null;
+    setState(() {
+      updateState = 'checking';
+      storeFailed = false;
+    });
+    String? result;
+    try {
+      result = await local.invokeMethod<String>('checkForUpdate')
+          .timeout(const Duration(seconds: 14));
+      if (!current()) return;
+      if (_localReview && result == 'unlisted') {
+        // Only a first, valid zero-result response can issue this short-lived
+        // native grant. Never accept a missing response or a previous listing.
+        final allowed = await local.invokeMethod<bool>('allowUnlisted')
+            .timeout(const Duration(seconds: 3));
+        result = allowed == true ? 'ok' : 'unavailable';
+      }
+    } catch (_) {
+      result = 'unavailable';
+    }
+    if (!current()) return;
+    setState(() {
+      connected = result == 'ok';
+      updateState = switch (result) {
+        'required' => 'required',
+        'ok' => 'ok',
+        _ => 'unavailable',
+      };
+    });
+    if (connected) {
+      sessionTimer?.cancel();
+      sessionTimer = Timer(const Duration(minutes: 15), () => lock(idleLock: true));
+      // Navigating to Receive or Activity must not lose the initial refresh.
+      // Defer reads during backup verification, removal and settings changes.
+      refreshDue = true;
+      refreshIfDue();
+    }
+  }
+
+  Future<void> openStore() async {
+    if (owner == null || updateState != 'required' || openingStore) return;
+    final operation = ++connectionRequest;
+    setState(() => openingStore = true);
+    bool opened;
+    try {
+      opened = await local.invokeMethod<bool>('openUpdate')
+          .timeout(const Duration(seconds: 10)) == true;
+    } catch (_) {
+      opened = false;
+    }
+    if (!mounted || operation != connectionRequest) return;
+    setState(() {
+      openingStore = false;
+      storeFailed = !opened;
+    });
+  }
+
+  Widget connectionCard() {
+    final required = updateState == 'required';
+    return card([
+      note(
+        required ? 'Update required' : 'Wallet offline',
+        required
+            ? 'Install the latest CoinSnug version to go online. Your address and backup check are still available offline.'
+            : 'Could not check for updates. You can still view your address and verify your backup.',
+        Icons.shield_outlined,
+      ),
+      if (storeFailed)
+        const Text('Could not open the App Store. Find CoinSnug in the App Store to update.'),
+      if (required)
+        button('Open App Store', openingStore ? null : openStore)
+      else
+        button('Check again', connectWallet),
+    ]);
+  }
+
+  void markChecked() {
+    expired = false;
+    expiryTimer?.cancel();
+    expiryTimer = Timer(const Duration(seconds: 90), () {
+      if (!mounted || owner == null) return;
+      setState(() {
+        expired = true;
+        if (message == 'Payment confirmed.' || message == _conflict) message = '';
+        refreshDue = true;
+      });
+      refreshIfDue();
+    });
+  }
   bool refreshDue = false, manualRefresh = false;
 
   // Keep the pull feedback in the header, clear of the balance and eye.
@@ -1035,6 +1164,10 @@ class _Home extends State<Home>
   Future<void> pullWallet() async {
     if (!mounted || page != View.home || owner == null || busy || refreshing)
       return;
+    if (updateState == 'unavailable') {
+      await connectWallet();
+      return;
+    }
     await sync(keepNotice: true);
   }
 
@@ -1043,7 +1176,7 @@ class _Home extends State<Home>
     if (!mounted || !refreshDue || owner == null || busy || refreshing) return;
     final waitingToSend =
         page == View.send &&
-        (history == null ||
+        (snapshotStale ||
             (!retryingOriginal && (sendHold != null || waitingForChange)));
     if (waitingToSend ||
         const [View.home, View.activity, View.receive].contains(page)) {
@@ -1151,6 +1284,13 @@ class _Home extends State<Home>
   }
 
   void reset({bool coverLaunch = false}) {
+    ++connectionRequest;
+    connected = openingStore = storeFailed = expired = false;
+    updateState = '';
+    expiryTimer?.cancel();
+    expiryTimer = null;
+    sessionTimer?.cancel();
+    sessionTimer = null;
     endHalo();
     if (coverLaunch) {
       // Stop at the same public frame as the native scene cover. Never
@@ -1389,7 +1529,7 @@ class _Home extends State<Home>
     }
   }
 
-  Future<void> open({bool save = false}) async {
+  Future<void> open({bool save = false, bool offline = false}) async {
     if (busy || stored != !save) return;
     if (save) {
       if (page != View.restore && page != View.verify) return;
@@ -1487,6 +1627,7 @@ class _Home extends State<Home>
           save && page == View.verify && last.isEmpty && lastBalance == null;
       stored = true;
       owner = result;
+      updateState = offline ? 'offline' : '';
       folio = FolioStore(local, result, () {
         if (mounted && (page == View.settings || page == View.backupMatched)) {
           setState(() {});
@@ -1514,7 +1655,9 @@ class _Home extends State<Home>
           busy = false;
         });
     }
-    if (valid(id) && page == View.home && owner != null) unawaited(sync());
+    if (valid(id) && page == View.home && owner != null && !offline) {
+      unawaited(onlineAllowed ? sync() : connectWallet());
+    }
   }
 
   Future<void> create() async {
@@ -1552,6 +1695,7 @@ class _Home extends State<Home>
 
   void go(View next, {String? retryOriginal}) {
     if (busy || next == page || departure != null) return;
+    if (next == View.send && !onlineAllowed) return;
     firstVisit = false;
     justSubmitted = null;
     outcomeId = null;
@@ -1695,7 +1839,7 @@ class _Home extends State<Home>
     bool manual = false,
     Plan? quoted,
   }) async {
-    if (busy || refreshing || owner == null) return;
+    if (busy || refreshing || owner == null || !onlineAllowed) return;
     if (review &&
         (page != View.send ||
             pickingFee ||
@@ -1724,6 +1868,7 @@ class _Home extends State<Home>
       await persist(next, id);
       guard(id);
       history = h;
+      markChecked();
       checked = DateTime.now();
       remember(h, checked!);
       // Never infer success from a shorter journal. A different payment
@@ -1827,6 +1972,8 @@ class _Home extends State<Home>
     } catch (_) {
       if (valid(id)) {
         history = null;
+        expiryTimer?.cancel();
+        if (message == 'Payment confirmed.' || message == _conflict) message = '';
         if (page == View.send && !retryingOriginal) {
           stopPricing();
           useFees(null);
@@ -1851,7 +1998,7 @@ class _Home extends State<Home>
 
   Future<void> send() async {
     final p = plan;
-    if (busy ||
+    if (!onlineAllowed || busy ||
         page != View.review ||
         p == null ||
         p.source != owner ||
@@ -2637,16 +2784,24 @@ class _Home extends State<Home>
       'CoinSnug is a self-custody Bitcoin wallet. You do not need an account. The encrypted wallet stays on this device. Your recovery words and private keys are never sent to CoinSnug or the blockchain services.',
     ),
     (
+      'Automatic connections',
+      'After setup, restoration or a regular unlock, CoinSnug checks the Australian App Store for updates. Apple receives your IP address and the app identifier. If the version check allows it, the wallet connects automatically. Lock the wallet to disconnect. To skip both the update check and the wallet connection for one session, choose Unlock offline under Privacy and support on the lock screen.',
+    ),
+    (
       'Network services',
-      'When you create, restore or unlock your wallet, while Wallet, Activity or Receive is open, and when you refresh activity, prepare a payment or check your balance before deletion in Settings, the app connects to Blockstream and mempool.space. These services receive your IP address and public Bitcoin address to return block, balance and transaction information. Blockstream also provides fee estimates and receives signed transactions for broadcast. The app automatically retries interrupted balance, payment history and fee checks while the wallet is open. It does not automatically resend payments. Connections use HTTPS. When you choose View on mempool.space, iOS opens the selected transaction in a browser or another app. The link includes its transaction ID. The site can see your IP address.',
+      'Blockstream and mempool.space receive your IP address and public Bitcoin address when CoinSnug checks your balance and transaction history. CoinSnug also uses these services to check payments and balances before sending or deleting the wallet. Blockstream provides fee estimates and receives signed transactions for broadcast.',
+    ),
+    (
+      'Payment checks and links',
+      'CoinSnug uses HTTPS and retries interrupted balance, history and fee checks while the wallet is open. It never automatically resends a payment. When you choose View on mempool.space, iOS opens a link containing the transaction ID in a browser or another app. The site can see your IP address.',
     ),
     (
       'Public transactions',
-      'Bitcoin transactions, including addresses and amounts, are public and permanent. This wallet uses the same address for deposits and change, which can link payments. Deleting the wallet cannot erase the blockchain or provider records. The providers apply their own retention and privacy policies.',
+      'Bitcoin transactions, including addresses and amounts, are public and permanent. CoinSnug uses the same address for deposits and change. Anyone who knows that address can link your payments. Deleting the wallet cannot erase the blockchain or provider records. Each provider applies its own retention and privacy policies.',
     ),
     (
       'Device data',
-      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
+      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change, first attempt time and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
     ),
     (
       'Camera and display settings',
@@ -2739,7 +2894,9 @@ class _Home extends State<Home>
       0.0,
       34.0,
     );
-    final available = (viewport.maxHeight - 180 - typeGrowth * 4).clamp(
+    // The same two actions and version fit both the welcome and locked states.
+    const controlsHeight = 180.0;
+    final available = (viewport.maxHeight - controlsHeight - typeGrowth * 4).clamp(
       130.0,
       620.0,
     );
@@ -2918,7 +3075,7 @@ class _Home extends State<Home>
     final address = owner;
     // An unfinished background read cannot establish that a wallet is empty.
     // Avoid a duplicate request and show the unverified warning in that case.
-    if (address == null || refreshing) return null;
+    if (!onlineAllowed || address == null || refreshing) return null;
     Live? client;
     try {
       client = removalClient = widget.connect();
@@ -3261,12 +3418,12 @@ class _Home extends State<Home>
   bool get reduced =>
       (options & 4) != 0 || MediaQuery.disableAnimationsOf(context);
 
-  Widget shortcut(SnugGlyph icon, String label, VoidCallback tap) =>
+  Widget shortcut(SnugGlyph icon, String label, VoidCallback? tap) =>
       WalletShortcut(icon: icon, label: label, onPressed: busy ? null : tap);
 
   bool canReviewOriginal(String id) {
     final h = history;
-    if (hidden ||
+    if (hidden || !onlineAllowed || snapshotStale ||
         h == null ||
         refreshing ||
         outboxStale ||
@@ -3292,12 +3449,14 @@ class _Home extends State<Home>
     final count = payments.entries
         .where((p) => p.height == null && p.delta < 0 && !p.missing)
         .length;
-    // The last observed block anchors these statuses, including during a
-    // failed read. The initial zero has no block or confirmation status.
+    final cached = snapshotStale &&
+        (lastUpdate != null || payments.tip > 0 || payments.entries.isNotEmpty);
     final hasBlock = payments.tip > 0;
     final prefix = hasBlock ? 'Block $block · ' : '';
     final status = hidden
         ? 'Balance hidden'
+        : cached
+        ? 'Balance unverified'
         : uncertain.isNotEmpty
         ? '${prefix}Checking payment'
         : count > 0
@@ -3310,7 +3469,7 @@ class _Home extends State<Home>
     final big = MediaQuery.textScalerOf(context).scale(16) > 21;
     final send = Settle(
       enabled: firstVisit,
-      child: shortcut(SnugGlyph.send, 'Send', () => go(View.send)),
+      child: shortcut(SnugGlyph.send, 'Send', onlineAllowed ? () => go(View.send) : null),
     );
     final receive = Settle(
       enabled: firstVisit,
@@ -3324,7 +3483,7 @@ class _Home extends State<Home>
         value: shown == null ? null : displayAmount(shown, useSats),
         concealed: hidden,
         status: status,
-        pending: count > 0 || uncertain.isNotEmpty,
+        pending: cached || count > 0 || uncertain.isNotEmpty,
         onToggle: () {
           feedback();
           setState(() {
@@ -3348,30 +3507,51 @@ class _Home extends State<Home>
                 ],
               ),
       ),
+      if (cached && !hidden)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            lastCheckText(lastUpdate, payments.tip),
+            textAlign: TextAlign.center,
+            style: walletMessageDetail,
+          ),
+        ),
+      if (updateState == 'checking' || updateState == 'offline') ...[
+        const SizedBox(height: 14),
+        Text(
+          updateState == 'checking' ? 'Connecting…' : 'Offline for this session',
+          textAlign: TextAlign.center,
+          style: walletMessageDetail,
+        ),
+      ] else if (!onlineAllowed) ...[
+        const SizedBox(height: 14),
+        connectionCard(),
+      ],
       if (busy) ...[
         const SizedBox(height: 16),
         const Center(child: SnugLoader(label: 'Processing payment')),
       ],
-      for (final txid in uncertain) ...[
-        const SizedBox(height: 14),
-        card([
-          note(
-            'Checking payment status',
-            'We could not verify the submission yet. Check the transaction before trying again.',
-            Icons.schedule_rounded,
-          ),
-          if (!hidden) SelectableText(txid),
-          if (!hidden && canReviewOriginal(txid))
-            button(
-              'Review same transaction',
-              () => go(View.send, retryOriginal: txid),
-              plain: true,
+      if (!hidden)
+        for (final txid in uncertain) ...[
+          const SizedBox(height: 14),
+          card([
+            note(
+              onlineAllowed ? 'Checking payment status' : 'Payment status unknown',
+              'We could not verify the submission yet. Check the transaction before trying again.',
+              Icons.schedule_rounded,
             ),
-        ]),
-      ],
+            SelectableText(txid),
+            if (canReviewOriginal(txid))
+              button(
+                'Review same transaction',
+                () => go(View.send, retryOriginal: txid),
+                plain: true,
+              ),
+          ]),
+        ],
 
       if (hidden) const PaymentsHidden(),
-      if ((hasBlock || _initiallyEmpty) &&
+      if (onlineAllowed && !cached && (hasBlock || _initiallyEmpty) &&
           !hidden &&
           payments.entries.isEmpty &&
           !payments.incomplete &&
@@ -3394,7 +3574,7 @@ class _Home extends State<Home>
             ),
           ],
         ),
-      if (!hidden &&
+      if (onlineAllowed && !hidden &&
           !hasBlock &&
           !_initiallyEmpty &&
           payments.entries.isEmpty &&
@@ -3410,6 +3590,8 @@ class _Home extends State<Home>
         ),
         const SizedBox(height: 3),
         DashboardPayments(
+          stale: snapshotStale,
+          verifiedAt: lastUpdate,
           justSubmitted: justSubmitted,
           history: payments,
           sats: useSats,
@@ -3418,6 +3600,8 @@ class _Home extends State<Home>
         if (payments.incomplete)
           const Text('History incomplete. Spending paused.'),
       ],
+      if (!hidden && outbox.items.isNotEmpty)
+        PendingNotice(outbox: outbox, history: snapshotStale ? null : history),
     ];
   }
 
@@ -3642,6 +3826,16 @@ class _Home extends State<Home>
 
   List<Widget> privacy() => [
     title('Privacy and support'),
+    if (owner == null && stored == true) ...[
+      card([
+        const Text('View this wallet without checking for updates or sharing your Bitcoin address. Sending stays off until you lock and unlock normally.'),
+        button('Unlock offline', () {
+          go(View.lock);
+          if (page == View.lock) unawaited(open(offline: true));
+        }),
+      ]),
+      const SizedBox(height: 16),
+    ],
     card([
       const Text(publisher, style: Snug.action),
       if (email.isNotEmpty) ...[
@@ -3854,11 +4048,19 @@ class _Home extends State<Home>
               ),
             ),
           ),
+          const Padding(
+            padding: EdgeInsets.only(top: 16),
+            child: Text(
+              'This address stays the same for deposits and change. Anyone who knows it can link your Bitcoin activity.',
+              textAlign: TextAlign.center,
+              style: walletMessageDetail,
+            ),
+          ),
         ];
       case View.scan:
         return cameraView();
       case View.send:
-        final live = history != null;
+        final live = !snapshotStale;
         final balance = _maskSend
             ? null
             : live
@@ -3881,7 +4083,7 @@ class _Home extends State<Home>
             Text.rich(
               TextSpan(
                 text: !live && balance != null
-                    ? 'Balance · '
+                    ? 'Last known · '
                     : live && retryingOriginal
                     ? 'Original inputs · '
                     : 'Available · ',
@@ -4022,6 +4224,15 @@ class _Home extends State<Home>
           if (maximumWarning(p) case final warning?)
             Padding(padding: const EdgeInsets.only(top: 12), child: warning),
           if (retryingOriginal) Text('Same transaction ID · ${p.txid}'),
+          if (!retryingOriginal && outbox.items.values.any(
+            (r) => r.recipient == p.recipient && r.total - r.fee == p.amount,
+          ))
+            note(
+              'Possible duplicate payment',
+              'An unresolved payment has this same address and amount. Approving sends a separate payment. Check Activity first.',
+              Icons.warning_amber_rounded,
+              warning: true,
+            ),
           if (p.coins.any((c) => outbox.items.containsKey(c.txid)))
             const Padding(
               padding: EdgeInsets.only(top: 12),
@@ -4401,6 +4612,11 @@ class _Home extends State<Home>
                     : page == View.activity && !busy && !hidden
                     ? BitcoinResults(
                         key: activityKey,
+                        stale: snapshotStale,
+                        verifiedAt: lastUpdate,
+                        offline: !onlineAllowed,
+                        approved: outbox.items,
+                        owner: owner,
                         notes: notes,
                         onNotesChanged: updateFlowNotes,
                         onInteraction: touch,

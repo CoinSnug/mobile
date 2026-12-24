@@ -1,6 +1,6 @@
 import 'package:coinsnug_btc/address_paste.dart';
 import 'package:coinsnug_btc/finish.dart' show Snug;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;

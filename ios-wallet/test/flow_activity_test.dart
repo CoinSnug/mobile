@@ -2,6 +2,7 @@ import 'package:coinsnug_btc/bitcoin_results.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/flow_header.dart';
 import 'package:coinsnug_btc/flow_notes.dart';
+import 'package:coinsnug_btc/flow_receipt.dart';
 import 'package:coinsnug_btc/payment_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +45,9 @@ Future<void> show(
   double scale = 1,
   bool reduce = false,
   PaymentLog? log,
+  bool stale = false,
+  bool offline = false,
+  DateTime? verifiedAt,
   Future<bool> Function(FlowNotes)? save,
   FlowNotes? initial,
 }) async {
@@ -63,6 +67,9 @@ Future<void> show(
             ),
             child: BitcoinResults(
               history: log ?? sample,
+              stale: stale,
+              offline: offline,
+              verifiedAt: verifiedAt,
               refresh: () async {},
               refreshing: false,
               sats: false,
@@ -84,6 +91,118 @@ Future<void> show(
 FlowHeader header(WidgetTester t) =>
     t.widget<FlowHeader>(find.byType(FlowHeader));
 void main() {
+  testWidgets(
+    'An open receipt loses depth on failure and reorg until a new check',
+    (t) async {
+      final last = DateTime(2026, 12, 24, 14, 5);
+      final next = DateTime(2026, 12, 24, 14, 9);
+      Finder receipt(String text) => find.descendant(
+        of: find.byType(FlowReceipt),
+        matching: find.text(text, findRichText: true),
+      );
+      await show(t, log: PaymentLog.empty, offline: true);
+      expect(
+        find.text('Live activity is unavailable while offline.'),
+        findsOneWidget,
+      );
+      expect(find.byType(FirstLookup), findsNothing);
+      expect(find.byTooltip('Refresh activity'), findsNothing);
+      await show(t, verifiedAt: last);
+      await hit(t, row(2));
+      expect(receipt('2 confirmations'), findsOneWidget);
+      expect(receipt('View on mempool.space'), findsOneWidget);
+      // A failed read can leave the very same PaymentLog instance in memory.
+      await show(t, stale: true, verifiedAt: last);
+      expect(receipt('Status unknown'), findsOneWidget);
+      expect(
+        receipt('Last checked 24 Dec 2026, 14:05 · Block 950,000'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('confirmation'), findsNothing);
+      expect(find.text('Confirmed'), findsNothing);
+      expect(header(t).partial, isTrue);
+      await show(t, offline: true, verifiedAt: last);
+      expect(receipt('View on mempool.space'), findsNothing);
+      expect(receipt('Status unknown'), findsOneWidget);
+      expect(
+        find.text('Saved activity · Current status unknown'),
+        findsOneWidget,
+      );
+      await show(
+        t,
+        log: PaymentLog(950001, [sample.entries[1].archived()], false),
+        verifiedAt: next,
+      );
+      expect(receipt('Status unknown'), findsOneWidget);
+      expect(receipt('Block'), findsNothing);
+      expect(
+        receipt('Last checked 24 Dec 2026, 14:09 · Block 950,001'),
+        findsOneWidget,
+      );
+      await show(
+        t,
+        log: PaymentLog(950002, [sample.entries[1]], false),
+        verifiedAt: DateTime(2026, 12, 24, 14, 16),
+      );
+      expect(receipt('Confirmed'), findsOneWidget);
+      expect(receipt('4 confirmations'), findsOneWidget);
+      expect(receipt(id(2)), findsOneWidget);
+      expect(find.text('Saved activity · Current status unknown'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Saved dashboard rows expose time and unknown status to screen readers',
+    (t) async {
+      final last = DateTime(2026, 12, 24, 14, 5);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 850);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Snug.theme(),
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 850),
+                textScaler: TextScaler.linear(2),
+              ),
+              child: SingleChildScrollView(
+                child: DashboardPayments(
+                  history: PaymentLog(
+                    950000,
+                    sample.entries.take(2).toList(),
+                    false,
+                  ),
+                  sats: true,
+                  stale: true,
+                  verifiedAt: last,
+                  justSubmitted: id(1),
+                  onPressed: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Status unknown'), findsNWidgets(2));
+      expect(find.text('Confirmed'), findsNothing);
+      expect(find.text('Pending'), findsNothing);
+      expect(find.text('Outgoing'), findsOneWidget);
+      expect(find.text('Incoming'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(
+          RegExp(
+            'Status unknown, Last checked 24 Dec 2026, 14:05 · Block 950,000',
+          ),
+        ),
+        findsNWidgets(2),
+      );
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'Flow matches the chosen month, filters do not recalculate the chart',
     (t) async {

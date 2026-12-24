@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 
 import 'bitcoin_results.dart' show displayAmount;
 import 'finish.dart';

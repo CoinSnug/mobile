@@ -1,5 +1,14 @@
 import 'payment_log.dart';
 
+enum PaymentStatus {
+  unknown('Status unknown'),
+  pending('Pending'),
+  confirmed('Confirmed');
+
+  const PaymentStatus(this.label);
+  final String label;
+}
+
 /// Calendar projection of the display log. Never used to plan a payment.
 final class FlowMonth {
   final int received;
@@ -81,8 +90,27 @@ final class FlowMonth {
       !tx.missing &&
       tx.timestamp != null &&
       tx.height != null &&
-      tx.height! >= 0 &&
+      tx.height! > 0 &&
       tx.height! <= tip;
+
+  // Keep the list, accessible text, search and open receipt in agreement.
+  // A saved height is useful for history, never for current depth offline.
+  static PaymentStatus statusOf(Payment tx, int tip, {required bool stale}) {
+    if (stale || tx.missing) return PaymentStatus.unknown;
+    if (tx.height == null && tx.timestamp == null) return PaymentStatus.pending;
+    return _confirmed(tx, tip)
+        ? PaymentStatus.confirmed
+        : PaymentStatus.unknown;
+  }
+
+  static String directionOf(Payment tx, PaymentStatus status) {
+    if (tx.coinbase) return 'Mining reward';
+    if (tx.delta == 0) return 'No net change';
+    if (status == PaymentStatus.unknown) {
+      return tx.delta > 0 ? 'Incoming' : 'Outgoing';
+    }
+    return tx.delta > 0 ? 'Received' : 'Sent';
+  }
 
   /// Only offer months present in the log, including archived payments.
   static List<DateTime> choices(PaymentLog log, DateTime now) {
@@ -134,6 +162,7 @@ final class FlowMonth {
     PaymentLog log,
     String query, {
     Map<String, String> labels = const {},
+    bool stale = false,
   }) {
     final text = query.trim().toLowerCase().replaceAll(_spaces, ' ');
     if (text.isEmpty) return List.unmodifiable(log.entries);
@@ -169,21 +198,9 @@ final class FlowMonth {
               '$sign${_btc(absolute)}'.contains(needle)))
         return true;
       if (signed) return false;
-      final direction = tx.coinbase
-          ? 'mining reward'
-          : tx.delta == 0
-          ? 'no net change'
-          : tx.delta > 0
-          ? 'received'
-          : 'sent';
-      final status = tx.missing
-          ? 'status unknown'
-          : tx.height == null
-          ? 'pending'
-          : _confirmed(tx, log.tip)
-          ? 'confirmed'
-          : 'status unknown';
-      if ('$direction $status'.contains(text)) return true;
+      final status = statusOf(tx, log.tip, stale: stale);
+      final direction = directionOf(tx, status);
+      if ('$direction ${status.label}'.toLowerCase().contains(text)) return true;
       if (tx.height != null &&
           'block ${tx.height}'.contains(needle) &&
           needle.isNotEmpty)

@@ -13,9 +13,9 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify import ROOT, manifest, verify, check
 
-PIN = '2c9eb20739dfec95e2c74bd3dfa4601b0a8a36aa'
-WRAPPER = 'ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0'
-DIST = 'a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff'
+PIN = 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3'
+WRAPPER = '497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7'
+DIST = '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746'
 PREFIX = 'android-wallet/'
 
 
@@ -40,14 +40,14 @@ def prepare(files, out):
     check('signingConfig' not in text and 'CS_BTC_' not in text, 'Signing was not removed')
     config.write_bytes(text.encode('utf8'))
     p = (out / 'android/gradle/wrapper/gradle-wrapper.properties').read_text('ascii')
-    check('distributionSha256Sum='+DIST in p and 'gradle-8.14.9-bin.zip' in p, 'Wrong Gradle distribution')
+    check('distributionSha256Sum='+DIST in p and 'gradle-9.5.0-bin.zip' in p, 'Wrong Gradle distribution')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument('--prepare-only', action='store_true', help='Check staging without running Gradle.')
-    choice.add_argument('--wrapper', type=Path, help='Official Gradle 8.14.9 wrapper JAR outside the checkout')
+    choice.add_argument('--wrapper', type=Path, help='Official Gradle 9.5.0 wrapper JAR outside the checkout')
     args = parser.parse_args()
     files = manifest()
     verify(files)
@@ -62,7 +62,7 @@ def main():
         check(sha256(data).hexdigest() == WRAPPER, 'Wrong wrapper hash. Stop and verify the download.')
         (work / 'android/gradle/wrapper/gradle-wrapper.jar').write_bytes(data)
         flutter = shutil.which('flutter')
-        check(flutter, 'Flutter 3.41.5 not found')
+        check(flutter, 'Flutter 3.50.4 not found')
         env = dict(os.environ, GRADLE_USER_HOME=str(Path(d) / 'gradle'),
                    FLUTTER_SUPPRESS_ANALYTICS='true', DART_SUPPRESS_ANALYTICS='true')
         def run(*args, capture=False):

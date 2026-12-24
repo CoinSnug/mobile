@@ -15,6 +15,7 @@ This includes the CoinSnug PNG artwork under both `assets/` directories, Android
 | DM Sans and modified SnugFigures numerals | [SIL Open Font License 1.1](ios-wallet/assets/OFL.txt), also bundled on [Android](android-wallet/assets/OFL.txt). SnugFigures provides fixed-width decimal figures. |
 | English BIP39 word list from embit | MIT, copyright 2020 Stepan Snigirev. Full notice in [Android](android-wallet/lib/english1154.dart) and [iPhone](ios-wallet/lib/english1154.dart). |
 | [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core) | [Apache 2.0](android-wallet/assets/ZXing-LICENSE.txt). The Android app includes the original snapshot’s decoder JAR. |
+| Google Play in-app updates 2.1.0 | Android resolves `com.google.android.play:app-update` at build time. Review its terms, transitive dependencies and required notices before distribution. |
 | Gradle launcher scripts | [Apache 2.0](licenses/Apache-2.0.txt). The existing Windows launcher includes a CoinSnug JDK selection adjustment. The wrapper JAR is obtained separately. |
 | Flutter framework and Flutter-generated platform scaffolding | [Flutter licence](licenses/Flutter.txt) |
 | Dart crypto 3.0.7 | [Licence](licenses/crypto.txt) |

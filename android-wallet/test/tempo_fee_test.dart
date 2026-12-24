@@ -5,7 +5,7 @@ import 'package:coinsnug_btc/main.dart' as app;
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'package:coinsnug_btc/wallet.dart' show Plan;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

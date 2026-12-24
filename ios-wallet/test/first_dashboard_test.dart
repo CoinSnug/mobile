@@ -209,7 +209,7 @@ void main() {
       client.requests.last.completeError(TimeoutException('Offline again'));
       await t.pumpAndSettle();
       expect(find.text('0.001 BTC'), findsOneWidget);
-      expect(find.text('Received'), findsOneWidget);
+      expect(find.text('Incoming'), findsOneWidget);
       expect(client.writes, [100000]);
       await t.pumpWidget(const SizedBox.shrink());
     },

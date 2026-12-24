@@ -215,7 +215,7 @@ void main() {
       expect(find.textContaining('Showing saved payments'), findsOneWidget);
       expect(find.text('Status unknown'), findsOneWidget);
       expect(find.text('Confirmed'), findsNothing);
-      await t.tap(find.text('Received'));
+      await t.tap(find.text('Incoming'));
       await t.pumpAndSettle();
       expect(find.textContaining('confirmation'), findsNothing);
       expect(find.text(entries.first.txid), findsOneWidget);

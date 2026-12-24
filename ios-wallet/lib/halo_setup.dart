@@ -192,7 +192,7 @@ class HaloIntro extends StatelessWidget {
                   icon: Icon(Icons.public_rounded, size: 20, color: Snug.blue),
                   heading: 'Automatic balance updates',
                   detail:
-                      'For balance checks, Blockstream and mempool.space receive your public address and IP address. Blockstream broadcasts your signed payments.',
+                      'CoinSnug refreshes your balance after setup and each regular unlock. To open the wallet offline, choose Unlock offline under Privacy and support on the lock screen.',
                 ),
               ],
             ),

@@ -228,7 +228,7 @@ void main() {
         expect(find.text('Bitcoin sent'), findsOneWidget);
         expect(find.byKey(const ValueKey('sea-glass-pill')), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
-        expect(find.text('Pending'), findsOneWidget);
+        expect(find.text('Status unknown'), findsNWidgets(3));
         expect(firstLookup.isCompleted, isFalse);
         final address = BitcoinAddress.parse(vector.a)!;
         final id = service.reserved!;
@@ -251,11 +251,11 @@ void main() {
         service.afterPost = (_) async => throw StateError('offline');
         await press('Unlock wallet', until: 'Receive');
         expect(find.text(remaining), findsOneWidget);
-        expect(find.textContaining('Last updated'), findsNothing);
-        expect(find.textContaining('Send pending'), findsOneWidget);
-        expect(find.text('Pending'), findsOneWidget);
+        expect(find.textContaining('Last checked'), findsWidgets);
+        expect(find.textContaining('Balance unverified'), findsOneWidget);
+        expect(find.text('Status unknown'), findsNWidgets(3));
         await press('Send');
-        expect(find.text('Balance · 0.00194716 BTC'), findsOneWidget);
+        expect(find.text('Last known · 0.00194716 BTC'), findsOneWidget);
         await t.tap(find.byType(BackButton));
         await t.pumpAndSettle();
         service.afterPost = (_) async => _observed(address, id, false);
