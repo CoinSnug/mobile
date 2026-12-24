@@ -1,5 +1,15 @@
 # CoinSnug changelog
 
+## 12.5.4 · 24 December 2026
+
+**Android Direct APK · 1.0.50 (build 53)**
+
+- The signed APK from [coinsnug.com](https://coinsnug.com/download/android/) now checks the minimum supported version directly with CoinSnug. A normal unlock can start syncing without a Play Store account. An unavailable or invalid check keeps the wallet offline and offers **Check again**.
+- Private USB builds recognise supported ADB installation metadata on newer Android devices. The USB check is confined to private builds. Google Play bundles continue to require a Google Play response.
+- The privacy policy identifies the service used by the selected build. **Unlock offline**, separate payment approval and the receipt contrast fix remain in place.
+
+See the [release record](SNAPSHOT.md#android-direct-apk) for the APK checksum and signing certificate. iPhone remains at 12.5.3 (1.0.49, build 52).
+
 ## 12.5.3 · 24 December 2026
 
 **Android and iPhone · 1.0.49 (build 52) · Source for review**

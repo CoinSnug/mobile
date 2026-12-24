@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Allow getInstallSourceInfo to report the adb initiator on Android 11+. -->
+    <queries>
+        <package android:name="com.android.shell" />
+    </queries>
+</manifest>

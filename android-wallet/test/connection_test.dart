@@ -7,8 +7,9 @@ import 'flow_test.dart' show Offline;
 import 'resume1221_test.dart' show background, foreground;
 import 'wallet_test.dart' as vector;
 
-// Run twice. Only the private USB test build sets the local test flag on a device.
-const review = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
+// Run for Play, direct APK and private USB. Only USB can use a local grant.
+const direct = bool.fromEnvironment('COINSNUG_DIRECT_APK');
+const review = !direct && bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
 
 void main() {
   for (final scenario in [
@@ -106,7 +107,7 @@ void main() {
               case 'openUpdate':
                 expectSync(call.arguments, isNull);
                 calls.add('store');
-                return true;
+                return !direct || calls.length > 2;
               default:
                 throw StateError(call.method);
             }
@@ -134,6 +135,17 @@ void main() {
             await press(find.byTooltip('Privacy and support'));
             expect(find.text('CoinSnug · Privacy policy'), findsOneWidget);
             expect(find.text('Automatic connections'), findsOneWidget);
+            expect(
+              find.textContaining('checks for updates through Google Play'),
+              direct ? findsNothing : findsOneWidget,
+            );
+            expect(
+              find.textContaining('checks for updates at coinsnug.com over HTTPS'),
+              direct ? findsOneWidget : findsNothing,
+            );
+            if (direct) {
+              expect(find.textContaining('The site can see your IP address. The update check sends no wallet data.'), findsOneWidget);
+            }
             expect(find.textContaining('Blockstream and mempool.space receive your IP address and public Bitcoin address'), findsOneWidget);
             expect(find.textContaining('the same address for deposits and change'), findsOneWidget);
             expect(find.textContaining('can link your payments'), findsOneWidget);
@@ -200,6 +212,10 @@ void main() {
           expect(network.events, isEmpty);
           if (scenario == 'offline') {
             expect(find.text('Offline for this session'), findsOneWidget);
+            expect(find.text('Check again'), findsNothing);
+            final dynamic state = t.state(find.byType(Home));
+            await state.pullWallet();
+            await state.connectWallet();
             sendEnabled(false);
             await press(find.text('Receive'));
             await press(find.byType(BackButton));
@@ -261,20 +277,46 @@ void main() {
           }
         } else if (scenario == 'required') {
           expect(find.text('Update required'), findsOneWidget);
+          expect(find.text('Check again'), findsNothing);
+          final dynamic state = t.state(find.byType(Home));
+          await state.pullWallet();
+          await state.connectWallet();
+          expect(calls, ['check']);
           sendEnabled(false);
-          await press(find.text('Open Google Play'));
+          const link = direct ? 'Open coinsnug.com' : 'Open Google Play';
+          expect(find.text(direct ? 'Open Google Play' : 'Open coinsnug.com'), findsNothing);
+          await press(find.text(link));
           expect(calls, ['check', 'store']);
+          if (direct) {
+            final fallback = find.textContaining('https://coinsnug.com/download/android/');
+            expect(fallback, findsOneWidget);
+            await press(find.text(link));
+            expect(calls, ['check', 'store', 'store']);
+            expect(fallback, findsNothing);
+            sendEnabled(false);
+          }
           expect(find.text('Receive'), findsOneWidget);
           expect(network.events, isEmpty);
         } else if (prelistingCases.contains(scenario)) {
           expect(calls, review ? ['check', 'grant'] : ['check']);
           if (review && scenario == 'unlisted') {
+            expect(find.text('Wallet offline'), findsNothing);
+            expect(find.text('Check again'), findsNothing);
             expect(network.events, ['read']);
             sendEnabled(true);
             await lock();
             await unlock();
             expect(network.events, ['read', 'read']);
             expect(calls, ['check', 'grant', 'check', 'grant']);
+            expect(find.text('Wallet offline'), findsNothing);
+            await lock();
+            calls.clear();
+            network.events.clear();
+            await unlock(offline: true);
+            expect(find.text('Offline for this session'), findsOneWidget);
+            expect(calls, isEmpty);
+            expect(network.events, isEmpty);
+            sendEnabled(false);
           } else {
             sendEnabled(false);
             if (review && scenario.startsWith('grant')) {
@@ -319,12 +361,18 @@ void main() {
         } else {
           expect(calls, ['check']);
           expect(network.events, isEmpty);
+          expect(find.text('Wallet offline'), findsOneWidget);
+          expect(
+            find.textContaining('Could not check for updates at coinsnug.com'),
+            direct ? findsOneWidget : findsNothing,
+          );
           expect(find.text('Check again'), findsOneWidget);
           sendEnabled(false);
           if (scenario == 'retry') {
             await press(find.text('Check again'));
             expect(calls, ['check', 'check']);
             expect(network.events, ['read']);
+            expect(find.text('Wallet offline'), findsNothing);
             sendEnabled(true);
           }
         }

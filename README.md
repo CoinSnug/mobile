@@ -1,13 +1,15 @@
 # CoinSnug for Android and iPhone
 
-CoinSnug is a self-custody Bitcoin wallet. Both 12.5.3 review candidates use **1.0.49, build 52**. See the [changelog](CHANGELOG.md) for the new privacy policy layout and the Android receipt contrast fix.
+CoinSnug is a self-custody Bitcoin wallet. This repository contains the Android 12.5.4 source for the [Direct APK preview](https://coinsnug.com/download/android/) and the previous iPhone 12.5.3 source. See the [changelog](CHANGELOG.md) for platform-specific changes.
 
-> **Source for review only.** Both apps target Bitcoin mainnet. Do not import a real recovery phrase, use a funded wallet or send funds with a review build. No installer or signed store release is supplied here.
+> **Preview for review only.** Both apps target Bitcoin mainnet. Use an empty test wallet. Keep real recovery words and funds out of review builds. An independent security review is pending.
 
-| Platform | Source snapshot | Native code | Minimum OS |
-| --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.5.3 review notes](android-wallet/REVIEW.md) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.5.3 review notes](ios-wallet/REVIEW.md) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| Platform | Project | App version | Native code | Minimum OS |
+| --- | --- | --- | --- | --- |
+| [Android](android-wallet/) | [12.5.4](android-wallet/REVIEW.md) | 1.0.50 (53) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.5.3](ios-wallet/REVIEW.md) | 1.0.49 (52) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+
+The [Android release record](SNAPSHOT.md#android-direct-apk) gives the website APK’s SHA-256, signing certificate fingerprint and verification limits. Follow the [file and signature checks](BUILDING.md#verify-the-direct-apk) before installing. Git contains the source and checksum only.
 
 ## Start with the source
 
@@ -36,7 +38,7 @@ See [build instructions](BUILDING.md) for simulator, unsigned Android, and isola
 
 ## Protect your wallet
 
-After successful authentication during setup, restoration or a normal unlock, each app checks its version. Google Play on Android or Apple on iPhone can see the app identifier and IP address. If the check permits a connection, the wallet refreshes automatically. Blockstream and mempool.space see the public Bitcoin address and device IP address. Locking ends the session. Each payment still requires separate approval.
+After successful authentication during setup, restoration or a normal unlock, each app checks its version. The Direct APK contacts coinsnug.com, which sees the IP address. Google Play builds and iPhone builds use their respective stores, which can see the app identifier and IP address. If the check permits a connection, the wallet refreshes automatically. Blockstream and mempool.space see the public Bitcoin address and device IP address. Locking ends the session. Each payment still requires separate approval.
 
 Tap the shield on the lock screen to read the privacy policy before unlocking. Choose **Unlock offline** there to skip the automatic connection for one session. The [Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) notes explain the private test settings for use before store listing.
 

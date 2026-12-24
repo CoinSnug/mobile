@@ -5,19 +5,28 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Keep the Dart and native sides in the same build mode. Distribution
-// bundles must never contain the private pre-listing USB review mode.
-val localReview = providers.gradleProperty("dart-defines").orNull.orEmpty()
-    .split(",").contains(Base64.getEncoder().encodeToString("COINSNUG_LOCAL_REVIEW=true".toByteArray()))
-if (localReview) {
+// A distribution bundle must always use the Play update service.
+val coinSnugDefines = providers.gradleProperty("dart-defines").orNull.orEmpty().split(",")
+fun coinSnugFlag(name: String) = coinSnugDefines.contains(
+    Base64.getEncoder().encodeToString("$name=true".toByteArray()))
+val localReview = coinSnugFlag("COINSNUG_LOCAL_REVIEW")
+val directApk = coinSnugFlag("COINSNUG_DIRECT_APK")
+require(!(localReview && directApk)) { "Select exactly one APK channel" }
+val directCert = if (directApk) requireNotNull(System.getenv("CS_DIRECT_CERT_SHA256")) else ""
+if (directApk) require(Regex("[0-9a-f]{64}").matches(directCert)) { "Expected direct signer digest" }
+if (localReview || directApk) {
     require(gradle.startParameter.taskNames.isNotEmpty() &&
         gradle.startParameter.taskNames.all { it.substringAfterLast(':').equals("assembleRelease", true) }) {
-        "Local review is restricted to the private release APK task"
+        "Direct and private review builds are restricted to release APKs"
     }
 }
 
 android {
     buildFeatures { buildConfig = true }
+    // Only the local APK needs visibility of the package that initiated adb.
+    if (localReview) {
+        sourceSets.getByName("release").manifest.srcFile("src/localReview/AndroidManifest.xml")
+    }
     namespace = "com.coinsnug.wallet"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -50,6 +59,9 @@ android {
     }
     defaultConfig {
         buildConfigField("boolean", "COINSNUG_LOCAL_REVIEW", localReview.toString())
+        buildConfigField("boolean", "COINSNUG_DIRECT_APK", directApk.toString())
+        buildConfigField("String", "CS_DIRECT_CERT_SHA256", "\"$directCert\"")
+        manifestPlaceholders["coinSnugChannel"] = if (directApk) "direct" else if (localReview) "usb" else "play"
         applicationId = "com.coinsnug.wallet.bitcoin"
         minSdk = 30
         targetSdk = flutter.targetSdkVersion
