@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

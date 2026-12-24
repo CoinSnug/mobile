@@ -232,16 +232,16 @@ void main() {
           await t.pumpAndSettle();
           expect(find.text('0.001 BTC'), findsOneWidget);
           expectSilent();
-          expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
+          expect(find.text('Balance unverified'), findsOneWidget);
           expect(
             t
                 .widget<TextButton>(find.widgetWithText(TextButton, 'Send'))
                 .onPressed,
             isNotNull,
           );
-          expect(find.text('Received'), findsOneWidget);
+          expect(find.text('Incoming'), findsOneWidget);
           await press('Activity');
-          expect(find.text('Received'), findsOneWidget);
+          expect(find.textContaining('Current status unknown'), findsWidgets);
           expectSilent();
           await elapse(6);
           expect(live.events, ['read', 'read', 'read']);
@@ -260,8 +260,8 @@ void main() {
           await elapse(30);
           expect(find.text('0.001 BTC'), findsOneWidget);
           expectSilent();
-          expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
-          expect(find.text('Received'), findsOneWidget);
+          expect(find.text('Balance unverified'), findsOneWidget);
+          expect(find.text('Incoming'), findsOneWidget);
           await elapse(4);
           expect(live.events.length, 2);
           await elapse(1);

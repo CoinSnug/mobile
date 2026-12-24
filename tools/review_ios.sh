@@ -9,6 +9,7 @@ fi
 export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true
 python3 -IB tools/verify.py
 cd ios-wallet
+python3 -IB tools/verify_ios_payments.py
 flutter --no-version-check --version --machine | python3 -IB -c '
 import json,sys
 if json.load(sys.stdin)["frameworkRevision"] != "2c9eb20739dfec95e2c74bd3dfa4601b0a8a36aa":
@@ -51,10 +52,10 @@ if choices:
     print(udid)
 ')"
 if [[ -z "$device" ]]; then
-  echo 'Add an iPhone simulator with iOS 15 or later in Xcode, then run bash check-mac.sh again.' >&2
+  echo 'Add an iPhone simulator with iOS 15 or later in Xcode, then run bash tools/review_ios.sh again.' >&2
   exit 1
 fi
-echo "CoinSnug 12.2.27 • Building and testing the iPhone simulator ($sim_arch)."
+echo "CoinSnug 12.5.3 • Building and testing the iPhone simulator ($sim_arch)."
 flutter --no-version-check build ios --simulator --debug --config-only --no-pub
 xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
   -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \

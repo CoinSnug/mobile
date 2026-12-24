@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:coinsnug_btc/coin_art.dart';
 import 'package:coinsnug_btc/inlay.dart' show inlayMark;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;
 

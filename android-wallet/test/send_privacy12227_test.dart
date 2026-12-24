@@ -1,7 +1,7 @@
 // Synthetic wallet and provider responses only. No phone, keys, or broadcast.
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/fee_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -91,7 +91,7 @@ void main() {
         await data.tap(t, 'Show balance');
         expect(
           find.text(
-            cacheOnly ? 'Balance · 0.001 BTC' : 'Available · 0.001 BTC',
+            cacheOnly ? 'Last known · 0.001 BTC' : 'Available · 0.001 BTC',
           ),
           findsOneWidget,
         );

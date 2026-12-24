@@ -25,6 +25,9 @@ final class WalletBridge: NSObject {
     private var ready = false
     private var walletID: UUID?
     private var session: UUID?
+    private let storePolicy = StorePolicy()
+    private var lookup: StoreLookup?
+    private var storeGrant = StoreGrant()
     private var approval: Approval?
     private var generation: UInt64 = 0
     private var recentTokens = [String]()
@@ -153,6 +156,10 @@ final class WalletBridge: NSObject {
     private func endSession() {
         generation &+= 1
         session = nil
+        storeGrant = StoreGrant()
+        let active = lookup
+        lookup = nil
+        active?.cancel()
         camera.stop()
         if let item = approval { finish(item, "cancelled") }
     }
@@ -243,6 +250,42 @@ final class WalletBridge: NSObject {
         let args = call.arguments
         let probe = method == "pending" && args == nil
         guard let id = walletID, probe || session == id else { reply(Self.unavailable); return }
+        if method == "checkForUpdate" {
+            guard args == nil, lookup == nil, approval == nil else { reply("unavailable"); return }
+            storeGrant = StoreGrant()
+            // If an update is already known to be required there is no
+            // reason to contact the store again on this installation.
+            guard storePolicy.updateURL == nil else { reply("required"); return }
+            let stamp = generation
+            let request = StoreLookup()
+            lookup = request
+            request.start { [weak self, weak request] data in
+                guard let self = self, let request = request, self.lookup === request else {
+                    reply("unavailable")
+                    return
+                }
+                self.lookup = nil
+                guard self.generation == stamp, self.session == id, self.foreground, self.approval == nil else {
+                    reply("unavailable")
+                    return
+                }
+                let status = self.storePolicy.evaluate(data)
+                self.storeGrant.record(status)
+                reply(status.rawValue)
+            }
+            return
+        }
+        if method == "allowUnlisted" {
+            guard args == nil, lookup == nil, approval == nil else { reply(false); return }
+            reply(storeGrant.allowUnlisted())
+            return
+        }
+        if method == "openUpdate" {
+            guard args == nil, lookup == nil, approval == nil,
+                  let url = storePolicy.updateURL else { reply(false); return }
+            UIApplication.shared.open(url, options: [:]) { ok in reply(ok) }
+            return
+        }
         if method == "preferences" {
             let value = UserDefaults.standard.object(forKey: "displayOptions") ?? 0
             reply(WalletState.displayOptions(value) ?? 1)
@@ -282,6 +325,7 @@ final class WalletBridge: NSObject {
         }
         guard let request = request, !recentTokens.contains(request.token),
               (request.action == .create) == (walletID == nil),
+              request.action != .payment || storeGrant.permitsPayment(),
               (request.action == .payment) == (session != nil) else { reply("blocked"); return }
         recentTokens.append(request.token)
         if recentTokens.count > 128 { recentTokens.removeFirst() }
@@ -316,7 +360,8 @@ final class WalletBridge: NSObject {
         queue.async {
             let valid = {
                 DispatchQueue.main.sync {
-                    self.approval === ticket && self.foreground && DispatchTime.now() < ticket.deadline
+                    self.approval === ticket && self.foreground && DispatchTime.now() < ticket.deadline &&
+                        (action != .payment || self.storeGrant.permitsPayment())
                 }
             }
             do {
@@ -341,7 +386,8 @@ final class WalletBridge: NSObject {
                 }
                 DispatchQueue.main.async {
                     guard self.approval === ticket else { return }
-                    guard self.foreground, DispatchTime.now() < ticket.deadline else {
+                    guard self.foreground, DispatchTime.now() < ticket.deadline,
+                          action != .payment || self.storeGrant.permitsPayment() else {
                         self.finish(ticket, "cancelled")
                         return
                     }

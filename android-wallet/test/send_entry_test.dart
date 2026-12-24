@@ -5,7 +5,7 @@ import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/service_limits.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -178,7 +178,7 @@ void main() {
         expect(
           find.textContaining(
             RegExp(
-              'reconnect|connection|offline|couldn.t (get|verify|update)|last known|checking your balance',
+              'reconnect|connection|offline|couldn.t (get|verify|update)|checking your balance',
               caseSensitive: false,
             ),
           ),
@@ -274,7 +274,7 @@ void main() {
           _ => 1,
         };
         if (state == _State.offline) {
-          expect(find.text('Balance · 0.001 BTC'), findsOneWidget);
+          expect(find.text('Last known · 0.001 BTC'), findsOneWidget);
           expect(find.textContaining('Available ·'), findsNothing);
           quiet();
           await t.pump(const Duration(seconds: 5));

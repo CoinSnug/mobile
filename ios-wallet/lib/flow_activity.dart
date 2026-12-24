@@ -4,6 +4,11 @@ class BitcoinResults extends StatefulWidget {
   const BitcoinResults({
     super.key,
     required this.history,
+    this.verifiedAt,
+    this.stale = false,
+    this.offline = false,
+    this.owner,
+    this.approved = const <String, PendingSend>{},
     this.initiallyEmpty = false,
     this.retryable = const <String>{},
     this.reviewOriginal,
@@ -15,6 +20,11 @@ class BitcoinResults extends StatefulWidget {
     required this.refreshing,
   });
   final PaymentLog history;
+  final DateTime? verifiedAt;
+  final bool stale;
+  final bool offline;
+  final String? owner;
+  final Map<String, PendingSend> approved;
   final bool initiallyEmpty;
   final Set<String> retryable;
   final ValueChanged<String>? reviewOriginal;
@@ -64,6 +74,7 @@ class BitcoinResultsState extends State<BitcoinResults>
       _copying = false;
   Timer? _clear;
   bool get sats => _unit ?? widget.sats;
+  bool get _stale => widget.offline || widget.stale;
   PaymentLog get history => widget.history;
   _Panel? get _panel => _panels.lastOrNull;
   Payment? get _payment => _id == null
@@ -226,10 +237,21 @@ class BitcoinResultsState extends State<BitcoinResults>
     if (_panel != null) _close();
   }
 
+  String _filterName(String name) {
+    if (!_stale) return name;
+    return switch (name) {
+      'Pending' => 'Previously pending',
+      'Sent' => 'Outgoing',
+      'Received' => 'Incoming',
+      _ => name,
+    };
+  }
+
   bool _matches(Payment row) => switch (_filter) {
     'Received' => row.delta > 0,
     'Sent' => row.delta < 0,
-    'Pending' => !row.missing && row.height == null,
+    'Pending' =>
+      FlowMonth.statusOf(row, history.tip, stale: false) == PaymentStatus.pending,
     'Saved' => widget.notes.saved.contains(row.txid),
     _ => true,
   };
@@ -274,7 +296,8 @@ class BitcoinResultsState extends State<BitcoinResults>
 
   Future<void> _openTransaction() async {
     final id = _id;
-    if (_panel != _Panel.receipt ||
+    if (widget.offline ||
+        _panel != _Panel.receipt ||
         id == null ||
         _opening ||
         !FlowNotes.validId(id))
@@ -333,29 +356,40 @@ class BitcoinResultsState extends State<BitcoinResults>
                 )
               : null,
         ),
-        PressScale(
-          enabled: !widget.refreshing,
-          child: IconButton(
-            tooltip: 'Refresh activity',
-            onPressed: widget.refreshing ? null : widget.refresh,
-            style: IconButton.styleFrom(
-              backgroundColor: Colors.white,
-              disabledBackgroundColor: Colors.white,
-              minimumSize: const Size.square(48),
+        if (!widget.offline)
+          PressScale(
+            enabled: !widget.refreshing,
+            child: IconButton(
+              tooltip: 'Refresh activity',
+              onPressed: widget.refreshing ? null : widget.refresh,
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.white,
+                disabledBackgroundColor: Colors.white,
+                minimumSize: const Size.square(48),
+              ),
+              icon: const SnugIcon(SnugGlyph.retry, size: 21, color: Snug.blue),
             ),
-            icon: const SnugIcon(SnugGlyph.retry, size: 21, color: Snug.blue),
           ),
-        ),
       ],
     ),
   );
 
   Widget _footer() {
+    if (widget.offline && history.tip == 0 && history.entries.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Text(
+          'Live activity is unavailable while offline.',
+          textAlign: TextAlign.center,
+          style: _strong,
+        ),
+      );
+    }
     // A restored or reopened wallet can have history before its first read.
     if (!widget.initiallyEmpty && history.tip == 0 && history.entries.isEmpty) {
       return const FirstLookup();
     }
-    if (history.incomplete) {
+    if (history.incomplete && !_stale) {
       return const Padding(
         padding: EdgeInsets.symmetric(horizontal: 8, vertical: 20),
         child: Text(
@@ -373,13 +407,17 @@ class BitcoinResultsState extends State<BitcoinResults>
           const PocketArt(PocketScene.empty),
           const SizedBox(height: 12),
           Text(
-            'No payments yet',
+            _savedOnly ? 'No saved payments' : 'No payments yet',
             style: _strong.copyWith(fontSize: 19),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
           Text(
-            'Your first payment will appear here.',
+            widget.offline
+                ? 'Live activity is unavailable while offline.'
+                : _savedOnly
+                ? 'Refresh activity to check for payments.'
+                : 'Your first payment will appear here.',
             textAlign: TextAlign.center,
             style: _caption.copyWith(fontSize: 15),
           ),
@@ -388,7 +426,45 @@ class BitcoinResultsState extends State<BitcoinResults>
     );
   }
 
+  bool get _savedOnly =>
+      _stale && (history.tip > 0 || history.entries.isNotEmpty);
+
+  Widget _savedNotice(double margin) => Semantics(
+    container: true,
+    liveRegion: true,
+    child: Container(
+      margin: EdgeInsets.fromLTRB(margin, 8, margin, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xfffff3db),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Saved activity · Current status unknown',
+            style: _strong.copyWith(fontSize: 14, color: _amber),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            lastCheckText(widget.verifiedAt, history.tip),
+            style: _caption.copyWith(color: _amber),
+          ),
+        ],
+      ),
+    ),
+  );
+
   Widget _header(double margin) {
+    if (!_savedOnly) return _summary(margin);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_savedNotice(margin), _summary(margin)],
+    );
+  }
+
+  Widget _summary(double margin) {
     if (history.entries.isEmpty || (history.tip == 0 && _data.daily.isEmpty)) {
       return Padding(
         padding: EdgeInsets.fromLTRB(margin, 8, margin, 0),
@@ -407,7 +483,7 @@ class BitcoinResultsState extends State<BitcoinResults>
           received: _data.received,
           sent: _data.sent,
           filter: _filter,
-          partial: _data.partial,
+          partial: _data.partial || _stale,
           chart: FlowChart(
             month: _month,
             lastDay: _data.lastDay,
@@ -430,7 +506,9 @@ class BitcoinResultsState extends State<BitcoinResults>
           child: Row(
             children: [
               Expanded(
-                child: _heading(_filter == 'All' ? 'Payments' : _filter),
+                child: _heading(
+                  _filter == 'All' ? 'Payments' : _filterName(_filter),
+                ),
               ),
               if (widget.refreshing)
                 const SnugLoader(label: 'Checking payments', size: 18),
@@ -494,7 +572,9 @@ class BitcoinResultsState extends State<BitcoinResults>
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: RefreshIndicator.noSpinner(
-              onRefresh: widget.refresh,
+              onRefresh: () async {
+                if (!widget.offline) await widget.refresh();
+              },
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (note) {
                   if (note.depth == 0 && !note.metrics.outOfRange) {
@@ -552,6 +632,8 @@ class BitcoinResultsState extends State<BitcoinResults>
                                   item: tx,
                                   sats: sats,
                                   tip: history.tip,
+                                  verifiedAt: widget.verifiedAt,
+                                  stale: _stale,
                                   first: i == 1 || i == 4,
                                   last: i == 3 || i == rows.length,
                                   onPressed: () => _receipt(tx),
@@ -631,7 +713,7 @@ class BitcoinResultsState extends State<BitcoinResults>
       _card([
         for (final name in ['All', 'Sent', 'Received', 'Pending', 'Saved'])
           _choice(
-            name,
+            _filterName(name),
             _candidate == name,
             () => _change(() => _candidate = name),
           ),
@@ -641,28 +723,27 @@ class BitcoinResultsState extends State<BitcoinResults>
         onPressed: () => _apply(_candidate),
         child: const Text('Show payments'),
       ),
-      const SizedBox(height: 8),
-      TextButton.icon(
-        onPressed: widget.refreshing
-            ? null
-            : () {
-                _close();
-                unawaited(widget.refresh());
-              },
-        icon: const Icon(Icons.refresh_rounded),
-        label: const Text('Refresh activity'),
-      ),
+      if (!widget.offline) ...[
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: widget.refreshing
+              ? null
+              : () {
+                  _close();
+                  unawaited(widget.refresh());
+                },
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('Refresh activity'),
+        ),
+      ],
     ],
   );
 
   List<Payment> _onDay(int d) => _data.rows
       .where(
         (tx) =>
-            !tx.missing &&
-            tx.height != null &&
-            tx.height! >= 0 &&
-            tx.height! <= history.tip &&
-            tx.timestamp != null &&
+            FlowMonth.statusOf(tx, history.tip, stale: false) ==
+                PaymentStatus.confirmed &&
             DateTime.fromMillisecondsSinceEpoch(tx.timestamp! * 1000).day == d,
       )
       .toList();
@@ -734,12 +815,19 @@ class BitcoinResultsState extends State<BitcoinResults>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_savedOnly) _savedNotice(0),
         _copyText(
-          'Running change in your wallet since the start of the month. Only confirmed payments count. Outgoing amounts include fees.${_data.partial ? " Only known payments are shown." : ""}',
+          _stale
+              ? 'Wallet changes recorded at the last check. Outgoing amounts include fees.'
+              : 'Running change in your wallet since the start of the month. Only confirmed payments count. Outgoing amounts include fees.${_data.partial ? " Only known payments are shown." : ""}',
         ),
         _section('Net change by date'),
         if (items.isEmpty)
-          _copyText('No confirmed payments to show.')
+          _copyText(
+            _stale
+                ? 'No saved changes to show.'
+                : 'No confirmed payments to show.',
+          )
         else ...[
           _card(items),
           _copyText('Tap a date to open its payments.'),
@@ -804,7 +892,12 @@ class BitcoinResultsState extends State<BitcoinResults>
 
   Widget _results(bool search, double gutter, double bottom) {
     final entries = search
-        ? FlowMonth.search(history, _query.text, labels: widget.notes.labels)
+        ? FlowMonth.search(
+            history,
+            _query.text,
+            labels: widget.notes.labels,
+            stale: _stale,
+          )
         : _onDay(_day);
     // Keep the field accessible when iOS opens a tall keyboard. The unit
     // selector and every result can scroll even at the largest text size.
@@ -819,6 +912,7 @@ class BitcoinResultsState extends State<BitcoinResults>
               child: _field(edit: false),
             ),
           ),
+        if (_savedOnly) SliverToBoxAdapter(child: _savedNotice(gutter)),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottom),
           sliver: SliverList.builder(
@@ -838,6 +932,8 @@ class BitcoinResultsState extends State<BitcoinResults>
                 item: tx,
                 sats: sats,
                 tip: history.tip,
+                verifiedAt: widget.verifiedAt,
+                stale: _stale,
                 first: i == 0,
                 last: i == entries.length - 1,
                 note: widget.notes.labels[tx.txid],
@@ -850,15 +946,32 @@ class BitcoinResultsState extends State<BitcoinResults>
     );
   }
 
+  bool _canReview(String id) {
+    final row = _payment;
+    return row != null &&
+        row.txid == id &&
+        row.delta < 0 &&
+        FlowMonth.statusOf(row, history.tip, stale: _stale) ==
+            PaymentStatus.pending &&
+        widget.retryable.contains(id) &&
+        widget.reviewOriginal != null;
+  }
+
   Widget _details(Payment tx) {
     final id = tx.txid;
     return FlowReceipt(
       item: tx,
       tip: history.tip,
+      stale: _stale,
+      verifiedAt: widget.verifiedAt,
+      owner: widget.owner,
+      approved: widget.approved[id],
       sats: sats,
       label: widget.notes.labels[id] ?? '',
       onCopy: _copy,
-      onExplorer: FlowNotes.validId(id) ? _openTransaction : null,
+      onExplorer: !widget.offline && FlowNotes.validId(id)
+          ? _openTransaction
+          : null,
       onLabel: () {
         if (widget.onNotesChanged == null || !FlowNotes.validId(id)) {
           _notice('Labels are unavailable for this payment.');
@@ -866,10 +979,9 @@ class BitcoinResultsState extends State<BitcoinResults>
         }
         _show(_Panel.note);
       },
-      onReview: widget.retryable.contains(id) && widget.reviewOriginal != null
+      onReview: _canReview(id)
           ? () {
-              if (_payment?.txid != id || !widget.retryable.contains(id))
-                return;
+              if (!_canReview(id)) return;
               _close();
               widget.reviewOriginal?.call(id);
             }
@@ -914,7 +1026,8 @@ class BitcoinResultsState extends State<BitcoinResults>
       _Panel.breakdown => FlowMonth.label(_month),
       _Panel.day => '$_day ${FlowMonth.label(_month)}',
       _Panel.receipt =>
-        tx!.height == null && !tx.missing
+        FlowMonth.statusOf(tx!, history.tip, stale: _stale) ==
+                PaymentStatus.pending
             ? 'Payment progress'
             : 'Payment details',
       _Panel.note => 'Payment label',

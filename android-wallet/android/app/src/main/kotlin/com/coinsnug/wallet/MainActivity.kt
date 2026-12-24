@@ -35,6 +35,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var confirmation: DeviceConfirmation? = null
     private var keyProbe: DeviceKey? = null
+    private var updates: PlayUpdates? = null
 
     // Accept launcher events only. Ignore external routes, data
     // and engine arguments on both cold start and a second launch.
@@ -68,6 +69,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         foreground=false
+        updates?.cancel()
         camera?.stop()
         keyProbe?.pause()
         confirmation?.pause()
@@ -76,6 +78,7 @@ class MainActivity : FlutterActivity() {
 
     private fun closeSession() {
         session.close()
+        updates?.cancel()
         keyProbe?.interrupt()
         confirmation?.interrupt()
         camera?.stop()
@@ -175,6 +178,12 @@ class MainActivity : FlutterActivity() {
         val prompt = DeviceConfirmation(this, messenger, storageReady)
         confirmation = prompt
         keyProbe = DeviceKey(this, messenger, storageReady, prompt, session)
+        updates?.cancel()
+        val store = PlayUpdates(this) { visit ->
+            foreground && storageReady.get() && session.visit === visit && visit.bound &&
+                confirmation === prompt && !prompt.keyBusy && !isFinishing && !isDestroyed
+        }
+        updates = store
         channel = MethodChannel(
             messenger,
             "com.coinsnug.bitcoin/local",
@@ -200,6 +209,10 @@ class MainActivity : FlutterActivity() {
                 val visit = session.visit
                 if (!foreground || !storageReady.get() || (!probe && visit?.allows(method, args) != true)) {
                     result.error("closed", null, null)
+                    return@setMethodCallHandler
+                }
+                if (visit != null && (method == "checkForUpdate" || method == "allowUnlisted" || method == "openUpdate")) {
+                    runOnUiThread { store.handle(method, visit, result) }
                     return@setMethodCallHandler
                 }
                 val reply: Any? = try {
@@ -252,6 +265,7 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
         foreground = false
         closeSession()
+        updates = null
         sessionChannel?.setMethodCallHandler(null)
         sessionChannel = null
         motion?.setMethodCallHandler(null)

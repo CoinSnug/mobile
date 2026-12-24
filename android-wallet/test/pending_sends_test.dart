@@ -2,8 +2,10 @@ import 'dart:convert';
 
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
+import 'package:coinsnug_btc/pending_notice.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'package:coinsnug_btc/wallet.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'accounting11821_test.dart' show observed;
@@ -88,6 +90,8 @@ void main() {
     );
     expect(partial.cursor, isNotNull);
     expect(book.reconcile(partial).raw, book.raw);
+    final matching = Outbox.empty.prepare(rival).dispatch;
+    expect(matching.reconcile(partial).raw, matching.raw);
   });
   test('An unexpected amount for the same outpoint fails closed', () {
     final entries = jsonDecode(book.raw) as List;
@@ -224,5 +228,212 @@ void main() {
       () => Outbox.empty.available(history112(address: owner, count: 26)),
       throwsFormatException,
     );
+  });
+
+  final firstAttempt = DateTime.utc(2026, 12, 1, 17, 30);
+  final attempt = Outbox.empty.prepare(one, now: firstAttempt);
+  test(
+    'First attempt survives restart, acknowledgement, absence and retry',
+    () {
+      final staged = Outbox.decode(attempt.staged.raw);
+      expect(staged.beforeDispatch!.raw, isEmpty);
+      final sent = Outbox.decode(attempt.dispatch.raw);
+      final retry = sent.reserve(one, retry: one.txid);
+      final acknowledged = retry.acknowledge(one.txid);
+      final pending = acknowledged.reconcile(
+        observed(one, confirmed: false, deposits: 2),
+      );
+      for (final step in [staged, sent, retry, acknowledged, pending]) {
+        final row = Outbox.decode(step.raw).items[one.txid]!;
+        expect(row.firstAttemptAt!.toUtc(), firstAttempt);
+        expect(row.recipient, one.recipient);
+      }
+      final disappeared = Outbox.decode(pending.raw).reconcile(h);
+      expect(
+        disappeared.items[one.txid]!.firstAttemptAt!.toUtc(),
+        firstAttempt,
+      );
+      expect(disappeared.available(h), [coins.last]);
+      expect(disappeared.originalPayment(h, one.txid)!.binding, one.binding);
+      expect(
+        () => disappeared.reserve(replacement, retry: one.txid),
+        throwsFormatException,
+      );
+      expect(disappeared.reconcile(observed(one, deposits: 2)).raw, isEmpty);
+      expect(
+        disappeared.reconcile(observed(replacement, deposits: 2)).raw,
+        isEmpty,
+      );
+    },
+  );
+
+  test('Untimed legacy records stay byte-exact in mixed journals', () {
+    final row = PendingSend.plan(one).data();
+    for (final width in [7, 8]) {
+      final old = jsonEncode([row.take(width).toList()]);
+      final prior = Outbox.decode(old);
+      expect(prior.raw, old);
+      expect(prior.items[one.txid]!.firstAttemptAt, isNull);
+      final batch = prior.prepare(two, now: firstAttempt);
+      expect(Outbox.decode(batch.staged.raw).beforeDispatch!.raw, old);
+      final next = Outbox.decode(batch.dispatch.raw);
+      expect(next.available(h), isEmpty);
+      expect(next.items[one.txid]!.firstAttemptAt, isNull);
+      expect(next.items[two.txid]!.firstAttemptAt!.toUtc(), firstAttempt);
+      final retry = next.reserve(one, retry: one.txid);
+      expect(retry.items[one.txid]!.firstAttemptAt, isNull);
+      expect(retry.items[two.txid]!.firstAttemptAt!.toUtc(), firstAttempt);
+    }
+  });
+
+  test('Reject malformed times without silently removing a reservation', () {
+    final row = PendingSend.plan(one).data();
+    for (final time in <Object?>[
+      null,
+      true,
+      '1800000000000',
+      1800000000000.0,
+      0,
+      -1,
+      1231006504999,
+      253402300800000,
+    ]) {
+      expect(
+        () => Outbox.decode(
+          jsonEncode([
+            [...row, time],
+          ]),
+        ),
+        throwsFormatException,
+      );
+    }
+    final ms = firstAttempt.millisecondsSinceEpoch;
+    for (final broken in [
+      [...row.take(7), null, ms],
+      [...row, ms, ms],
+    ]) {
+      expect(() => Outbox.decode(jsonEncode([broken])), throwsFormatException);
+    }
+    expect(Outbox.decode(attempt.dispatch.raw).available(h), [coins.last]);
+  });
+
+  Widget notice(Outbox sent, AddressHistory? history, DateTime now) {
+    return MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: PendingNotice(outbox: sent, history: history, now: now),
+        ),
+      ),
+    );
+  }
+
+  testWidgets(
+    'Pending details preserve the wallet scroll position when rebuilt',
+    (t) async {
+      final bucket = PageStorageBucket();
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final sent = Outbox.decode(attempt.dispatch.raw).reconcile(h);
+      Widget wallet(bool show) => MaterialApp(
+        home: Scaffold(
+          body: PageStorage(
+            bucket: bucket,
+            child: SingleChildScrollView(
+              key: const PageStorageKey<String>('wallet-scroll'),
+              controller: controller,
+              child: Column(
+                children: [
+                  const SizedBox(height: 200),
+                  if (show)
+                    PendingNotice(outbox: sent, history: h, now: firstAttempt),
+                  const SizedBox(height: 900),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpWidget(wallet(false));
+      controller.jumpTo(180);
+      await t.pumpAndSettle();
+      await t.pumpWidget(wallet(true));
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Payment status uncertain'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('may still confirm'), findsOneWidget);
+      await t.pumpWidget(wallet(false));
+      await t.pumpWidget(wallet(true));
+      await t.pumpAndSettle();
+      expect(controller.offset, 180);
+      expect(find.textContaining('may still confirm'), findsOneWidget);
+      expect(sent.raw, attempt.dispatch.raw);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Long missing send offers guidance without releasing funds', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 600);
+    addTearDown(t.view.reset);
+    final later = firstAttempt.add(const Duration(days: 30));
+    final sent = Outbox.decode(attempt.dispatch.raw).reconcile(h);
+    await t.pumpWidget(notice(sent, h, later));
+    expect(find.text('First attempt 30 days ago'), findsOneWidget);
+    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    await t.tap(find.text('Payment status uncertain'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('may still confirm'), findsOneWidget);
+    expect(
+      find.textContaining('only the original transaction'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Help and support'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    expect(sent.raw, attempt.dispatch.raw);
+    expect(sent.available(h), [coins.last]);
+    await t.pumpWidget(notice(Outbox.empty, h, later));
+    expect(find.byType(ExpansionTile), findsNothing);
+  });
+
+  testWidgets('No artificial clock for upgraded rows or future timestamps', (
+    t,
+  ) async {
+    await t.pumpWidget(notice(Outbox.empty.reserve(one), null, firstAttempt));
+    expect(find.text('First attempt time unavailable'), findsOneWidget);
+    expect(find.text('Waiting for a network check'), findsOneWidget);
+    final earlier = firstAttempt.subtract(const Duration(days: 1));
+    await t.pumpWidget(notice(attempt.dispatch, h, earlier));
+    expect(find.text('Check your phone’s clock'), findsOneWidget);
+    expect(attempt.dispatch.available(h), [coins.last]);
+    final mixed = Outbox.empty.reserve(two).prepare(one, now: firstAttempt);
+    await t.pumpWidget(notice(mixed.dispatch, null, firstAttempt));
+    expect(find.text('2 sends · View attempt times'), findsOneWidget);
+    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    await t.tap(find.text('Waiting for a network check'));
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('First attempt time unavailable'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('less than a minute ago'), findsOneWidget);
+  });
+
+  testWidgets('Observed payments distinguish normal and prolonged waits', (
+    t,
+  ) async {
+    final live = observed(one, confirmed: false, deposits: 2);
+    final seen = attempt.dispatch.reconcile(live);
+    await t.pumpWidget(notice(seen, live, firstAttempt));
+    expect(find.text('Funds reserved'), findsOneWidget);
+    final later = firstAttempt.add(const Duration(hours: 24));
+    await t.pumpWidget(notice(seen, live, later));
+    expect(find.text('First attempt 1 day ago'), findsOneWidget);
+    expect(find.text('Still waiting for confirmation'), findsOneWidget);
+    await t.pumpWidget(notice(seen, null, later));
+    expect(find.text('Waiting for a network check'), findsOneWidget);
+    expect(find.text('Payment status uncertain'), findsNothing);
   });
 }

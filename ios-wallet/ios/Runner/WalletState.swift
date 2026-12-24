@@ -54,14 +54,20 @@ struct WalletState: Codable {
     private(set) var address: String?
     private var balance: Balance?
     private var folio: Folio?
+    // Keep all holds in the original format for earlier versions. The dated
+    // copy is optional and must describe exactly the same payment(s).
     private var journal: String
+    private var datedJournal: String?
+    private var activeJournal: String { datedJournal ?? journal }
     var hasPending: Bool { !journal.isEmpty }
 
     init() { journal = "" }
 
     // A missing or damaged journal is never treated as an empty one.
     // A malformed optional display cache can be discarded independently.
-    private enum CodingKeys: String, CodingKey { case address, balance, journal, folio }
+    private enum CodingKeys: String, CodingKey {
+        case address, balance, journal, datedJournal, folio
+    }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,7 +75,14 @@ struct WalletState: Codable {
         journal = try values.decode(String.self, forKey: .journal)
         balance = try? values.decode(Balance.self, forKey: .balance)
         if balance?.valid != true { balance = nil }
-        guard Self.validJournal(journal) else { throw Invalid.record }
+        guard Self.validJournal(journal, allowDates: false) else { throw Invalid.record }
+        if values.contains(.datedJournal) {
+            let dated = try values.decode(String.self, forKey: .datedJournal)
+            guard !journal.isEmpty, Self.validJournal(dated),
+                  Self.withoutDates(dated).utf8.elementsEqual(journal.utf8)
+            else { throw Invalid.record }
+            datedJournal = dated
+        }
         if let bound = address {
             guard Self.validOwner(bound) else { throw Invalid.record }
             // Legacy wallets have no Folio field. Ignore damaged optional
@@ -94,7 +107,7 @@ struct WalletState: Codable {
             }
             if address == nil { address = owner }
             try requireOwner(owner)
-            return journal
+            return activeJournal
 
         case "pendingRate":
             // There is no pre-11.76 transaction-ID-only journal on iOS.
@@ -111,9 +124,12 @@ struct WalletState: Codable {
             // Do not parse and re-encode before the comparison. The phase,
             // nonce, row order, and exact input order are all significant.
             guard parts[1].utf8.count <= Self.maxJournal,
-                  journal.utf8.elementsEqual(parts[1].utf8) else { return false }
+                  activeJournal.utf8.elementsEqual(parts[1].utf8) else { return false }
             guard Self.validJournal(parts[2]) else { throw Invalid.argument }
-            journal = parts[2]
+            let compatible = Self.withoutDates(parts[2])
+            guard Self.validJournal(compatible, allowDates: false) else { throw Invalid.argument }
+            journal = compatible
+            datedJournal = compatible == parts[2] ? nil : parts[2]
             return true
 
         case "readFolio":
@@ -199,10 +215,16 @@ struct WalletState: Codable {
         }
     }
 
+    // On a validated row only the recipient may be followed by a timestamp
+    // and a closing bracket. Leave order, input keys, nonce and phase intact.
+    private static func withoutDates(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "\",[0-9]{13,15}\\]", with: "\"]", options: .regularExpression)
+    }
+
     // Keep the exact ASCII wire record. Dart's Outbox.decode is the source
     // of truth for payment rules, canonical encoding and reconciliation.
     // Validate framing, row bounds and ownership of reserved inputs here.
-    private static func validJournal(_ raw: String) -> Bool {
+    private static func validJournal(_ raw: String, allowDates: Bool = true) -> Bool {
         if raw.isEmpty { return true }
         guard (3...maxJournal).contains(raw.utf8.count), raw.first == "[", raw.last == "]",
               raw.utf8.allSatisfy({ (33...126).contains($0) && $0 != 92 }),
@@ -226,7 +248,7 @@ struct WalletState: Codable {
         var ids = Set<String>()
         var reserved = Set<String>()
         for (index, item) in rows.enumerated() {
-            guard let fields = item as? [Any], fields.count == 7 || fields.count == 8,
+            guard let fields = item as? [Any], (7...9).contains(fields.count),
                   let id = fields[0] as? String, hex(id, length: 64),
                   id.contains(where: { $0 != "0" }), ids.insert(id).inserted,
                   let rate = integer(fields[1]), (1...1000).contains(rate),
@@ -236,8 +258,14 @@ struct WalletState: Codable {
                   let change = integer(fields[5]), (0...maxSats - total).contains(change),
                   let accepted = fields[6] as? NSNumber,
                   CFGetTypeID(accepted) == CFBooleanGetTypeID() else { return false }
-            if fields.count == 8 {
+            if fields.count >= 8 {
                 guard let destination = fields[7] as? String, validRecipient(destination) else { return false }
+            }
+            // Optional display metadata on new rows. A device clock must not
+            // determine if a reservation can be released. Never expire a hold.
+            if fields.count == 9 {
+                guard allowDates, let started = integer(fields[8]),
+                      (1_231_006_505_000...253_402_300_799_999).contains(started) else { return false }
             }
             if let target = attempt, index == rows.count - 1,
                target != id || accepted.boolValue { return false }

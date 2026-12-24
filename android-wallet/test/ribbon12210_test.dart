@@ -4,7 +4,7 @@ import 'package:coinsnug_btc/coin_art.dart' show WelcomeArt;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:coinsnug_btc/engraved_actions.dart';
 import 'package:coinsnug_btc/finish.dart' show Snug;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

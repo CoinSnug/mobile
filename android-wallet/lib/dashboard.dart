@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'coin_art.dart';
 import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';

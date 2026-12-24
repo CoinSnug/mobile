@@ -55,6 +55,26 @@ void main() {
     expect(log.afterPendingSends(2650000), 2486000);
   });
 
+  test('A cached height never supplies current status to search', () {
+    final saved = _log([pending, invoice, savings.archived()]);
+    expect(FlowMonth.search(saved, 'Confirmed', stale: true), isEmpty);
+    expect(FlowMonth.search(saved, 'Pending', stale: true), isEmpty);
+    expect(FlowMonth.search(saved, 'Status unknown', stale: true), saved.entries);
+    expect(FlowMonth.search(saved, '750000 sat', stale: true), [invoice]);
+    expect(FlowMonth.search(saved, 'Confirmed'), [invoice]);
+    for (final row in [
+      invoice.archived(),
+      Payment(invoice.txid, 750000, 0, _tip + 1, invoice.timestamp, false),
+      Payment(invoice.txid, 750000, 0, _tip, null, false),
+      Payment(invoice.txid, 750000, 0, null, invoice.timestamp, false),
+    ]) {
+      expect(
+        FlowMonth.statusOf(row, _tip, stale: false),
+        PaymentStatus.unknown,
+      );
+    }
+  });
+
   test('A pending debit enters the chart once, only when confirmed', () {
     final paid = _payment('a', -164000, DateTime(2026, 12, 22, 7, 55));
     final fresh = _log([paid, ...log.entries.skip(1)]);

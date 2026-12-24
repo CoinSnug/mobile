@@ -1,7 +1,7 @@
 import 'package:coinsnug_btc/bitcoin_results.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/payment_log.dart';
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -143,6 +143,31 @@ void main() {
       await expectLater(t, meetsGuideline(androidTapTargetGuideline));
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
       await expectLater(t, meetsGuideline(textContrastGuideline));
+
+      // Keep the original 4.5:1 minimum even when the framework treats
+      // the bold receipt note as large text. Exercise both message variants.
+      Future<void> checkReceiptNote(String prefix) async {
+        final note = find.textContaining('invoice was paid in full');
+        expect(note.hitTestable(), findsOneWidget);
+        expect(t.widget<Text>(note).data, startsWith(prefix));
+        await expectLater(
+          t,
+          meetsGuideline(
+            CustomMinimumContrastGuideline(
+              finder: note,
+              minimumRatio: 4.5,
+              tolerance: 0,
+            ),
+          ),
+        );
+      }
+
+      await checkReceiptNote('The debit includes your share of the fee.');
+      await t.tap(find.byTooltip('Close'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(ValueKey('tx-${entries[1].txid}')));
+      await t.pumpAndSettle();
+      await checkReceiptNote('This receipt shows your wallet’s net change.');
     });
   }
 
@@ -215,7 +240,7 @@ void main() {
       expect(find.textContaining('Showing saved payments'), findsOneWidget);
       expect(find.text('Status unknown'), findsOneWidget);
       expect(find.text('Confirmed'), findsNothing);
-      await t.tap(find.text('Received'));
+      await t.tap(find.text('Incoming'));
       await t.pumpAndSettle();
       expect(find.textContaining('confirmation'), findsNothing);
       expect(find.text(entries.first.txid), findsOneWidget);

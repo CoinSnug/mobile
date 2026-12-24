@@ -122,6 +122,73 @@ final class StateTests: XCTestCase {
         XCTAssertFalse(s.hasPending)
     }
 
+    func testFirstAttemptTimePreservedInEncryptedStatePayload() throws {
+        var s = try bound()
+        let old = "[\(row)]"
+        let id = String(repeating: "c", count: 64)
+        let nonce = String(repeating: "1", count: 32)
+        let second = row.replacingOccurrences(of: txid, with: id)
+            .replacingOccurrences(of: ":0", with: ":1")
+            .replacingOccurrences(of: "false]", with: "false,\"\(other)\",\(time)]")
+        let staged = "[\"prepare-v1\",\"\(nonce)\",\"\(id)\",[\(row),\(second)]]"
+        let dispatched = staged.replacingOccurrences(of: "prepare-v1", with: "dispatch-v1")
+        let settled = second.replacingOccurrences(of: "false", with: "true")
+        let accepted = "[\(row),\(settled)]"
+        XCTAssertEqual(try s.invoke("replacePending", [owner, "", old]) as? Bool, true)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, old, staged]) as? Bool, true)
+        s = try roundTrip(s)
+        XCTAssertEqual(try s.invoke("pending", owner) as? String, staged)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, staged, dispatched]) as? Bool, true)
+        s = try roundTrip(s)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, staged, old]) as? Bool, false)
+        XCTAssertEqual(try s.invoke("pending", nil) as? String, "pending")
+        XCTAssertEqual(try s.invoke("pending", owner) as? String, dispatched)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, dispatched, accepted]) as? Bool, true)
+        s = try roundTrip(s)
+        XCTAssertEqual(try s.invoke("pending", owner) as? String, accepted)
+
+        // The previous build reads the same holds, even if it rewrites the
+        // state and discards the new, optional time information.
+        let compatible = accepted.replacingOccurrences(of: ",\(time)]", with: "]")
+        let bytes = try PropertyListEncoder().encode(s)
+        var payload = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(payload["journal"] as? String, compatible)
+        XCTAssertEqual(payload["datedJournal"] as? String, accepted)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, compatible, ""]) as? Bool, false)
+        func decode(_ value: [String: Any]) throws -> WalletState {
+            let encoded = try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
+            return try PropertyListDecoder().decode(WalletState.self, from: encoded)
+        }
+        var corrupt = payload
+        corrupt["journal"] = old
+        XCTAssertThrowsError(try decode(corrupt))
+        corrupt["journal"] = ""
+        XCTAssertThrowsError(try decode(corrupt))
+        payload.removeValue(forKey: "datedJournal")
+        var earlier = try decode(payload)
+        XCTAssertEqual(try earlier.invoke("pending", owner) as? String, compatible)
+        XCTAssertTrue(earlier.hasPending)
+        XCTAssertEqual(try s.invoke("replacePending", [owner, accepted, ""]) as? Bool, true)
+        XCTAssertFalse(try roundTrip(s).hasPending)
+    }
+
+    func testMalformedAttemptTimeCannotReplaceOrClearAPriorHold() throws {
+        var s = try bound()
+        let archived = "[\(row)]"
+        XCTAssertEqual(try s.invoke("replacePending", [owner, "", archived]) as? Bool, true)
+        func record(_ value: String) -> String {
+            archived.replacingOccurrences(of: "false]", with: "false,\"\(other)\",\(value)]")
+        }
+        for bad in ["true", "null", "\"\(time)\"", "\(time).0", "0", "-1",
+                    "1231006504999", "253402300800000", "\(time),\(time)"] {
+            XCTAssertThrowsError(try s.invoke("replacePending", [owner, archived, record(bad)]))
+        }
+        XCTAssertEqual(try s.invoke("pending", owner) as? String, archived)
+        XCTAssertTrue(s.hasPending)
+    }
+
     func testInvalidCacheValuesAreNeverCoerced() throws {
         var s = try bound()
         for amount in [true, -1, 0.5, 1.0, 2_100_000_000_000_001, "1", NSNull()] as [Any] {

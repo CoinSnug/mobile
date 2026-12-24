@@ -117,6 +117,9 @@ internal object WalletRecords {
                     require(knownRate && inputs > 0)
                     val recipient = text()
                     require(owner(recipient) || otherWitness.matches(recipient) || base58.matches(recipient))
+                    // Optional first-attempt UTC milliseconds, for display only.
+                    // Never age out a reservation based on the device clock.
+                    if (take(",")) require(number() in 1_231_006_505_000L..253_402_300_799_999L)
                 }
                 require(take("]"))
                 if (inputs == 0) {

@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 
-import 'bitcoin_results.dart' show displayAmount;
+import 'bitcoin_address.dart' show BitcoinAddress;
+import 'bitcoin_results.dart' show displayAmount, lastCheckText, localCheckTime;
 import 'coin_art.dart';
 import 'finish.dart';
 import 'flow_month.dart';
 import 'payment_log.dart';
+import 'pending_sends.dart' show PendingSend;
+import 'wallet.dart' show Plan;
 
 const _jade = Color(0xff007052);
 const _amber = Color(0xff8e4a00);
@@ -47,43 +50,99 @@ class FlowReceipt extends StatelessWidget {
     required this.onExplorer,
     required this.onLabel,
     required this.onReview,
+    this.verifiedAt,
+    this.stale = false,
+    this.approved,
+    this.owner,
   });
 
   final Payment item;
+  final DateTime? verifiedAt;
+  final bool stale;
+  final PendingSend? approved;
+  final String? owner;
   final int tip;
   final bool sats;
   final String label;
   final VoidCallback onCopy, onLabel;
   final VoidCallback? onExplorer, onReview;
 
+  // Never infer a recipient from the net wallet movement. Only an exact
+  // reconstruction of the local, unsigned plan can describe its intended
+  // output. No private keys or network calls are involved.
+  PendingSend? _verifiedApproval() {
+    final row = approved;
+    final source = owner;
+    if (row == null ||
+        source == null ||
+        item.txid != row.id ||
+        item.delta != -row.total ||
+        item.fee != row.fee ||
+        row.recipient == null ||
+        row.rate == null) {
+      return null;
+    }
+    try {
+      row.check();
+      final address = BitcoinAddress.parse(source);
+      if (address == null) return null;
+      final plan = Plan.make(
+        source,
+        [
+          for (final entry in row.inputs.entries)
+            (
+              txid: entry.key.substring(0, 64),
+              vout: int.parse(entry.key.substring(65)),
+              sats: entry.value,
+              script: address.scriptHex,
+            ),
+        ],
+        row.recipient!,
+        row.total - row.fee,
+        row.rate!,
+      );
+      if (plan.txid != row.id ||
+          plan.fee != row.fee ||
+          plan.change != row.change ||
+          plan.coins.length != row.inputs.length) {
+        return null;
+      }
+      return row;
+    } on FormatException {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final height = item.height;
-    final confirmed =
-        !item.missing &&
-        height != null &&
-        height >= 0 &&
-        height <= tip &&
-        item.timestamp != null;
-    final depth = confirmed ? tip - height + 1 : 0;
-    final pending = !item.missing && height == null;
+    final state = FlowMonth.statusOf(item, tip, stale: stale);
+    final confirmed = state == PaymentStatus.confirmed;
+    final depth = confirmed ? tip - item.height! + 1 : 0;
+    final pending = state == PaymentStatus.pending;
     final outgoing = !item.coinbase && item.delta < 0;
-    // A saved transaction eligible for review is not proof of a broadcast.
-    final progress = pending && outgoing && onReview == null;
-    final direction = item.coinbase
-        ? 'Mining reward'
-        : item.delta == 0
-        ? 'No net change'
-        : item.delta > 0
-        ? 'Received'
-        : progress || confirmed
-        ? 'Sent'
-        : 'Outgoing';
-    final (status, statusColor, statusIcon) = confirmed
-        ? ('Confirmed', _jade, Icons.check_circle_outline_rounded)
-        : pending
-        ? ('Pending', _amber, Icons.schedule_rounded)
-        : ('Status unknown', _muted, Icons.help_outline_rounded);
+    final local = outgoing && !item.missing && item.height == null
+        ? _verifiedApproval()
+        : null;
+    final attempt = local?.firstAttemptAt;
+    final approval = pending ? local : null;
+    // A local attempt or an offer to retry is not proof of a broadcast.
+    final progress =
+        pending &&
+        outgoing &&
+        onReview == null &&
+        (approved == null || approval?.accepted == true);
+    final direction = pending && outgoing && !progress
+        ? 'Outgoing'
+        : FlowMonth.directionOf(item, state);
+    final status = state.label;
+    final (statusColor, statusIcon) = switch (state) {
+      PaymentStatus.confirmed => (_jade, Icons.check_circle_outline_rounded),
+      PaymentStatus.pending => (_amber, Icons.schedule_rounded),
+      PaymentStatus.unknown => (_muted, Icons.help_outline_rounded),
+    };
+    final checked = stale || verifiedAt != null
+        ? lastCheckText(verifiedAt, tip)
+        : null;
     final amount = displayAmount(item.delta, sats, signed: true);
     final (tint, glyph) = item.delta == 0 || (!confirmed && !pending)
         ? (Snug.muted, SnugGlyph.activity)
@@ -100,7 +159,7 @@ class FlowReceipt extends StatelessWidget {
           child: Semantics(
             container: true,
             liveRegion: true,
-            label: '$direction. $amount. $status.',
+            label: '${[direction, amount, status, ?checked].join('. ')}.',
             excludeSemantics: true,
             child: Column(
               children: [
@@ -142,6 +201,14 @@ class FlowReceipt extends StatelessWidget {
                   status,
                   _strong.copyWith(fontSize: 14, color: statusColor),
                 ),
+                if (checked != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    checked,
+                    textAlign: TextAlign.center,
+                    style: _copy.copyWith(color: stale ? _amber : _muted),
+                  ),
+                ],
               ],
             ),
           ),
@@ -160,14 +227,30 @@ class FlowReceipt extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (confirmed) _fact('Date', _date(item.timestamp!)),
-                    _fact('Wallet change', _change(item.delta)),
+                    _fact(
+                      outgoing
+                          ? 'Total debit'
+                          : item.delta > 0
+                          ? 'Wallet credit'
+                          : 'Wallet change',
+                      _change(item.delta),
+                    ),
                     if (outgoing)
                       _fact(
                         'Total network fee',
                         _change(item.fee, signed: false),
                       ),
+                    if (approval != null) ...[
+                      _fact(
+                        'Approved recipient amount',
+                        _change(approval.total - approval.fee, signed: false),
+                      ),
+                      _fact('Approved address', approval.recipient!),
+                    ],
+                    if (attempt != null)
+                      _fact('First attempt', localCheckTime(attempt)),
                     if (confirmed) ...[
-                      _fact('Block', _number(height)),
+                      _fact('Block', _number(item.height!)),
                       _fact(
                         'Status',
                         '${_number(depth)} ${depth == 1 ? "confirmation" : "confirmations"}',
@@ -225,8 +308,16 @@ class FlowReceipt extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 15),
+              Text(
+                outgoing
+                    ? 'The debit includes your share of the fee. This receipt cannot prove an invoice was paid in full.'
+                    : 'This receipt shows your wallet’s net change. It cannot prove an invoice was paid in full. Check the address and amount against the invoice.',
+                // Keep the invoice caveat readable at low pixel densities.
+                style: _strong,
+              ),
+              const SizedBox(height: 15),
               _actions(),
-              if (onReview != null) ...[
+              if (pending && outgoing && onReview != null) ...[
                 const SizedBox(height: 10),
                 PressScale(
                   child: TextButton(

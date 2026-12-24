@@ -5,6 +5,7 @@ package com.coinsnug.wallet
 // address. Never retain the recovery material or any payment here.
 internal class AndroidSession {
     internal class Visit {
+        val store = StoreGrant()
         @Volatile private var owner: String? = null
         val bound get() = owner != null
 
@@ -22,7 +23,7 @@ internal class AndroidSession {
                 "readBalance", "readFolio" -> argument == current
                 "writeBalance", "writeFolio", "replacePending" ->
                     (argument as? List<*>)?.firstOrNull() == current
-                "preferences" -> argument == null
+                "preferences", "checkForUpdate", "allowUnlisted", "openUpdate" -> argument == null
                 "setPreferences" -> options(argument) != null
                 "pendingRate" -> validID(argument)
                 else -> false
@@ -33,6 +34,9 @@ internal class AndroidSession {
     @Volatile var visit: Visit? = null
         private set
     val unlocked get() = visit?.bound == true
+
+    fun permitsPayment(expected: Visit?, now: Long) =
+        expected != null && visit === expected && expected.bound && expected.store.permitsPayment(now)
 
     fun opened() { visit = Visit() }
     fun close() { visit = null }

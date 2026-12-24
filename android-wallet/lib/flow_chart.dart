@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 
 /// Daily values are signed wallet changes in satoshis. Only positions are
 /// floating point, and a highlight never interpolates between two balances.

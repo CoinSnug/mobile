@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:coinsnug_btc/wallet_material.dart';
 import 'coin_art.dart' show WalletArt;
 import 'finish.dart';
 import 'qr.dart';
