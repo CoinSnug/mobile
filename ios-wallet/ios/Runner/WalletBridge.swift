@@ -25,6 +25,11 @@ final class WalletBridge: NSObject {
     private var ready = false
     private var walletID: UUID?
     private var session: UUID?
+    private var publicAddress: String?
+    private var recentTip: (height: Int, expires: DispatchTime)?
+    private var usingReviewListing = false
+    private var changingNotifications = false
+    private let alerts = WatchNotifications.shared
     private let storePolicy = StorePolicy()
     private var lookup: StoreLookup?
     private var storeGrant = StoreGrant()
@@ -39,7 +44,7 @@ final class WalletBridge: NSObject {
 
     init(messenger: FlutterBinaryMessenger) {
         super.init()
-        for kind in ["local", "vault", "scan", "explorer", "lifecycle"] {
+        for kind in ["local", "vault", "scan", "explorer", "lifecycle", "observations"] {
             let channel = FlutterMethodChannel(name: "com.coinsnug.bitcoin/" + kind, binaryMessenger: messenger)
             channel.setMethodCallHandler { [weak self] call, reply in
                 guard let self = self else { reply(FlutterMethodNotImplemented); return }
@@ -53,7 +58,8 @@ final class WalletBridge: NSObject {
                      UIApplication.protectedDataDidBecomeAvailableNotification] {
             center.addObserver(self, selector: #selector(resume(_:)), name: name, object: nil)
         }
-        for name in [UIScene.didEnterBackgroundNotification, UIScene.didDisconnectNotification,
+        for name in [UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification,
+                     UIScene.didDisconnectNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification] {
             center.addObserver(self, selector: #selector(background(_:)), name: name, object: nil)
         }
@@ -156,6 +162,10 @@ final class WalletBridge: NSObject {
     private func endSession() {
         generation &+= 1
         session = nil
+        publicAddress = nil
+        recentTip = nil
+        changingNotifications = false
+        usingReviewListing = false
         storeGrant = StoreGrant()
         let active = lookup
         lookup = nil
@@ -233,6 +243,24 @@ final class WalletBridge: NSObject {
             authorize(call, reply)
         case "local":
             local(call, reply)
+        case "observations":
+            guard approval == nil, let id = session, id == walletID,
+                  let address = publicAddress, storeGrant.permitsPayment() else {
+                reply(Self.unavailable)
+                return
+            }
+            if method == "tip", let height = call.arguments as? Int, (840000...9999999).contains(height) {
+                recentTip = (height, .now() + .seconds(90))
+                reply(alerts.enrolled(owner: id, address: address))
+                return
+            }
+            guard method == "observe", let snapshot = WatchSnapshot.foreground(call.arguments),
+                  snapshot.height == recentTip?.height else {
+                reply(Self.unavailable)
+                return
+            }
+            alerts.observe(snapshot, owner: id, address: address)
+            reply(nil)
         case "scan":
             guard session != nil && approval == nil else { reply(Self.unavailable); return }
             camera.handle(call, result: reply)
@@ -250,9 +278,49 @@ final class WalletBridge: NSObject {
         let args = call.arguments
         let probe = method == "pending" && args == nil
         guard let id = walletID, probe || session == id else { reply(Self.unavailable); return }
+        if ["notificationSettings", "setNotificationSettings", "openNotificationSettings"].contains(method) {
+            guard session == id, approval == nil, !changingNotifications,
+                  let address = publicAddress else { reply(Self.unavailable); return }
+            if method == "openNotificationSettings" {
+                guard args == nil, let url = URL(string: UIApplication.openSettingsURLString) else {
+                    reply(false)
+                    return
+                }
+                UIApplication.shared.open(url, options: [:]) { ok in reply(ok) }
+                return
+            }
+            var next: WatchOptions?
+            if method == "setNotificationSettings" {
+                guard let value = WatchOptions.parse(args) else { reply(Self.unavailable); return }
+                next = value
+            } else if args != nil { reply(Self.unavailable); return }
+            let stamp = generation
+            let needsConnection = next?.enabled == true
+            // A delayed iOS answer must not enrol the address after Flutter's
+            // 60-second permission request has timed out.
+            let deadline = DispatchTime.now() + .seconds(58)
+            changingNotifications = true
+            let active = { [weak self] () -> Bool in
+                guard let self = self else { return false }
+                return self.generation == stamp && DispatchTime.now() < deadline &&
+                    self.foreground && self.session == id &&
+                    self.publicAddress == address && self.approval == nil &&
+                    (!needsConnection || self.storeGrant.permitsPayment())
+            }
+            let tip = recentTip.flatMap { DispatchTime.now() < $0.expires ? $0.height : nil }
+            alerts.settings(owner: id, address: address, change: next, tip: tip,
+                            review: usingReviewListing, valid: active) { [weak self] result in
+                if let self = self, self.generation == stamp { self.changingNotifications = false }
+                guard active(), let values = result else { reply(Self.unavailable); return }
+                reply(values)
+            }
+            return
+        }
         if method == "checkForUpdate" {
             guard args == nil, lookup == nil, approval == nil else { reply("unavailable"); return }
             storeGrant = StoreGrant()
+            usingReviewListing = false
+            alerts.pause()
             // If an update is already known to be required there is no
             // reason to contact the store again on this installation.
             guard storePolicy.updateURL == nil else { reply("required"); return }
@@ -271,13 +339,21 @@ final class WalletBridge: NSObject {
                 }
                 let status = self.storePolicy.evaluate(data)
                 self.storeGrant.record(status)
+                if status == .ok, let address = self.publicAddress {
+                    self.alerts.online(owner: id, address: address, review: false)
+                }
                 reply(status.rawValue)
             }
             return
         }
         if method == "allowUnlisted" {
             guard args == nil, lookup == nil, approval == nil else { reply(false); return }
-            reply(storeGrant.allowUnlisted())
+            let allowed = storeGrant.allowUnlisted()
+            if allowed, let address = publicAddress {
+                usingReviewListing = true
+                alerts.online(owner: id, address: address, review: true)
+            }
+            reply(allowed)
             return
         }
         if method == "openUpdate" {
@@ -287,13 +363,16 @@ final class WalletBridge: NSObject {
             return
         }
         if method == "preferences" {
-            let value = UserDefaults.standard.object(forKey: "displayOptions") ?? 0
-            reply(WalletState.displayOptions(value) ?? 1)
+            let defaults = UserDefaults.standard
+            reply(WalletState.preferenceBits(display: defaults.object(forKey: "displayOptions"),
+                                             currency: defaults.object(forKey: "fiatCurrency")))
             return
         }
         if method == "setPreferences" {
-            guard let bits = WalletState.displayOptions(args) else { reply(false); return }
-            UserDefaults.standard.set(bits, forKey: "displayOptions")
+            guard let next = WalletState.splitPreferences(args) else { reply(false); return }
+            let defaults = UserDefaults.standard
+            defaults.set(next.display, forKey: "displayOptions")
+            defaults.set(next.currency, forKey: "fiatCurrency")
             reply(true)
             return
         }
@@ -305,6 +384,10 @@ final class WalletBridge: NSObject {
                 }
                 DispatchQueue.main.async {
                     guard self.generation == stamp && self.foreground else { reply(Self.unavailable); return }
+                    // Only the authenticated address that passed the encrypted
+                    // state's owner check can ever be enrolled for alerts.
+                    if method == "pending", self.session == id, let address = args as? String,
+                       WatchReader.validAddress(address) { self.publicAddress = address }
                     reply(value)
                 }
             } catch { DispatchQueue.main.async { reply(Self.unavailable) } }
@@ -356,6 +439,11 @@ final class WalletBridge: NSObject {
         ticket.context.interactionNotAllowed = true
         let action = ticket.request.action
         let id = walletID
+        if action == .delete || action == .create {
+            // Clear the public subscription before a destructive commit so a
+            // crash, background transition or timeout cannot leave it active.
+            do { try alerts.erase() } catch { finish(ticket, "unavailable"); return }
+        }
         let input = ticket.request.input
         queue.async {
             let valid = {
@@ -392,6 +480,12 @@ final class WalletBridge: NSObject {
                         return
                     }
                     if let bytes = secret {
+                        if action != .payment {
+                            self.alerts.pause()
+                            self.publicAddress = nil
+                            self.recentTip = nil
+                            self.usingReviewListing = false
+                        }
                         self.walletID = record
                         self.session = record
                         self.finish(ticket, [action.rawValue, ticket.request.token, FlutterStandardTypedData(bytes: bytes)])

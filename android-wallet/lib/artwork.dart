@@ -347,13 +347,13 @@ class _PocketPainter extends CustomPainter {
         const Offset(1.25, 3.8),
         .5,
         Paint()
-          ..color = const Color(0x99884405)
+          ..color = const Color(0xb3884405)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8),
       );
       stamp(
         const Offset(.72, 2.65),
         .15,
-        Paint()..color = const Color(0xffa75c0d),
+        Paint()..color = const Color(0xff934b08),
       );
       stamp(
         const Offset(.45, 1.1),
@@ -378,9 +378,20 @@ class _PocketPainter extends CustomPainter {
         Paint()..color = const Color(0xfffff5c4),
       );
       final light = Offset(radius * .43, radius * .87);
+      // Keep the bright die lip. A narrow amber shadow under its upper
+      // edge gives both the C and the disc a recessed gold face.
       stamp(
         Offset.zero,
         -.8,
+        _wash(centre - light, centre + light, const [
+          0xffad5808,
+          0xffd8891a,
+          0xffffdf83,
+        ]),
+      );
+      stamp(
+        const Offset(.32, .82),
+        -1.75,
         _wash(centre - light, centre + light, const [
           0xfff6b84c,
           0xffffdf83,

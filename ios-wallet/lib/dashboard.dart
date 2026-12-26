@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'coin_art.dart';
 import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';
+import 'gold_thread.dart';
 import 'sea_glass.dart';
 
 /// Keep a full-width illustration behind the real, accessible wallet controls.
@@ -15,10 +16,14 @@ class BitcoinPanel extends StatelessWidget {
     required this.status,
     required this.pending,
     required this.onToggle,
+    this.fiatValue,
+    this.fiatCode = 'USD',
     this.sentVisit,
+    this.showWave = true,
   });
-  final bool unlocked, concealed, pending;
-  final String? value;
+  final bool unlocked, concealed, pending, showWave;
+  final String? value, fiatValue;
+  final String fiatCode;
   final int? sentVisit;
   final String status;
   final VoidCallback onToggle;
@@ -27,125 +32,226 @@ class BitcoinPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final gutter = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
     final scale = MediaQuery.textScalerOf(context);
+    final fiat = concealed ? null : fiatValue;
+    final amountHeight = scale.scale(49).clamp(49.0, 107.0) + 5;
+    // Reclaim the space below the eye without shrinking its 48 pt target.
+    // Give that space back to the title as Dynamic Type grows.
+    final tuck = fiat == null
+        ? 0.0
+        : (46 - scale.scale(15.5) * 1.5).clamp(0.0, 22.0);
+    final fiatSize = scale.scale(18).clamp(18.0, 36.0);
+    final waveInset = fiat == null ? 0.0 : 3 + (fiatSize - 18) / 2;
+    final receiptGap = fiat == null ? 0.0 : 3.0;
+    final amount = BalanceFigure(value: value, concealed: concealed);
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Positioned(
-          left: -gutter,
-          right: -gutter,
-          top: 0,
-          bottom: -13,
-          child: WalletArt(unlocked: unlocked),
-        ),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(width: 16),
-                const Flexible(
-                  child: Text(
-                    'Bitcoin balance',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: -.28,
-                      height: 1,
-                      color: Color(0xff3c4a68),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: onToggle,
-                  tooltip: concealed ? 'Show balance' : 'Hide balance',
-                  style: IconButton.styleFrom(
-                    foregroundColor: const Color(0xff53658a),
-                    padding: const EdgeInsets.only(right: 6),
-                    minimumSize: const Size.square(48),
-                  ),
-                  icon: SnugIcon(
-                    concealed ? SnugGlyph.hidden : SnugGlyph.eye,
-                    size: 19.7,
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(
-              height: scale.scale(49).clamp(49.0, 107.0) + 5,
-              width: double.infinity,
-              child: Transform.translate(
-                offset: const Offset(0, -3.5),
-                child: BalanceFigure(value: value, concealed: concealed),
-              ),
-            ),
-            const SizedBox(height: 9),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 20),
-              child: Row(
+        if (showWave)
+          Positioned(
+            left: -gutter,
+            right: -gutter,
+            top: 0,
+            bottom: -13,
+            child: GoldThreadWave(child: WalletArt(unlocked: unlocked)),
+          ),
+        GoldReveal(
+          GoldPart.balance,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (!concealed && status.isNotEmpty) ...[
-                    if (pending)
-                      const SnugIcon(
-                        SnugGlyph.clock,
-                        color: Color(0xff244cd7),
-                        size: 16,
-                      )
-                    else
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xff244cd7),
+                  const SizedBox(width: 16),
+                  Flexible(
+                    child: Transform.translate(
+                      offset: Offset(0, -tuck / 2),
+                      child: const Text(
+                        'Bitcoin balance',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: -.28,
+                          height: 1,
+                          color: Color(0xff3c4a68),
                         ),
-                        child: SizedBox.square(
-                          dimension: 14.6,
-                          child: Center(
-                            child: SnugIcon(
-                              SnugGlyph.check,
-                              size: 10.3,
-                              color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: onToggle,
+                    tooltip: concealed ? 'Show balance' : 'Hide balance',
+                    style: IconButton.styleFrom(
+                      foregroundColor: const Color(0xff53658a),
+                      padding: EdgeInsets.only(right: 6, bottom: tuck),
+                      minimumSize: const Size.square(48),
+                    ),
+                    icon: SnugIcon(
+                      concealed ? SnugGlyph.hidden : SnugGlyph.eye,
+                      size: 19.7,
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(
+                height: amountHeight + 9 + waveInset,
+                width: double.infinity,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned.fill(
+                      top: -tuck,
+                      bottom: fiat == null ? 9 : fiatSize + 16,
+                      child: fiat == null
+                          ? Transform.translate(
+                              offset: const Offset(0, -3.5),
+                              child: amount,
+                            )
+                          : amount,
+                    ),
+                    if (fiat != null)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 6,
+                        height: fiatSize + 10,
+                        child: _FiatBalance(value: fiat, code: fiatCode),
+                      ),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (!concealed && status.isNotEmpty) ...[
+                      if (pending)
+                        const SnugIcon(
+                          SnugGlyph.clock,
+                          color: Color(0xff244cd7),
+                          size: 16,
+                        )
+                      else
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color(0xff244cd7),
+                          ),
+                          child: SizedBox.square(
+                            dimension: 14.6,
+                            child: Center(
+                              child: SnugIcon(
+                                SnugGlyph.check,
+                                size: 10.3,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    const SizedBox(width: 6.4),
-                  ],
-                  if (status.isNotEmpty)
-                    Flexible(
-                      child: Text(
-                        status,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          wordSpacing: status.contains(' · ') ? 2.15 : 0,
-                          fontSize: 13.25,
-                          color: const Color(0xff455679),
-                          fontWeight: FontWeight.w400,
-                          letterSpacing: -.12,
-                          height: 1.3,
+                      const SizedBox(width: 6.4),
+                    ],
+                    if (status.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          status,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            wordSpacing: status.contains(' · ') ? 2.15 : 0,
+                            fontSize: 13.25,
+                            color: const Color(0xff455679),
+                            fontWeight: FontWeight.w400,
+                            letterSpacing: -.12,
+                            height: 1.3,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
+              ),
+              // Mirror the extra height below the receipt so it stays
+              // centred 56 pt above the shortcuts, clear of the status.
+              SizedBox(
+                height: 94 - waveInset,
+                child: sentVisit == null
+                    ? null
+                    : Padding(
+                        padding: EdgeInsets.only(
+                          top: receiptGap,
+                          bottom: 18 + waveInset + receiptGap,
+                        ),
+                        child: Center(
+                          child: SeaGlassSent(key: ValueKey(sentVisit)),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FiatBalance extends StatelessWidget {
+  const _FiatBalance({required this.value, required this.code});
+  final String value, code;
+
+  @override
+  Widget build(BuildContext context) {
+    final unavailable = value == '—';
+    final tiny = value.startsWith('< ');
+    return Semantics(
+      key: const ValueKey('fiat-balance'),
+      excludeSemantics: true,
+      label: unavailable
+          ? '$code value unavailable'
+          : tiny
+          ? 'Less than ${value.substring(2)} $code'
+          : 'Approximately $value $code',
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          textDirection: TextDirection.ltr,
+          spacing: 5,
+          children: [
+            if (!unavailable && !tiny)
+              const Text(
+                '≈',
+                style: TextStyle(
+                  fontSize: 18,
+                  height: 1,
+                  fontWeight: FontWeight.w400,
+                  color: Color(0xff647690),
+                ),
+              ),
+            Text(
+              value,
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(
+                fontSize: 18,
+                height: 1,
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()],
+                letterSpacing: -.38,
+                color: Color(0xff475978),
               ),
             ),
-            // This band is already reserved for the wave. Anchoring the
-            // receipt here keeps it clear of both status and controls.
-            SizedBox(
-              height: 94,
-              child: sentVisit == null
-                  ? null
-                  : Padding(
-                      padding: const EdgeInsets.only(bottom: 18),
-                      child: Center(
-                        child: SeaGlassSent(key: ValueKey(sentVisit)),
-                      ),
-                    ),
+            Text(
+              code,
+              style: const TextStyle(
+                fontSize: 14,
+                height: 1,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 0,
+                color: Color(0xff637493),
+              ),
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

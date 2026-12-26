@@ -8,6 +8,14 @@ internal class AndroidSession {
         val store = StoreGrant()
         @Volatile private var owner: String? = null
         val bound get() = owner != null
+        val address get() = owner
+        @Volatile private var tip: Pair<Int, Long>? = null
+        fun clearTip() { tip = null }
+        fun setTip(height: Int, now: Long) {
+            require(bound && height in 840_000..9_999_999)
+            tip = height to now
+        }
+        fun recentTip(now: Long): Int? = tip?.takeIf { now - it.second in 0L until 90_000L }?.first
 
         // Calls are ordered by the local channel's serial background queue.
         // The first addressed pending read binds this visit, as on iPhone.
@@ -24,6 +32,8 @@ internal class AndroidSession {
                 "writeBalance", "writeFolio", "replacePending" ->
                     (argument as? List<*>)?.firstOrNull() == current
                 "preferences", "checkForUpdate", "allowUnlisted", "openUpdate" -> argument == null
+                "notificationSettings", "openNotificationSettings" -> argument == null
+                "setNotificationSettings" -> argument is Map<*, *>
                 "setPreferences" -> options(argument) != null
                 "pendingRate" -> validID(argument)
                 else -> false
@@ -53,7 +63,13 @@ internal class AndroidSession {
             else -> null
         }
 
-        fun options(raw: Any?) = integer(raw)?.takeIf { it in 0L..63L }?.toInt()
+        fun options(raw: Any?) = integer(raw)?.takeIf { it in 0L..191L }?.toInt()
+
+        // Keep the six legacy flags intact when reading pre-currency installs.
+        fun display(flags: Int, currency: Int): Int {
+            val low = flags.takeIf { it in 0..63 } ?: 1
+            return low or ((currency.takeIf { it in 0..2 } ?: 0) shl 6)
+        }
 
         // A transaction ID or no argument. No caller-controlled URL or query.
         fun link(method: String, value: Any?): String? = when {

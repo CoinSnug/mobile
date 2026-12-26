@@ -71,7 +71,7 @@ def main():
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet':67,'ios-wallet':67}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet':72,'ios-wallet':72}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -81,7 +81,7 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        check(total == {'android-wallet':599,'ios-wallet':596}[name], 'Unexpected test count')
+        check(total == {'android-wallet':670,'ios-wallet':667}[name], 'Unexpected test count')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
             suite = Path('test/connection_test.dart')

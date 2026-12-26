@@ -1,0 +1,222 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
+
+/// The channel packs the currency above the six existing display options.
+/// iOS stores the code separately so older versions still read their flags.
+enum FiatCurrency {
+  usd('USD', r'$'),
+  aud('AUD', r'A$'),
+  eur('EUR', '€');
+
+  const FiatCurrency(this.code, this.symbol);
+  final String code, symbol;
+  static const mask = 3 << 6;
+
+  static FiatCurrency fromOptions(int options) =>
+      switch ((options & mask) >> 6) {
+        1 => aud,
+        2 => eur,
+        _ => usd,
+      };
+}
+
+/// A display quote never participates in a payment. Keep the decimal as a
+/// fraction so even a large satoshi count is rounded only once, at the cent.
+final class _Rate {
+  _Rate(this.numerator, this.denominator);
+  final BigInt numerator, denominator;
+
+  factory _Rate.parse(Object? raw) {
+    if (raw is! String ||
+        raw.length > 42 ||
+        !RegExp(r'^[0-9]{1,10}(\.[0-9]{1,30})?$').hasMatch(raw)) {
+      throw const FormatException('Invalid BTC rate');
+    }
+    final parts = raw.split('.');
+    final n = BigInt.parse(parts.join());
+    final d = BigInt.from(10).pow(parts.length == 2 ? parts.last.length : 0);
+    if (n <= BigInt.zero || n > d * BigInt.from(1000000000)) {
+      throw const FormatException('BTC rate out of range');
+    }
+    return _Rate(n, d);
+  }
+
+  String format(int sats, String symbol) {
+    // sats / 100,000,000 × rate × 100 cents
+    final a = BigInt.from(sats) * numerator;
+    final b = denominator * BigInt.from(1000000);
+    if (a > BigInt.zero && a < b) return '< ${symbol}0.01';
+    final cents = (a + (b >> 1)) ~/ b;
+    final digits = cents.toString().padLeft(3, '0');
+    final integer = digits.substring(0, digits.length - 2);
+    final grouped = integer.replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+$)'),
+      (m) => '${m[1]},',
+    );
+    return '$symbol$grouped.${digits.substring(digits.length - 2)}';
+  }
+}
+
+final class FiatRates {
+  FiatRates._(this._rates, this._cacheAge);
+  final Duration _cacheAge;
+  final Map<FiatCurrency, _Rate> _rates;
+  static const maxBytes = 128 * 1024;
+
+  factory FiatRates.decode(String body, {int cacheSeconds = 0}) {
+    if (cacheSeconds < 0 || cacheSeconds > 60) {
+      throw const FormatException('Invalid price cache age');
+    }
+    if (body.length > maxBytes)
+      throw const FormatException('Large price response');
+    final doc = jsonDecode(body);
+    final data = doc is Map ? doc['data'] : null;
+    if (data is! Map || data['currency'] != 'BTC' || data['rates'] is! Map) {
+      throw const FormatException('Unexpected base currency');
+    }
+    final raw = data['rates'] as Map;
+    return FiatRates._({
+      for (final currency in FiatCurrency.values)
+        currency: _Rate.parse(raw[currency.code]),
+    }, Duration(seconds: cacheSeconds));
+  }
+
+  String format(int satoshis, FiatCurrency currency) {
+    RangeError.checkValueInInterval(satoshis, 0, 2100000000000000, 'satoshis');
+    return _rates[currency]!.format(satoshis, currency.symbol);
+  }
+}
+
+/// No wallet context or selected currency is accepted by the transport.
+abstract interface class FiatSource {
+  Future<FiatRates> read();
+  void close();
+}
+
+/// A short-lived HTTPS client, independent of the wallet and fee clients.
+final class CoinbaseRates implements FiatSource {
+  static final endpoint = Uri.https(
+    'api.coinbase.com',
+    '/v2/exchange-rates',
+    const {'currency': 'BTC'},
+  );
+  final _client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..autoUncompress = false;
+
+  @override
+  Future<FiatRates> read() async {
+    final request = await _client.getUrl(endpoint);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+    final response = await request.close();
+    final age = int.tryParse(response.headers.value('age') ?? '0') ?? -1;
+    if (response.statusCode != HttpStatus.ok ||
+        response.headers.contentType?.mimeType != 'application/json' ||
+        response.contentLength > FiatRates.maxBytes ||
+        age < 0 ||
+        age > 60) {
+      throw const FormatException('Price response unavailable');
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response) {
+      if (bytes.length + chunk.length > FiatRates.maxBytes)
+        throw const FormatException('Large price response');
+      bytes.add(chunk);
+    }
+    return FiatRates.decode(utf8.decode(bytes.takeBytes()), cacheSeconds: age);
+  }
+
+  @override
+  void close() => _client.close(force: true);
+}
+
+/// One per authenticated session. Public prices can be reused after a quick
+/// tab change. No valuation, balance or address is stored in the feed.
+final class FiatFeed {
+  FiatFeed(this._open, this._changed);
+  final FiatSource Function() _open;
+  final void Function() _changed;
+  static const refreshInterval = Duration(minutes: 1);
+  static const maximumAge = Duration(seconds: 90);
+  static const requestLimit = Duration(seconds: 10);
+  Timer? _refresh, _expiry, _pullDelay;
+  FiatSource? _pending;
+  FiatRates? _rates;
+  FiatRates? get rates => _rates;
+  bool _visible = false, _closed = false;
+  int _generation = 0;
+
+  void show(bool visible) {
+    if (_closed || _visible == visible) return;
+    _visible = visible;
+    if (!visible) {
+      if (_pending != null) {
+        ++_generation;
+        _pending!.close();
+        _pending = null;
+        _refresh?.cancel();
+      }
+      return;
+    }
+    if (_refresh?.isActive != true) pull();
+  }
+
+  void pull() {
+    if (_visible && _pullDelay?.isActive != true) unawaited(_fetch());
+  }
+
+  Future<void> _fetch() async {
+    if (_closed || !_visible || _pending != null) return;
+    final generation = ++_generation;
+    _pullDelay?.cancel();
+    _pullDelay = Timer(const Duration(seconds: 10), () {
+      _pullDelay = null;
+      // A quick tab switch can cancel an in-flight request. Wait out the
+      // same cooldown before reopening it, even if the user taps repeatedly.
+      if (_visible && _refresh?.isActive != true) unawaited(_fetch());
+    });
+    _refresh?.cancel();
+    _refresh = Timer(refreshInterval, () {
+      if (_visible) unawaited(_fetch());
+    });
+    FiatRates? fresh;
+    try {
+      final client = _pending = _open();
+      fresh = await client.read().timeout(requestLimit);
+    } catch (_) {
+      // An unavailable price must never affect wallet connectivity, history,
+      // fee estimates or payment review. The previous quote still expires.
+    } finally {
+      if (_generation == generation) {
+        _pending?.close();
+        _pending = null;
+      }
+    }
+    if (_closed || !_visible || _generation != generation || fresh == null)
+      return;
+    _rates = fresh;
+    _expiry?.cancel();
+    _expiry = Timer(maximumAge - fresh._cacheAge, () {
+      _rates = null;
+      if (_visible && !_closed) _changed();
+    });
+    _changed();
+  }
+
+  void close() {
+    _closed = true;
+    _visible = false;
+    ++_generation;
+    _rates = null;
+    _pending?.close();
+    _pending = null;
+    _refresh?.cancel();
+    _expiry?.cancel();
+    _pullDelay?.cancel();
+  }
+}

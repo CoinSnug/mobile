@@ -128,6 +128,13 @@ Future<_FirstRead> _begin(
   }
   home.open(save: true);
   await _wait(t, 'Receive');
+  // Both real creation and restoration hand off to the same clock, before
+  // any network reply and after removing backup or recovery UI.
+  final motion = preferences & 4 == 0;
+  for (final key in ['gold-thread', 'gold-thread-wordmark']) {
+    expect(find.byKey(ValueKey(key)), motion ? findsOneWidget : findsNothing);
+  }
+  expect(find.text('Confirm your backup', skipOffstage: false), findsNothing);
   expect(saved, isNotNull);
   expect(client.requests, hasLength(1));
   expect(client.writes, isEmpty);

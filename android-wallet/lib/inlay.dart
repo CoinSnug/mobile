@@ -38,21 +38,27 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
     );
   }
 
-  // Porcelain lip, narrow dark inner wall and a lighter bottom edge.
-  arc(1.35, 25.6, Paint()..color = const Color(0x1615214f));
+  // The porcelain lip catches light below the recessed blue face. Layer
+  // the shadow inside its outline so even the smallest loader stays crisp.
+  arc(1.35, 25.6, Paint()..color = const Color(0x2115214f));
   arc(
     0,
     25.4,
-    enamel(const [Color(0xffc4c7d2), Color(0xfffdfdff), Color(0xffffffff)]),
+    enamel(const [Color(0xffaeb2c1), Color(0xfffdfdff), Color(0xffffffff)]),
   );
   arc(
     0,
     23,
-    enamel(const [Color(0xff061975), Color(0xff1237bc), Color(0xff567fff)]),
+    enamel(const [Color(0xff04114e), Color(0xff081e7b), Color(0xff567fff)]),
   );
   arc(
     .7,
     21.35,
+    enamel(const [Color(0xff082489), Color(0xff1033b4), Color(0xff1945ec)]),
+  );
+  arc(
+    1.48,
+    19.65,
     enamel(const [
       Color(0xff1339c5),
       Color(0xff2555fc),
@@ -67,12 +73,12 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
   canvas.drawCircle(
     dot + const Offset(.5, 3.4),
     r + 1.5,
-    Paint()..color = const Color(0x1c191219),
+    Paint()..color = const Color(0x27191219),
   );
   canvas.drawCircle(
     dot + const Offset(.4, 2.2),
     r + .4,
-    Paint()..color = const Color(0x421f1710),
+    Paint()..color = const Color(0x571f1710),
   );
   canvas.drawCircle(
     dot + const Offset(0, 1),
@@ -93,6 +99,11 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
   canvas.drawCircle(
     dot,
     r - .8,
+    Paint()..color = const Color(0xffcc7711),
+  );
+  canvas.drawCircle(
+    dot + const Offset(.12, .46),
+    r - 1.35,
     Paint()
       ..shader = ui.Gradient.radial(
         dot - Offset(r * .52, r * .65),

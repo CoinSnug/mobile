@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'artwork.dart';
 import 'finish.dart';
 import 'motion.dart';
+import 'gold_thread.dart';
 import 'payment_log.dart';
 import 'pending_sends.dart' show PendingSend;
 export 'dashboard.dart';
@@ -142,22 +143,27 @@ class DashboardPayments extends StatelessWidget {
       ),
       child: Column(
         children: [
-          for (final tx in history.entries.take(4))
-            _Entry(
+          for (final (index, tx) in history.entries.take(4).indexed)
+            GoldReveal(
+              GoldPart.values[GoldPart.row0.index + index],
               key: ValueKey(tx.txid),
-              item: tx,
-              sats: sats,
-              tip: history.tip,
-              verifiedAt: verifiedAt,
-              stale: stale,
-              first: tx == history.entries.first,
-              last:
-                  tx == history.entries.last ||
-                  tx == history.entries.elementAtOrNull(3),
-              dashboard: true,
-              arrived:
-                  tx.txid == justSubmitted && tx.height == null && !tx.missing,
-              onPressed: onPressed,
+              child: _Entry(
+                item: tx,
+                sats: sats,
+                tip: history.tip,
+                verifiedAt: verifiedAt,
+                stale: stale,
+                first: tx == history.entries.first,
+                last:
+                    tx == history.entries.last ||
+                    tx == history.entries.elementAtOrNull(3),
+                dashboard: true,
+                arrived:
+                    tx.txid == justSubmitted &&
+                    tx.height == null &&
+                    !tx.missing,
+                onPressed: onPressed,
+              ),
             ),
         ],
       ),

@@ -1,7 +1,7 @@
 name: coinsnug_btc
 description: CoinSnug Bitcoin wallet for iPhone
 publish_to: none
-version: 1.0.52+55
+version: 1.0.59+62
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:

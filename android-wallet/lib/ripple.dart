@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:coinsnug_btc/wallet_material.dart';
-import 'coin_art.dart' show WalletArt;
+import 'coin_art.dart' show WalletArt, GoldTraceBand;
+import 'gold_trace.dart';
 import 'finish.dart';
 import 'qr.dart';
 
@@ -23,6 +24,8 @@ class RippleBand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
+    final visit = GoldTrace.of(context);
+
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -31,7 +34,17 @@ class RippleBand extends StatelessWidget {
           right: -inset,
           top: -12,
           bottom: -extension,
-          child: const WalletArt(unlocked: true),
+          child: visit == null
+              ? const WalletArt(unlocked: true)
+              : LayoutBuilder(
+                  builder: (_, box) => GoldTraceBand(
+                    progress: visit.clock,
+                    receive: visit.receive,
+                    offsetToDashboard:
+                        visit.band.bottom - visit.toolbarBottom - box.maxHeight,
+                    topToDashboard: visit.band.top - visit.toolbarBottom,
+                  ),
+                ),
         ),
         child,
       ],
@@ -140,6 +153,7 @@ class RippleAmount extends StatelessWidget {
     // explicit scale for the editable runs and the currency baseline.
     return MediaQuery.withNoTextScaling(
       child: SizedBox(
+        key: GoldTrace.of(context)?.target,
         height: height,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -201,82 +215,85 @@ class RippleAmount extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context);
     return RippleBand(
       extension: 0,
-      child: Column(
-        children: [
-          const SizedBox(height: 7),
-          const ExcludeSemantics(
-            child: Text(
-              'Amount',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 15.4,
-                height: 1.3,
-                letterSpacing: -.25,
-                color: Color(0xff3b4c72),
+      child: TraceReveal(
+        TracePart.amount,
+        child: Column(
+          children: [
+            const SizedBox(height: 7),
+            const ExcludeSemantics(
+              child: Text(
+                'Amount',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15.4,
+                  height: 1.3,
+                  letterSpacing: -.25,
+                  color: Color(0xff3b4c72),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          LayoutBuilder(
-            builder: (context, box) {
-              final stacked = scale.scale(15) > 19.5 || box.maxWidth < 255;
-              final inset = stacked
-                  ? 0.0
-                  : math.max(71.0, scale.scale(14.6) * 2.55 + 38);
-              // Free the left margin for long amounts before reducing type.
-              final regularWidth = box.maxWidth - 2 * inset;
-              final extra = stacked
-                  ? 0.0
-                  : (185 -
-                            regularWidth +
-                            (controller.text.length - 10).clamp(0, 9) * 9)
-                        .clamp(0.0, inset);
-              final editor = Padding(
-                padding: EdgeInsets.only(right: extra),
-                child: _editor(context, regularWidth + extra),
-              );
-              if (stacked) return Column(children: [editor, _max(context)]);
-              return Stack(
-                alignment: Alignment.center,
+            const SizedBox(height: 6),
+            LayoutBuilder(
+              builder: (context, box) {
+                final stacked = scale.scale(15) > 19.5 || box.maxWidth < 255;
+                final inset = stacked
+                    ? 0.0
+                    : math.max(71.0, scale.scale(14.6) * 2.55 + 38);
+                // Free the left margin for long amounts before reducing type.
+                final regularWidth = box.maxWidth - 2 * inset;
+                final extra = stacked
+                    ? 0.0
+                    : (185 -
+                              regularWidth +
+                              (controller.text.length - 10).clamp(0, 9) * 9)
+                          .clamp(0.0, inset);
+                final editor = Padding(
+                  padding: EdgeInsets.only(right: extra),
+                  child: _editor(context, regularWidth + extra),
+                );
+                if (stacked) return Column(children: [editor, _max(context)]);
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    editor,
+                    Positioned(right: 4, child: _max(context)),
+                  ],
+                );
+              },
+            ),
+            if (onShowBalance != null) ...[
+              TextButton.icon(
+                onPressed: onShowBalance,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  textStyle: Snug.action.copyWith(fontSize: 14),
+                  foregroundColor: Snug.blue,
+                ),
+                icon: const SnugIcon(
+                  SnugGlyph.hidden,
+                  size: 17,
+                  color: Snug.blue,
+                ),
+                label: const Text('Show balance'),
+              ),
+              // Keep the crest stationary across the 48-point reveal target
+              // and the standard one-line balance underneath the editor.
+              SizedBox(height: 9 + scale.scale(14) * 1.4 + 103 - 48),
+            ] else ...[
+              const SizedBox(height: 9),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  editor,
-                  Positioned(right: 4, child: _max(context)),
+                  const SnugIcon(SnugGlyph.wallet, size: 17, color: Snug.blue),
+                  const SizedBox(width: 7),
+                  Flexible(child: balance),
                 ],
-              );
-            },
-          ),
-          if (onShowBalance != null) ...[
-            TextButton.icon(
-              onPressed: onShowBalance,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: Snug.action.copyWith(fontSize: 14),
-                foregroundColor: Snug.blue,
               ),
-              icon: const SnugIcon(
-                SnugGlyph.hidden,
-                size: 17,
-                color: Snug.blue,
-              ),
-              label: const Text('Show balance'),
-            ),
-            // Keep the crest stationary across the 48-point reveal target
-            // and the standard one-line balance underneath the editor.
-            SizedBox(height: 9 + scale.scale(14) * 1.4 + 103 - 48),
-          ] else ...[
-            const SizedBox(height: 9),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SnugIcon(SnugGlyph.wallet, size: 17, color: Snug.blue),
-                const SizedBox(width: 7),
-                Flexible(child: balance),
-              ],
-            ),
-            const SizedBox(height: 103),
+              const SizedBox(height: 103),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -288,6 +305,7 @@ class RippleReceive extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final trace = GoldTrace.of(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final compact = MediaQuery.sizeOf(context).height < 750;
     final scale = MediaQuery.textScalerOf(context);
@@ -311,9 +329,12 @@ class RippleReceive extends StatelessWidget {
           child: Column(
             children: [
               const SizedBox(height: 7),
-              const _Caption(
-                'Only send Bitcoin over the Bitcoin network.',
-                SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
+              TraceReveal(
+                TracePart.network,
+                child: const _Caption(
+                  'Only send Bitcoin over the Bitcoin network.',
+                  SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
+                ),
               ),
               SizedBox(height: compact ? 18 : 30),
               LayoutBuilder(
@@ -324,43 +345,57 @@ class RippleReceive extends StatelessWidget {
                   );
                   final physical = (limit * dpr / AddressQR.size).floor();
                   final edge = physical * AddressQR.size / dpr;
-                  return Center(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        border: Border.all(
-                          color: const Color(0xffe2e9f9),
-                          width: .8,
-                        ),
-                        borderRadius: BorderRadius.circular(22),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x2116388b),
-                            offset: Offset(0, 8),
-                            blurRadius: 31,
-                            spreadRadius: -2,
-                          ),
-                          BoxShadow(
-                            color: Color(0x1222479b),
-                            offset: Offset(0, 2),
-                            blurRadius: 4,
-                          ),
-                        ],
+                  final frame = BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(
+                      color: const Color(0xffe2e9f9),
+                      width: .8,
+                    ),
+                    borderRadius: BorderRadius.circular(22),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x2116388b),
+                        offset: Offset(0, 8),
+                        blurRadius: 31,
+                        spreadRadius: -2,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(9),
-                        child: Semantics(
-                          image: true,
-                          label: 'Bitcoin address QR code',
-                          child: RepaintBoundary(
-                            child: CustomPaint(
-                              size: Size.square(edge),
-                              painter: AddressPainter(address),
-                            ),
-                          ),
+                      BoxShadow(
+                        color: Color(0x1222479b),
+                        offset: Offset(0, 2),
+                        blurRadius: 4,
+                      ),
+                    ],
+                  );
+                  final code = Padding(
+                    padding: const EdgeInsets.all(9),
+                    child: Semantics(
+                      image: true,
+                      label: 'Bitcoin address QR code',
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size.square(edge),
+                          painter: AddressPainter(address),
                         ),
                       ),
                     ),
+                  );
+                  // Only the frame lifts. The one live code keeps its module
+                  // size, quiet zone and exact pixel position at every tick.
+                  return Center(
+                    child: trace == null
+                        ? DecoratedBox(decoration: frame, child: code)
+                        : Stack(
+                            key: trace.target,
+                            children: [
+                              Positioned.fill(
+                                child: TraceReveal(
+                                  TracePart.frame,
+                                  child: DecoratedBox(decoration: frame),
+                                ),
+                              ),
+                              TraceReveal(TracePart.code, child: code),
+                            ],
+                          ),
                   );
                 },
               ),
@@ -368,32 +403,41 @@ class RippleReceive extends StatelessWidget {
           ),
         ),
         SizedBox(height: compact ? 39 : 52),
-        const Text(
-          'Your Bitcoin address',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 16.8,
-            height: 1.32,
-            letterSpacing: -.4,
+        TraceReveal(
+          TracePart.addressLabel,
+          child: const Text(
+            'Your Bitcoin address',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 16.8,
+              height: 1.32,
+              letterSpacing: -.4,
+            ),
           ),
         ),
         const SizedBox(height: 20),
-        Center(
-          child: SizedBox(
-            width: wrap,
-            child: Text(
-              address,
-              style: style,
-              textAlign: TextAlign.center,
-              textDirection: TextDirection.ltr,
+        TraceReveal(
+          TracePart.address,
+          child: Center(
+            child: SizedBox(
+              width: wrap,
+              child: Text(
+                address,
+                style: style,
+                textAlign: TextAlign.center,
+                textDirection: TextDirection.ltr,
+              ),
             ),
           ),
         ),
         SizedBox(height: compact ? 19 : 37),
-        const _Caption(
-          'This address remains valid permanently.',
-          Icon(Icons.all_inclusive_rounded, color: Snug.blue, size: 21),
+        TraceReveal(
+          TracePart.permanent,
+          child: const _Caption(
+            'This address remains valid permanently.',
+            Icon(Icons.all_inclusive_rounded, color: Snug.blue, size: 21),
+          ),
         ),
         const SizedBox(height: 19),
       ],

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
+import 'package:coinsnug_btc/bitcoin_probe.dart' show ProbeFailure;
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/live.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
@@ -23,6 +24,7 @@ class _Headers extends Fake implements HttpHeaders {
 }
 
 class _LostReply extends Fake implements HttpClientRequest {
+  Completer<void>? hold;
   @override
   final headers = _Headers();
   @override
@@ -33,8 +35,10 @@ class _LostReply extends Fake implements HttpClientRequest {
   @override
   void add(List<int> data) => bytes.addAll(data);
   @override
-  Future<HttpClientResponse> close() async =>
-      throw const SocketException('Reply lost');
+  Future<HttpClientResponse> close() async {
+    if (hold != null) await hold!.future;
+    throw const SocketException('Reply lost');
+  }
 }
 
 class _OfflineHTTP extends Fake implements HttpClient {
@@ -69,6 +73,10 @@ class _Scenario extends Live {
   int attempts = 0;
   int approvals = 0;
   int reads = 0;
+  int preferences = 0;
+  ProbeFailure? failNextRead;
+  Future<Object?> Function(MethodCall)? approve;
+  AddressHistory? afterWrite;
 
   List<dynamic>? cache;
   AddressHistory chain = data.original;
@@ -80,7 +88,12 @@ class _Scenario extends Live {
   @override
   Future<AddressHistory> sync(String address) async {
     reads++;
-
+    final failure = failNextRead;
+    failNextRead = null;
+    if (failure != null) throw failure;
+    if (afterWrite != null && fake.reply?.bytes.isNotEmpty == true) {
+      return afterWrite!;
+    }
     return chain;
   }
 
@@ -111,7 +124,7 @@ class _Scenario extends Live {
           case 'readFolio':
             return [0, 0, 0];
           case 'preferences':
-            return 0;
+            return preferences;
           case 'readBalance':
             return cache;
           case 'writeBalance':
@@ -139,8 +152,12 @@ class _Scenario extends Live {
       const MethodChannel('com.coinsnug.bitcoin/vault'),
       (c) async {
         if (c.method == 'statusBTC') return 'stored';
+        if (c.method == 'cancel1120') return null;
         expectSync(c.method, anyOf('openBTC', 'sendBTC'));
-        if (c.method == 'sendBTC') approvals++;
+        if (c.method == 'sendBTC') {
+          approvals++;
+          if (approve != null) return approve!(c);
+        }
         return [c.method, c.arguments, fixture.fixture()];
       },
     );
@@ -182,6 +199,162 @@ Future<void> _sweep(WidgetTester t, _Scenario s) async {
 
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
+  const notice = ValueKey('wallet-payment-result');
+
+  Future<void> review(WidgetTester t, _Scenario s) async {
+    await s.open(t);
+    await data.tap(t, 'Send');
+    await t.enterText(find.byType(TextField).first, fixture.b);
+    await t.enterText(find.byType(TextField).at(1), '0.00005');
+    await t.pumpAndSettle();
+    await data.tap(t, 'Review payment');
+    expect(find.text('Confirm and send'), findsOneWidget);
+  }
+
+  for (final mode in ['interrupted', 'blocked', 'disagreement']) {
+    testWidgets('An interrupted send reports the failing step · $mode', (
+      t,
+    ) async {
+      final s = _Scenario();
+      await review(t, s);
+      if (mode == 'disagreement') {
+        s.failNextRead = ProbeFailure.disagreement;
+      } else {
+        s.approve = (_) async => mode;
+      }
+      await s.wait(t, 'Confirm and send');
+      final reason = switch (mode) {
+        'interrupted' => 'approval was cancelled or interrupted',
+        'blocked' => 'couldn’t complete approval',
+        _ => 'Bitcoin services disagreed',
+      };
+      expect(find.textContaining(reason).hitTestable(), findsOneWidget);
+      expect(find.textContaining('Nothing sent.'), findsOneWidget);
+      expect(s.attempts, 0);
+      expect(s.journal, isEmpty);
+      await t.pump(const Duration(seconds: 31));
+      await t.pumpAndSettle();
+      expect(find.byKey(notice), findsOneWidget);
+      await t.tap(find.byTooltip('Dismiss payment message'));
+      await t.pumpAndSettle();
+      expect(find.byKey(notice), findsNothing);
+      expect(s.approvals, 1);
+      expect(s.attempts, 0);
+      await t.pumpWidget(const SizedBox.shrink());
+    }, variant: android);
+  }
+
+  for (final mode in ['pending', 'confirmed', 'hidden', 'retry']) {
+    testWidgets(
+      'An exact match replaces a lost reply without a blank return · $mode',
+      (t) async {
+        final s = _Scenario()..preferences = mode == 'hidden' ? 1 : 0;
+        s.fake.reply = _LostReply();
+        await review(t, s);
+        final observed = data.observed(data.a, confirmed: mode == 'confirmed');
+        if (mode != 'retry') s.afterWrite = observed;
+        await s.wait(t, 'Confirm and send');
+        if (mode == 'retry') {
+          expect(find.textContaining('Status uncertain.'), findsOneWidget);
+          await data.tap(t, 'Review same transaction');
+          s.afterWrite = observed;
+          await data.tap(t, 'Review payment');
+          expect(find.text('Submit same transaction'), findsNothing);
+        }
+        final confirmed = mode == 'confirmed';
+        final result = find.textContaining(
+          confirmed ? 'Payment confirmed.' : 'Payment pending.',
+        );
+        await t.pump(const Duration(seconds: 4));
+        await t.pumpAndSettle();
+        expect(result.hitTestable(), findsOneWidget);
+        expect(find.textContaining('Nothing sent.'), findsNothing);
+        expect(find.textContaining('Status uncertain.'), findsNothing);
+        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Review same transaction'), findsNothing);
+        expect(s.attempts, 1);
+        expect(s.approvals, 1);
+        expect(s.fake.connectionAttempts, 1);
+        expect(s.fake.reply!.bytes, isNotEmpty);
+        if (mode == 'hidden') {
+          expect(find.text('Balance hidden'), findsOneWidget);
+          expect(find.textContaining(data.a.txid), findsNothing);
+          expect(find.textContaining(fixture.b), findsNothing);
+          expect(find.textContaining('0.00005'), findsNothing);
+        }
+        if (confirmed) {
+          expect(s.journal, isEmpty);
+        } else {
+          expect(Outbox.decode(s.journal).items[data.a.txid]?.accepted, true);
+          s.afterWrite = data.observed(data.a);
+          await t.pump(const Duration(seconds: 31));
+          await t.pumpAndSettle();
+          expect(find.text('Payment confirmed.').hitTestable(), findsOneWidget);
+          expect(s.journal, isEmpty);
+        }
+        expect(s.attempts, 1);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: android,
+    );
+  }
+
+  for (final dispatched in [false, true]) {
+    testWidgets(
+      'Lock during a send waits for unlock to report the result · dispatched $dispatched',
+      (t) async {
+        final s = _Scenario();
+        final lateReply = Completer<void>();
+        final request = _LostReply()..hold = lateReply;
+        s.fake.reply = request;
+        if (!dispatched) {
+          s.approve = (call) async {
+            await lateReply.future;
+            return [call.method, call.arguments, fixture.fixture()];
+          };
+        }
+        await review(t, s);
+        final send = find.text('Confirm and send');
+        await t.ensureVisible(send);
+        await t.pumpAndSettle();
+        await t.tap(send);
+        for (var i = 0; i < 250; i++) {
+          await t.pump();
+          if (dispatched ? request.bytes.isNotEmpty : s.approvals == 1) break;
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+        }
+        expect(s.approvals, 1);
+        expect(request.bytes.isNotEmpty, dispatched);
+        final change = t.binding.handleAppLifecycleStateChanged;
+        change(AppLifecycleState.inactive);
+        change(AppLifecycleState.hidden);
+        change(AppLifecycleState.paused);
+        await t.pump();
+        change(AppLifecycleState.resumed);
+        await t.pumpAndSettle();
+        expect(find.text('Unlock wallet'), findsOneWidget);
+        expect(find.byKey(notice, skipOffstage: false), findsNothing);
+        expect(
+          find.textContaining(fixture.b, skipOffstage: false),
+          findsNothing,
+        );
+        await s.wait(t, 'Unlock wallet');
+        lateReply.complete();
+        await t.pumpAndSettle();
+        final message = dispatched ? 'Status uncertain.' : 'Nothing sent.';
+        expect(find.textContaining(message).hitTestable(), findsOneWidget);
+        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(s.journal.isEmpty, !dispatched);
+        expect(s.attempts, dispatched ? 1 : 0);
+        expect(s.approvals, 1);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: android,
+    );
+  }
+
   for (final mode in [
     'connection failure',
     'another hold',
@@ -203,6 +376,16 @@ void main() {
       }
       final previous = s.journal;
       await _sweep(t, s);
+      expect(
+        find.textContaining('Nothing sent.').hitTestable(),
+        findsOneWidget,
+      );
+      if (mode == 'connection failure') {
+        expect(
+          find.textContaining('Couldn’t connect to submit'),
+          findsOneWidget,
+        );
+      }
       expect(s.writes.first, startsWith('["prepare-v1"'));
       expect(s.writes.where((v) => v.startsWith('["dispatch-v1"')), isEmpty);
       expect(s.fake.reply?.bytes ?? [], isEmpty);
@@ -228,6 +411,10 @@ void main() {
       final request = _LostReply();
       s.fake.reply = request;
       await _sweep(t, s);
+      expect(
+        find.textContaining('Status uncertain.').hitTestable(),
+        findsOneWidget,
+      );
       expect(request.bytes.length, request.contentLength);
       expect(request.bytes, isNotEmpty);
       expect(request.followRedirects, isFalse);

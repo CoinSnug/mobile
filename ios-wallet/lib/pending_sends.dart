@@ -158,6 +158,11 @@ final class Outbox {
   static const _staged = 'prepare-v1', _dispatch = 'dispatch-v1';
   static final _token = RegExp(r'^[0-9a-f]{32}$');
 
+  // _tag validates both the phase and the exact final row, including on
+  // decode. An ordinary journal has no designated latest submission.
+  String? get dispatchedId =>
+      raw.startsWith('["$_dispatch",') ? items.keys.last : null;
+
   Outbox _tag(String phase, String nonce, String id) {
     final last = items.values.last;
     if ((phase != _staged && phase != _dispatch) ||

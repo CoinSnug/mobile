@@ -20,10 +20,11 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Only the foreground, authenticated visit can request a store decision.
+/** Only the foreground, authenticated visit can obtain a wallet grant.
  * Store operations carry no wallet, address or transaction data. */
 internal class PlayUpdates(
     private val activity: Activity,
+    private val watch: WatchBridge,
     private val live: (AndroidSession.Visit) -> Boolean
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -65,8 +66,12 @@ internal class PlayUpdates(
                     main.post { complete(lookup, status) }
                 }
             }
-            "allowUnlisted" -> reply.success(!BuildConfig.COINSNUG_DIRECT_APK && BuildConfig.COINSNUG_LOCAL_REVIEW &&
-                Floor.minimum == 0 && visit.store.allowUnlisted(SystemClock.elapsedRealtime()))
+            "allowUnlisted" -> {
+                val allowed = !BuildConfig.COINSNUG_DIRECT_APK && BuildConfig.COINSNUG_LOCAL_REVIEW &&
+                    Floor.minimum == 0 && visit.store.allowUnlisted(SystemClock.elapsedRealtime())
+                if (allowed) watch.online(visit)
+                reply.success(allowed)
+            }
             "openUpdate" -> {
                 val opened = visit.store.needsUpdate() && updateRequired &&
                     activity.hasWindowFocus() && try {
@@ -92,6 +97,7 @@ internal class PlayUpdates(
         main.removeCallbacks(timeout)
         val decision = if (updateRequired) StoreStatus.REQUIRED else status
         lookup.visit.store.record(decision, now)
+        if (decision == StoreStatus.OK) watch.online(lookup.visit)
         lookup.reply.success(decision.wire)
     }
 
@@ -100,6 +106,17 @@ internal class PlayUpdates(
         // response may raise the floor, but cannot grant a new visit access.
         private val worker = Executors.newSingleThreadExecutor()
         val updateRequired get() = Floor.minimum > BuildConfig.VERSION_CODE
+
+        // A read-only job must pass the same channel check. This method has
+        // no session and cannot create a StoreGrant for an interactive visit.
+        fun watchAllowed(app: Context): Boolean {
+            val deadline = SystemClock.elapsedRealtime() + 11_000L
+            val result = worker.submit<StoreStatus> { Floor.checkStore(app, deadline) }
+                .get(11, TimeUnit.SECONDS)
+            return SystemClock.elapsedRealtime() < deadline && !updateRequired &&
+                (result == StoreStatus.OK || (result == StoreStatus.UNLISTED &&
+                    BuildConfig.COINSNUG_LOCAL_REVIEW && !BuildConfig.COINSNUG_DIRECT_APK && Floor.minimum == 0))
+        }
     }
 
     /** Both distribution channels honour the existing monotonic version floor.

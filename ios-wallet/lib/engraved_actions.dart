@@ -246,9 +246,9 @@ class SilkSurface extends CustomPainter {
     c.drawRRect(
       shape,
       _mix(const Offset(22, 0), Offset(w * .84, h * 1.37), const [
-        Color(0xff3159fb),
-        Color(0xff2448ef),
-        Color(0xff1b3cd7),
+        Color(0xff184de2),
+        Color(0xff0d3dd1),
+        Color(0xff062db3),
       ]),
     );
     rim(

@@ -79,7 +79,10 @@ private fun testVisit() {
     check(!session.permitsPayment(null, 0L))
     session.opened()
     val visit = checkNotNull(session.visit)
-    val methods = listOf("checkForUpdate", "allowUnlisted", "openUpdate")
+    val methods = listOf("checkForUpdate", "allowUnlisted", "openUpdate",
+        "notificationSettings", "openNotificationSettings")
+    check(!visit.allows("setNotificationSettings", emptyMap<String, Any>()))
+    check(visit.address == null)
     for (method in methods) check(!visit.allows(method, null))
     check(!visit.allows("pending", null))
     check(!visit.allows("pending", ""))
@@ -89,6 +92,29 @@ private fun testVisit() {
         check(!visit.allows(method, UpdatePolicy.URL))
         check(!visit.allows(method, true))
     }
+    check(visit.address == address)
+    check(!visit.allows("setNotificationSettings", address))
+    check(!visit.allows("setNotificationSettings", null))
+    for (flags in 0..63) {
+        for (currency in 0..2) {
+            val bits = AndroidSession.display(flags, currency)
+            check(visit.allows("setPreferences", bits) && visit.allows("setPreferences", bits.toLong()))
+            check(bits and 63 == flags && bits ushr 6 == currency)
+        }
+    }
+    check(AndroidSession.display(65, 1) == 65)
+    check(AndroidSession.display(0, 20) == 0)
+    check(AndroidSession.display(100, 20) == 1)
+    for (value in listOf(-1, 192, 255, Long.MAX_VALUE, 2.5, "USD", true, null))
+        check(!visit.allows("setPreferences", value))
+    check(visit.recentTip(10L) == null)
+    check(runCatching { visit.setTip(839_999, 10L) }.isFailure)
+    visit.setTip(950_000, 10L)
+    check(visit.recentTip(9L) == null)
+    check(visit.recentTip(90_009L) == 950_000)
+    check(visit.recentTip(90_010L) == null)
+    visit.clearTip()
+    check(visit.recentTip(10L) == null)
     val grant = visit.store
     check(!grant.allowUnlisted(10L))
     check(!session.permitsPayment(visit, 10L))

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:coinsnug_btc/choice_art.dart';
+import 'package:coinsnug_btc/fiat.dart' show FiatSource;
 import 'package:coinsnug_btc/entry_screen.dart' show EntryScreen;
 import 'package:coinsnug_btc/halo.dart' show HaloExit;
 import 'package:flutter/material.dart';
@@ -18,6 +19,8 @@ class MotionFixture {
 
   Future<void> start(
     WidgetTester t, {
+    FiatSource Function()? prices,
+    bool checkUpdates = false,
     bool systemQuiet = false,
     bool savedQuiet = false,
     bool empty = false,
@@ -76,7 +79,12 @@ class MotionFixture {
     await t.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: app.BitcoinApp(connect: () => service, launchReady: launchReady),
+        child: app.BitcoinApp(
+          connect: () => service,
+          prices: prices,
+          checkUpdates: checkUpdates,
+          launchReady: launchReady,
+        ),
       ),
     );
     await t.pump();

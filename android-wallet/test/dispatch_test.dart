@@ -72,6 +72,14 @@ void main() {
           dispatched ? attempt.dispatch.raw : attempt.staged.raw,
         );
         await h.open(t);
+        expect(
+          find
+              .textContaining(
+                dispatched ? 'Status uncertain.' : 'Nothing sent.',
+              )
+              .hitTestable(),
+          findsOneWidget,
+        );
         expect(h.journal, dispatched ? attempt.dispatch.raw : data.box.raw);
         expect(find.text('Pending'), findsOneWidget);
         expect(
