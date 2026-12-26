@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'coin_art.dart' show WalletArt;
+import 'fiat.dart' show FiatCurrency;
 import 'finish.dart';
 import 'folio_store.dart';
 import 'folio_schedule.dart';
@@ -11,6 +12,7 @@ import 'motion.dart' show Pace;
 import 'payment_finish.dart' show SilkPaymentButton;
 
 part 'folio_sheets.dart';
+part 'notification_settings.dart';
 
 const coinSnugPublisher = 'CoinSnug Pty Ltd';
 
@@ -41,6 +43,8 @@ enum FolioPage {
   guide('Recovery details'),
   format('Wallet format'),
   lost('Lost your backup?'),
+  currency('Fiat currency'),
+  notifications('Notifications'),
   timer('Auto-lock'),
   address('Your Bitcoin address'),
   help('Help and support'),
@@ -50,8 +54,8 @@ enum FolioPage {
   final String title;
 }
 
-// Existing preferences occupy the low three bits. A zero-initialised or
-// legacy record keeps haptics and the original two-minute inactivity limit.
+// The four low bits hold switches and the Bitcoin unit. Bits 4–5 encode
+// auto-lock. Older preferences have zero in bits 6–7, which selects USD.
 const folioTimes = [120, 15, 30, 60];
 const _timerText = ['2 minutes', '15 seconds', '30 seconds', '1 minute'];
 
@@ -98,6 +102,26 @@ class FolioSettings extends StatelessWidget {
         accessory: _Units(
           sats: options & 2 != 0,
           onChange: onToggle == null ? null : (s) => onToggle!(2, s),
+        ),
+      ),
+      MergeSemantics(
+        child: Semantics(
+          button: true,
+          enabled: onToggle != null,
+          child: _Row(
+            FolioPage.currency.title,
+            const Icon(Icons.currency_exchange_rounded),
+            value: FiatCurrency.fromOptions(options).code,
+            onTap: onToggle == null ? null : () => open(FolioPage.currency),
+          ),
+        ),
+      ),
+      Semantics(
+        button: true,
+        child: _Row(
+          FolioPage.notifications.title,
+          const Icon(Icons.notifications_none_rounded),
+          onTap: () => open(FolioPage.notifications),
         ),
       ),
       toggle('Haptic feedback', const _FineIcon(false), 8),

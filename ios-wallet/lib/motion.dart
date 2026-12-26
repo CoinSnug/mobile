@@ -40,10 +40,12 @@ class LaunchFrame extends StatelessWidget {
     required this.clock,
     required this.child,
     this.unlocking = false,
+    this.unlockLoaderKey,
     this.checking = false,
     this.silkWave = false,
   });
   final bool unlocking;
+  final Key? unlockLoaderKey;
   final bool checking;
   final bool silkWave;
   final Animation<double> clock;
@@ -54,14 +56,14 @@ class LaunchFrame extends StatelessWidget {
     // Match the native iOS privacy cover exactly. Remove the old scaffold
     // from the tree so no lock artwork or actions remain under Face ID.
     if (unlocking) {
-      return const ColoredBox(
-        key: ValueKey('unlock-cover'),
+      return ColoredBox(
+        key: const ValueKey('unlock-cover'),
         color: Snug.paper,
         child: Stack(
           alignment: Alignment.center,
           fit: StackFit.expand,
           children: [
-            Center(
+            const Center(
               child: Image(
                 image: wordmark,
                 width: 192,
@@ -72,9 +74,13 @@ class LaunchFrame extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: EdgeInsets.only(top: 132),
+              padding: const EdgeInsets.only(top: 132),
               child: Center(
-                child: SnugLoader(size: 28, label: 'Unlocking wallet'),
+                child: SnugLoader(
+                  key: unlockLoaderKey,
+                  size: 28,
+                  label: 'Unlocking wallet',
+                ),
               ),
             ),
           ],

@@ -13,6 +13,9 @@ class FolioSheet extends StatefulWidget {
     required this.close,
     required this.options,
     required this.saveTimer,
+    this.saveCurrency,
+    this.notificationsOnline = false,
+    this.onNotificationPrompt,
     required this.verify,
     required this.privacy,
     required this.interact,
@@ -31,6 +34,9 @@ class FolioSheet extends StatefulWidget {
   final VoidCallback close, verify, privacy, interact, cue;
   final int options;
   final Future<bool> Function(int) saveTimer;
+  final Future<bool> Function(int code)? saveCurrency;
+  final bool notificationsOnline;
+  final VoidCallback Function(bool Function() isCurrent)? onNotificationPrompt;
   final String address, email, version;
   final Widget guide, lost;
   final bool Function(FolioPage, FolioStore) active;
@@ -49,6 +55,7 @@ class _FolioSheetState extends State<FolioSheet>
       ? ((widget.options >> 4) & 3)
       : (widget.store.schedule?.months ?? 0);
   bool saving = false, closing = false, failed = false;
+  FiatCurrency? pendingCurrency;
   double drag = 0;
   static const _links = MethodChannel('com.coinsnug.bitcoin/explorer');
   bool copying = false, opening = false, websiteFailed = false;
@@ -80,9 +87,42 @@ class _FolioSheetState extends State<FolioSheet>
 
   Future<void> dismiss() async {
     if (closing) return;
+    final session = widget.store;
+    final pane = widget.pane;
     closing = true;
     if (!quiet && !widget.nested) await controller.reverse();
-    if (mounted) widget.close();
+    if (mounted && widget.active(pane, session)) widget.close();
+  }
+
+  Future<void> chooseCurrency(FiatCurrency choice) async {
+    final commit = widget.saveCurrency;
+    if (commit == null || !active || saving) return;
+    if (choice == FiatCurrency.fromOptions(widget.options)) {
+      await dismiss();
+      return;
+    }
+    final session = widget.store;
+    setState(() {
+      saving = true;
+      failed = false;
+      pendingCurrency = choice;
+    });
+    var ok = false;
+    try {
+      ok = await commit(choice.index);
+    } catch (_) {
+      // Keep the last saved selection visible and allow a retry.
+    }
+    if (!active || widget.store != session) return;
+    if (ok) {
+      await dismiss();
+    } else {
+      setState(() {
+        saving = false;
+        pendingCurrency = null;
+        failed = true;
+      });
+    }
   }
 
   Future<void> save() async {
@@ -365,6 +405,116 @@ class _FolioSheetState extends State<FolioSheet>
     ];
   }
 
+  Widget currencyChoice(FiatCurrency choice) {
+    final name = switch (choice) {
+      FiatCurrency.usd => 'US dollar',
+      FiatCurrency.aud => 'Australian dollar',
+      FiatCurrency.eur => 'Euro',
+    };
+    final checked = choice == FiatCurrency.fromOptions(widget.options);
+    final pending = choice == pendingCurrency && !closing;
+    final tap = saving || widget.saveCurrency == null
+        ? null
+        : () => chooseCurrency(choice);
+    final code = Text(
+      choice.code,
+      style: checked
+          ? _detail.copyWith(color: Snug.blue, fontWeight: FontWeight.bold)
+          : _detail,
+    );
+    return Semantics(
+      label: '$name, ${choice.code}',
+      value: pending ? 'Saving' : null,
+      selected: checked,
+      enabled: tap != null,
+      button: true,
+      inMutuallyExclusiveGroup: true,
+      excludeSemantics: true,
+      onTap: tap,
+      child: InkWell(
+        onTap: tap,
+        child: LayoutBuilder(
+          builder: (context, space) {
+            final size = MediaQuery.textScalerOf(context).scale(16);
+            final stack = space.maxWidth < 19 * size;
+            return Container(
+              constraints: const BoxConstraints(minHeight: 65),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  if (size <= 22) ...[
+                    Container(
+                      width: 36,
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xffeff3ff),
+                      ),
+                      child: Text(
+                        choice.symbol,
+                        textScaler: TextScaler.noScaling,
+                        style: _label.copyWith(color: Snug.blue),
+                      ),
+                    ),
+                    const SizedBox(width: 11),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(name, style: _label),
+                        if (stack) code,
+                      ],
+                    ),
+                  ),
+                  if (!stack) ...[const SizedBox(width: 8), code],
+                  const SizedBox(width: 12),
+                  Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: checked ? Snug.blue : Colors.white,
+                      border: Border.all(
+                        color: checked ? Snug.blue : const Color(0xffcdd7eb),
+                      ),
+                    ),
+                    child: checked
+                        ? const Icon(
+                            Icons.check_rounded,
+                            color: Colors.white,
+                            size: 16,
+                          )
+                        : pending
+                        ? const Icon(
+                            Icons.more_horiz_rounded,
+                            color: Snug.blue,
+                            size: 16,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  List<Widget> currencies() => [
+    text('Choose the currency shown alongside your Bitcoin balance.'),
+    const SizedBox(height: 20),
+    _Group(FiatCurrency.values.map(currencyChoice).toList(), indent: 16),
+    if (failed)
+      Semantics(
+        liveRegion: true,
+        child: hint('Couldn’t save this setting. Try again.'),
+      ),
+  ];
+
   List<Widget> editor() {
     final timer = widget.pane == FolioPage.timer;
     final now = DateTime.now();
@@ -479,6 +629,15 @@ class _FolioSheetState extends State<FolioSheet>
 
   List<Widget> content() => switch (widget.pane) {
     FolioPage.backup => backup(),
+    FolioPage.currency => currencies(),
+    FolioPage.notifications => [
+      _NotificationSettings(
+        active: () => active,
+        online: widget.notificationsOnline,
+        cue: widget.cue,
+        onPrompt: widget.onNotificationPrompt,
+      ),
+    ],
     FolioPage.reminder || FolioPage.timer => editor(),
     FolioPage.help || FolioPage.about => help(widget.pane == FolioPage.about),
     FolioPage.guide => [const SizedBox(height: 12), widget.guide],
@@ -513,20 +672,26 @@ class _FolioSheetState extends State<FolioSheet>
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final preference =
+        widget.pane == FolioPage.currency ||
+        widget.pane == FolioPage.notifications;
     final padding = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
     final card = Material(
       type: MaterialType.transparency,
       child: Container(
         width: double.infinity,
         constraints: const BoxConstraints(maxWidth: 520),
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.white, Snug.paper, Colors.white],
-            stops: [0, .69, 1],
-          ),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(36)),
+        decoration: BoxDecoration(
+          color: preference ? Snug.paper : null,
+          gradient: preference
+              ? null
+              : const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white, Snug.paper, Colors.white],
+                  stops: [0, .69, 1],
+                ),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(36)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -555,15 +720,17 @@ class _FolioSheetState extends State<FolioSheet>
                     padding: EdgeInsets.symmetric(horizontal: padding - 4),
                     child: Row(
                       children: [
-                        const SizedBox(width: 48),
+                        SizedBox(width: preference ? 4 : 48),
                         Expanded(
                           child: Semantics(
                             header: true,
                             child: Text(
                               widget.pane.title,
-                              textAlign: TextAlign.center,
+                              textAlign: preference
+                                  ? TextAlign.start
+                                  : TextAlign.center,
                               style: _label.copyWith(
-                                fontSize: 18.5,
+                                fontSize: preference ? 24.5 : 18.5,
                                 letterSpacing: -.55,
                               ),
                             ),

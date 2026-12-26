@@ -1,23 +1,45 @@
-# Source snapshot · 26 December 2026
+# Source snapshot · 27 December 2026
 
 | Platform | Project | Version | Build | Original app identifier |
 | --- | --- | --- | --- | --- |
-| Android | 12.5.6 | 1.0.52 | 55 | `com.coinsnug.wallet.bitcoin` |
-| iPhone | 12.5.6 | 1.0.52 | 55 | `com.coinsnug.wallet.bitcoin` |
+| Android | 12.6.3 | 1.0.59 | 62 | `com.coinsnug.wallet.bitcoin` |
+| iPhone | 12.6.3 | 1.0.59 | 62 | `com.coinsnug.wallet.bitcoin` |
 
-## Mobile source 12.5.6
+## Mobile source 12.6.3
 
-The [Android](android-wallet/) and [iPhone](ios-wallet/) projects share the entry artwork, lock behaviour and payment updates in the [changelog](CHANGELOG.md). Both retain their native projects, app identifiers and dependency lockfiles. Follow the [build guide](BUILDING.md) with the SDK for each platform.
+The [Android](android-wallet/) and [iPhone](ios-wallet/) projects share the dashboard, artwork, notification settings and payment feedback described in the [changelog](CHANGELOG.md). Both retain their native projects, app identifiers and separate Flutter dependency lockfiles. [Build and review](BUILDING.md) lists the pinned SDKs and verification commands. iPhone source availability does not imply App Store approval.
 
-The [source manifest](SHA256SUMS) covers 415 files. The Android project includes 199 inputs. The shared regtest helper lives in `tools/`, and the pinned Gradle wrapper JAR is obtained separately. The iPhone project contains 193 files, including review notes adapted to this checkout. Machine setup scripts, signing material, wallet data, device logs and installers stay outside Git.
+The [source manifest](SHA256SUMS) covers the complete tracked tree except the manifest itself. The Android folder contains 217 project files. The iPhone folder has 204 files including repository-specific review notes. The Windows-only PHASE12.6.3.md checklist mentioned in Android review notes accompanies the private Windows build tools. Use [these checks](BUILDING.md) in this checkout. Machine setup, signing keys, wallet data, test logs and installers stay outside Git.
 
 ## Android Direct APK
 
+[Download for Android](https://coinsnug.com/download/android/) · [Checksum](releases/android/CoinSnug-1.0.59-Direct.apk.sha256) · [Build inputs](releases/android/CoinSnug-1.0.59-Direct.inputs.json) · [Verification instructions](BUILDING.md#verify-the-direct-apk)
+
+| Release field | Expected value |
+| --- | --- |
+| File | `CoinSnug-1.0.59-Direct.apk` |
+| Version | 1.0.59, build 62, Direct |
+| Size | 50,650,996 bytes |
+| APK SHA-256 | `b15df9825e9d567153a6eb655a9132b2184e19b75dabc4f228ccfb427f593b2c` |
+| Signing certificate SHA-256 | `94234c8169f247499ae258a3c19c41e750995c07d3885dac071615f2e588e8a1` |
+| Android support | Minimum API 30, target API 36 |
+| CPU architectures | `arm64-v8a` and `x86_64` |
+
+The supplied APK passed Android signature verification with one v2 signer. Its certificate fingerprint matches the earlier Direct releases and the fingerprint embedded in the app. All 24 bundled app assets match the published inputs. This does not establish a byte-for-byte rebuild of the compiled application. Obtain the certificate fingerprint independently before trusting a first install.
+
+The Android build input list covers 219 paths. Resolve 217 relative to `android-wallet/`, use [tools/regtest.py](tools/regtest.py) from the repository root and obtain the [pinned wrapper JAR](BUILDING.md#android-review-bundle) separately. Text hashes use LF. JAR, TTF and PNG hashes cover the raw bytes. The input list SHA-256 is `bd053d669e9b8a2b3248517f86f50f97e45089eb9b706e5f993161210e87c2f7`.
+
+## Earlier releases
+
+[12.5.6](https://github.com/CoinSnug/mobile/tree/e819c8dbc0edf1379dfe2c5785dfa99e52cf34b5) supplied Android and iPhone source for 1.0.52 (55).
+
+### Direct 12.5.4
+
 **Historical download · 12.5.4 · 1.0.50 (53)**
 
-The following record belongs to the [12.5.4 source commit](https://github.com/CoinSnug/mobile/tree/f7826aaec8308c7a6f6d9b3e1fa2b236e08557be). This 12.5.6 source update supplies no new binary or APK checksum.
+The following record belongs to the [12.5.4 source commit](https://github.com/CoinSnug/mobile/tree/f7826aaec8308c7a6f6d9b3e1fa2b236e08557be).
 
-[Website download](https://coinsnug.com/download/android/) · [APK checksum](releases/android/CoinSnug-1.0.50-Direct.apk.sha256) · [Verification instructions](BUILDING.md#verify-the-direct-apk)
+[Archived APK](https://coinsnug.com/download/android/CoinSnug-1.0.50-Direct.apk) · [APK checksum](releases/android/CoinSnug-1.0.50-Direct.apk.sha256) · [Verification instructions](BUILDING.md#verify-the-direct-apk)
 
 | Release field | Expected value |
 | --- | --- |
@@ -48,6 +70,6 @@ The [12.5.3 snapshot](https://github.com/CoinSnug/mobile/commit/5de1eb1f28a1e619
 
 ## Review status
 
-The APK digest identifies the signed 12.5.4 download. The local Linux release comparison for 12.5.4 matched 17 of 18 Flutter assets byte for byte. The generated licence notices contained the same lines in a different order. The compiled Dart code and data differed from the Windows-built APK on both architectures. The input manifest establishes the source snapshot. Exact source-to-binary reproduction remains unverified. Flutter tests and payment fixtures do not exercise every native path. Open review areas include reconciling pending payments after a chain reorganisation, enforcing lock timing during delayed requests and restoring privacy after permission dialogs. The shared Dart code means both platforms need review. The original snapshot has been preserved for inspection. Avoid using it with real funds.
+The historical APK digest above identifies the signed 12.5.4 download. The local Linux release comparison for 12.5.4 matched 17 of 18 Flutter assets byte for byte. The generated licence notices contained the same lines in a different order. The compiled Dart code and data differed from the Windows-built APK on both architectures. The input manifest establishes the source snapshot. Exact source-to-binary reproduction remains unverified. Flutter tests and payment fixtures do not exercise every native path. Open review areas include reconciling pending payments after a chain reorganisation, enforcing lock timing during delayed requests and restoring privacy after permission dialogs. The shared Dart code means both platforms need review. The original snapshot has been preserved for inspection. Avoid using it with real funds.
 
 Release checks still include an independent wallet review, testing the final packaged builds on real hardware, recovery and upgrade rehearsals using disposable data, verifying dependencies, and matching the distribution identity. These notes establish no store acceptance.

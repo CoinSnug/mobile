@@ -1,5 +1,17 @@
 # CoinSnug changelog
 
+## 12.6.3 · 27 December 2026
+
+**Android Direct APK and iPhone source · 1.0.59 (build 62)**
+
+- The online dashboard shows an approximate fiat balance. Choose USD, AUD or EUR in Settings. USD is the default. Hidden balances and offline sessions pause price requests.
+- Turn on local alerts for incoming or outgoing Bitcoin after 1, 3 or 6 confirmations. Amounts stay hidden by default. Background checks can be delayed. An offline unlock pauses them.
+- Answering the notification permission dialog keeps the current settings sheet open. Leaving the app or reaching the timeout still locks the wallet.
+- A stopped payment now explains when submission never started, when the outcome is uncertain and when a matching transaction is pending. Check Activity before retrying. CoinSnug never resends automatically.
+- The inlaid emblem, unlock animation and transitions into Send and Receive now match across both apps. Reduce Motion skips these transitions.
+
+[Download for Android](https://coinsnug.com/download/android/) · [Verify the signed APK](SNAPSHOT.md#android-direct-apk) · [Android source](android-wallet/) · [iPhone source](ios-wallet/)
+
 ## 12.5.6 · 26 December 2026
 
 **Android and iPhone · 1.0.52 (build 55) · Source update**
@@ -8,7 +20,7 @@
 - A matching broadcast acknowledgement shows one **Pending** debit including the fee. The connected wallet checks for the transaction while providers index it. An uncertain response keeps inputs reserved. The wallet never resends automatically.
 - Previously verified payments retain **Confirmed** and their last check time after restart or a failed refresh. Current confirmation counts and new payments require fresh data. Conflicting or missing records can still show an unknown status.
 
-The [Android Direct APK record](SNAPSHOT.md#android-direct-apk) still belongs to [12.5.4](https://github.com/CoinSnug/mobile/tree/f7826aaec8308c7a6f6d9b3e1fa2b236e08557be/android-wallet/).
+The website also distributed CoinSnug 1.0.52 (55) for Android. The [12.5.6 source](https://github.com/CoinSnug/mobile/tree/e819c8dbc0edf1379dfe2c5785dfa99e52cf34b5) predates the current release.
 
 ## 12.5.4 · 24 December 2026
 
@@ -18,7 +30,7 @@ The [Android Direct APK record](SNAPSHOT.md#android-direct-apk) still belongs to
 - Private USB builds recognise supported ADB installation metadata on newer Android devices. The USB check is confined to private builds. Google Play bundles continue to require a Google Play response.
 - The privacy policy identifies the service used by the selected build. **Unlock offline**, separate payment approval and the receipt contrast fix remain in place.
 
-See the [release record](SNAPSHOT.md#android-direct-apk) for the APK checksum and signing certificate. iPhone remains at 12.5.3 (1.0.49, build 52).
+See the [12.5.4 release record](SNAPSHOT.md#direct-1254) for the APK checksum and signing certificate. iPhone remains at 12.5.3 (1.0.49, build 52).
 
 ## 12.5.3 · 24 December 2026
 

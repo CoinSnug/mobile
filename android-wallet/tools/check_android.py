@@ -1,4 +1,4 @@
-"""CoinSnug 12.5.6 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.6.3 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,13 +36,13 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.52+55", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.59+62", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
          "1bc79e03c9e5a5cec6c7802afe68110ff97fc61094fe815625bc4353ea93d954", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.52';" in main, "App label mismatch")
-    for name in ("lib/live.dart", "lib/bitcoin_reader.dart"):
+    need("const String appVersion = '1.0.59';" in main, "App label mismatch")
+    for name in ("lib/live.dart", "lib/bitcoin_reader.dart", "lib/fiat.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
         need(not re.search(r'badCertificateCallback|HttpOverrides|setTrustedCertificates|SecurityContext\(',
@@ -53,6 +53,15 @@ def check():
     for k, v in dict(usesCleartextTraffic="false", allowBackup="false",
                      networkSecurityConfig="@xml/network_security_config").items():
         need(app is not None and app.get(android+k) == v, "Incorrect manifest " + k)
+    manifest = ET.fromstring(contents(base+"AndroidManifest.xml"))
+    permissions = {node.get(android+"name") for node in manifest.findall("uses-permission")}
+    for name in ("INTERNET", "POST_NOTIFICATIONS", "ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"):
+        need("android.permission." + name in permissions, "Missing permission " + name)
+    jobs = [x for x in app.findall("service") if x.get(android+"name") == "com.coinsnug.wallet.WatchJobService"]
+    need(len(jobs) == 1 and jobs[0].get(android+"exported") == "false" and
+         jobs[0].get(android+"permission") == "android.permission.BIND_JOB_SERVICE", "Invalid alert job")
+    need("api.coinbase.com" in contents("lib/fiat.dart") and "FiatCurrency" in main,
+         "Missing price integration")
     config = ET.fromstring(contents(base+"res/xml/network_security_config.xml"))
     need([x.tag for x in config] == ["base-config"] and config[0].get("cleartextTrafficPermitted") == "false"
          and [x.attrib for x in config.iter("certificates")] == [{"src":"system"}], "Incorrect TLS policy")
@@ -93,8 +102,8 @@ def check():
     need('distributionSha256Sum='+DIST in props.splitlines()
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
-    need(len(list((ROOT / "test").glob("*_test.dart"))) == 67, "Incomplete test tree")
-    print("Android source checks passed for CoinSnug 1.0.52 (55).")
+    need(len(list((ROOT / "test").glob("*_test.dart"))) == 72, "Incomplete test tree")
+    print("Android source checks passed for CoinSnug 1.0.59 (62).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

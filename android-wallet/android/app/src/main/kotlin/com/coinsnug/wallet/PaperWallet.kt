@@ -71,7 +71,11 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
         proceed(valid)
         val dir = directory(context)
         when (envelope.action) {
-            CREATE -> publish(dir, location(dir), frame, valid, bound)
+            CREATE -> {
+                checkData(WatchNotifications.erase(context))
+                proceed(valid)
+                publish(dir, location(dir), frame, valid, bound)
+            }
             OPEN, SIGN, SEND, DELETE -> Unit
             else -> return "failed"
         }
@@ -87,6 +91,8 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
                 val root=location(dir)
                 checkData(stat(root+".deleting")==null)
                 checkData(MessageDigest.isEqual(snapshot(context,pin) ?: throw Damage(),frame))
+                proceed(valid)
+                checkData(WatchNotifications.erase(context))
                 proceed(valid)
                 // Commit is one atomic directory rename. Recovery only ever
                 // touches this tombstone and never a subsequently created wallet.
@@ -115,6 +121,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
         }
         val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         val alias="com.coinsnug.wallet.bitcoin.bitcoin1165.v1"
+        checkData(WatchNotifications.erase(context))
         PendingSends.clearDeleted(context)
         BalanceCache.clear(context)
         FolioRecord.clearDeleted(context)

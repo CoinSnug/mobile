@@ -29,7 +29,7 @@ internal class DeviceConfirmation(
 
     // Both prompt channels share the same activity thread.
     val busy get() = pending != null
-    var keyBusy = false
+    @Volatile var keyBusy = false
 
     private class Attempt(val challenge: String, val result: MethodChannel.Result) {
         val signal = CancellationSignal()

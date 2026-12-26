@@ -12,6 +12,8 @@
 		6DF28738BEDEE112749CEF07 /* ArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57DD25147F394FE9B1D7584 /* ArchiveTests.swift */; };
 		8C8F4F3B4E00D56610112B79 /* WalletBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1B3EBC83059739E57E9B8 /* WalletBridge.swift */; };
 		1E25F623D8B038F0549F7AAA /* WalletState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D186437AE0CFBC1B99DAE39 /* WalletState.swift */; };
+		C05A126150D1155600000C00 /* WatchReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05A126150D1155600000F00 /* WatchReader.swift */; };
+		C05A126150D1155600000C01 /* WatchNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05A126150D1155600000F01 /* WatchNotifications.swift */; };
 		257E45F507BB0D4A65192020 /* WalletRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94E653535CE269980D5F0B7 /* WalletRequest.swift */; };
 		BBFA7B94B9DD9968F518CBA9 /* WalletArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C7ADC65A1611D9F3FFEA396 /* WalletArchive.swift */; };
 		EEE1CB73BB5888033F733775 /* DeviceKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ED7203C31C383F4E97C9655 /* DeviceKeys.swift */; };
@@ -55,6 +57,8 @@
 		F57DD25147F394FE9B1D7584 /* ArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveTests.swift; sourceTree = "<group>"; };
 		37C1B3EBC83059739E57E9B8 /* WalletBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletBridge.swift; sourceTree = "<group>"; };
 		9D186437AE0CFBC1B99DAE39 /* WalletState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletState.swift; sourceTree = "<group>"; };
+		C05A126150D1155600000F00 /* WatchReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchReader.swift; sourceTree = "<group>"; };
+		C05A126150D1155600000F01 /* WatchNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNotifications.swift; sourceTree = "<group>"; };
 		F94E653535CE269980D5F0B7 /* WalletRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletRequest.swift; sourceTree = "<group>"; };
 		9C7ADC65A1611D9F3FFEA396 /* WalletArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletArchive.swift; sourceTree = "<group>"; };
 		6ED7203C31C383F4E97C9655 /* DeviceKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKeys.swift; sourceTree = "<group>"; };
@@ -141,6 +145,8 @@
 				6D123AE8AB04EEE632CC6C18 /* PrivacyInfo.xcprivacy */,
 				37C1B3EBC83059739E57E9B8 /* WalletBridge.swift */,
 				9D186437AE0CFBC1B99DAE39 /* WalletState.swift */,
+				C05A126150D1155600000F00 /* WatchReader.swift */,
+				C05A126150D1155600000F01 /* WatchNotifications.swift */,
 				F94E653535CE269980D5F0B7 /* WalletRequest.swift */,
 				9C7ADC65A1611D9F3FFEA396 /* WalletArchive.swift */,
 				6ED7203C31C383F4E97C9655 /* DeviceKeys.swift */,
@@ -304,6 +310,8 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				8C8F4F3B4E00D56610112B79 /* WalletBridge.swift in Sources */,
 				1E25F623D8B038F0549F7AAA /* WalletState.swift in Sources */,
+				C05A126150D1155600000C00 /* WatchReader.swift in Sources */,
+				C05A126150D1155600000C01 /* WatchNotifications.swift in Sources */,
 				257E45F507BB0D4A65192020 /* WalletRequest.swift in Sources */,
 				BBFA7B94B9DD9968F518CBA9 /* WalletArchive.swift in Sources */,
 				EEE1CB73BB5888033F733775 /* DeviceKeys.swift in Sources */,

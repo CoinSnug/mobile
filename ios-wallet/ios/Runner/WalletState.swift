@@ -202,6 +202,21 @@ struct WalletState: Codable {
         return Int(bits)
     }
 
+    // Pack the currency only for transport. Keep the original option bits
+    // readable by older builds and by the pre-unlock Reduce Motion check.
+    private static let fiatCurrencies = ["USD", "AUD", "EUR"]
+
+    static func preferenceBits(display: Any?, currency: Any?) -> Int {
+        let flags = displayOptions(display ?? 0) ?? 1
+        let code = fiatCurrencies.firstIndex(of: currency as? String ?? "") ?? 0
+        return flags | (code << 6)
+    }
+
+    static func splitPreferences(_ raw: Any?) -> (display: Int, currency: String)? {
+        guard let raw = raw, let n = integer(raw), (0...191).contains(n) else { return nil }
+        return (Int(n) & 63, fiatCurrencies[Int(n) >> 6])
+    }
+
     private static func integer(_ value: Any) -> Int64? {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
               ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: n.objCType))

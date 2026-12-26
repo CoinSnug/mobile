@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/gold_thread.dart';
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'dart:async';
@@ -79,8 +80,8 @@ void main() {
         'max' => '0.002 BTC',
         _ => '0.00005284 BTC',
       };
-      final uncertain = mode == 'lost' || mode == 'retryResolved' ||
-          mode == 'retryAccepted';
+      final uncertain =
+          mode == 'lost' || mode == 'retryResolved' || mode == 'retryAccepted';
       final service = Offline()..fail = uncertain;
       List<dynamic>? cached;
       String journal = '';
@@ -233,12 +234,26 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 50)),
           );
         }
+        await t.pump();
+        // Acknowledgement enters the dashboard before the held write
+        // finishes. The finally block must not restart the same visit.
+        final clock = t.widget<GoldThread>(find.byType(GoldThread)).clock;
+        expect(find.byKey(const ValueKey('gold-thread')), findsOneWidget);
         await t.pump(const Duration(milliseconds: 600));
+        final progress = clock.value;
+        expect(progress, greaterThan(.60));
         expect(service.events.last, 'post');
         expect(find.text('Pending'), findsOneWidget);
         expect(find.text('Review same transaction'), findsNothing);
         expect(Outbox.decode(journal).items.values.single.accepted, isFalse);
         commit.complete();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 30));
+        expect(
+          t.widget<GoldThread>(find.byType(GoldThread)).clock,
+          same(clock),
+        );
+        expect(clock.value, greaterThan(progress));
         await t.pumpAndSettle();
       } else {
         await press('Confirm and send', until: 'Receive');
@@ -265,6 +280,7 @@ void main() {
         expect(find.text(remaining), findsOneWidget);
         expect(service.events.where((e) => e == 'post'), hasLength(1));
       }
+
       if (mode == 'propagation') {
         final address = BitcoinAddress.parse(vector.a)!;
         final id = service.reserved!;

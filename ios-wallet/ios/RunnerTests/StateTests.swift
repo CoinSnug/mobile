@@ -313,6 +313,26 @@ final class StateTests: XCTestCase {
         XCTAssertNil(WalletState.displayOptions(nil))
     }
 
+    func testCurrencyPreferencePreservesAllLegacyFlags() throws {
+        XCTAssertEqual(WalletState.preferenceBits(display: nil, currency: nil), 0)
+        XCTAssertEqual(WalletState.preferenceBits(display: "bad", currency: "CAD"), 1)
+        XCTAssertEqual(WalletState.preferenceBits(display: 5, currency: true), 5)
+        for flags in 0...63 {
+            XCTAssertEqual(WalletState.preferenceBits(display: flags, currency: nil), flags)
+            for (code, iso) in ["USD", "AUD", "EUR"].enumerated() {
+                let packed = WalletState.preferenceBits(display: flags, currency: iso)
+                XCTAssertEqual(packed, flags | (code << 6))
+                let stored = try XCTUnwrap(WalletState.splitPreferences(NSNumber(value: packed)))
+                XCTAssertEqual(stored.display, flags)
+                XCTAssertEqual(stored.currency, iso)
+            }
+        }
+        for bad in [-1, 192, 255, Int64.max, true, false, 64.0, "128", NSNull()] as [Any] {
+            XCTAssertNil(WalletState.splitPreferences(bad))
+        }
+        XCTAssertNil(WalletState.splitPreferences(nil))
+    }
+
     func testCorruptStoredJournalNeverBecomesEmpty() throws {
         for record in ["{}", "{\"journal\":\"[]\"}", "{\"journal\":\"not a payment\"}"] {
             XCTAssertThrowsError(try JSONDecoder().decode(WalletState.self, from: Data(record.utf8)))

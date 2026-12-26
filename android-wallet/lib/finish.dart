@@ -731,14 +731,23 @@ class _LookupBars extends CustomPainter {
 /// Preserve the wallet's precise outcome text. An uncertain broadcast must
 /// never share the failure treatment of a payment that was not submitted.
 class WalletNotice extends StatelessWidget {
-  const WalletNotice(this.message, {super.key, this.confirmed = false});
+  const WalletNotice(
+    this.message, {
+    super.key,
+    this.confirmed = false,
+    this.onDismiss,
+  });
   final String message;
   final bool confirmed;
+  final VoidCallback? onDismiss;
   @override
   Widget build(BuildContext context) {
     final pending =
         message.startsWith('Status uncertain') ||
-        message.startsWith('Payment submitted.');
+        message.startsWith('Payment submitted.') ||
+        message.startsWith('Payment pending.') ||
+        message.startsWith('Payment status needs') ||
+        message.startsWith('No new submission.');
     final failed =
         message.startsWith('Nothing sent.') ||
         message.startsWith('Payment not submitted.');
@@ -759,8 +768,11 @@ class WalletNotice extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       child: Container(
-        margin: EdgeInsets.only(bottom: 12, top: confirmed ? 12 : 0),
-        padding: const EdgeInsets.all(15),
+        margin: EdgeInsets.only(
+          bottom: 12,
+          top: confirmed && onDismiss == null ? 12 : 0,
+        ),
+        padding: EdgeInsets.fromLTRB(15, 15, onDismiss == null ? 15 : 4, 15),
         decoration: BoxDecoration(
           color: paper,
           borderRadius: BorderRadius.circular(16),
@@ -791,6 +803,12 @@ class WalletNotice extends StatelessWidget {
                 ),
               ),
             ),
+            if (onDismiss != null)
+              IconButton(
+                tooltip: 'Dismiss payment message',
+                icon: Icon(Icons.close_rounded, size: 20, color: ink),
+                onPressed: onDismiss,
+              ),
           ],
         ),
       ),

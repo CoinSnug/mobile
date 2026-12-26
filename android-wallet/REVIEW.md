@@ -1,8 +1,8 @@
-# CoinSnug for Android 12.5.6
+# CoinSnug for Android 12.6.3
 
-**1.0.52 (55) · com.coinsnug.wallet.bitcoin · Android 11 and later · 26 December 2026**
+**1.0.59 (62) · com.coinsnug.wallet.bitcoin · Android 11 and later · 27 December 2026**
 
-This update follows CoinSnug Android 12.5.4, version 1.0.50 (53). It retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. A 12.4 client cannot read a new pending record with an attempt timestamp.
+This update follows CoinSnug Android 12.5.6, version 1.0.52 (55). It retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. A 12.4 client cannot read a new pending record with an attempt timestamp.
 
 ## Lock screen and privacy policy
 
@@ -12,13 +12,29 @@ The app checks local storage before choosing a screen. With a stored wallet, Sil
 
 A manual lock from the dashboard or Settings and an idle lock clear the active wallet before the 0.90-second Tuck animation. Silk Wave and Tuck both end on **Wallet locked**. The fingerprint and **Unlock wallet** label form one control. Cancelling authentication leaves the lock screen available for another attempt. Reduce motion skips the animation. Version information is available in **Wallet options**, **Privacy and support** and Settings. Wallet options also provides offline access and the existing deletion checks.
 
+## Design and fiat estimates
+
+The lock, entry and wallet artwork uses the same inlaid emblem as iOS 12.6.3. Gold Thread runs for 0.85 seconds when a wallet opens or a payment returns to the dashboard. Gold Trace runs for 0.65 seconds from the dashboard to Send or Receive. Both respect the motion settings.
+
+USD is the default. AUD and EUR are available under Settings → Fiat currency. Android stores the currency separately from the six existing display flags. A visible, online dashboard requests public BTC rates from Coinbase over HTTPS. Coinbase receives the IP and public BTC rate request. The selected currency, wallet address, keys and balances stay out of the request. The app computes estimates locally and drops stale quotes. Fiat never enters Bitcoin payment arithmetic.
+
+## Optional confirmation alerts
+
+Alerts start off. Permission is requested on supported Android versions only after the user enables them. CoinSnug handles a transient permission dialog within the current authenticated visit. Backgrounding, timeouts and closing the visit invalidate an unanswered prompt. A user can turn off alerts even when offline.
+
+Enabling stores the public Bitcoin address, enabled directions, depth, amount preference, authorised build and progress including up to 128 recent transaction IDs in a separate Android credential-protected, backup-excluded file. It contains no private keys, signed transactions or recovery words. The display of amounts is opt-in. The first verified tip sets a baseline. Sent amounts include the fee. The watcher checks after 1, 3 or 6 confirmations and suppresses repeated notices.
+
+Android can schedule a network-constrained job about every 15 minutes after the first device unlock. Delivery can be delayed, particularly with battery or background restrictions. The job repeats the distribution check and compares confirmed history from Blockstream and mempool.space, which receive the public address and IP. It has no authority to unlock or spend. Newly reconciled dashboard history also updates the same confirmation progress. Disagreement or incomplete history can delay notifications. Check Activity before relying on a payment. Turning alerts off or deleting the wallet removes watch state and cancels the job and local notices.
+
 ## Unlock behaviour
 
-A successful ordinary unlock, setup or restoration opens the dashboard and starts a version check. There is no connection confirmation. A valid result starts a balance and history refresh. Locking cancels the session. The shield under **Privacy and support** on the lock screen offers **Unlock offline** for a single session. This skips both the version check and the wallet network. A regular unlock still requires device authentication. Each payment still requires separate review and approval. Unlocking never submits, resubmits or approves a payment.
+A successful ordinary unlock, setup or restoration opens the dashboard and starts a version check. There is no connection confirmation. A valid result starts a balance and history refresh. Locking ends the interactive session. Only explicitly enabled alerts may continue checking while locked. The shield under **Privacy and support** on the lock screen offers **Unlock offline** for a single session. This skips automatic network checks and suspends alerts until a successful online unlock. A regular unlock still requires device authentication. Each payment still requires separate review and approval. Unlocking never submits, resubmits or approves a payment.
 
 Blockstream and mempool.space receive the public Bitcoin address and IP address during sync. Blockstream also handles fee estimates and broadcast. The same address is used for deposits and change, which lets observers link payments. A different address scheme would require discovery and migration for previously used outputs. This version preserves existing recovery behaviour.
 
 ## Payment updates
+
+The dashboard retains interrupted-payment feedback through refreshes. A stopped approval before submission differs from a lost response after dispatch. If the outcome is unclear, check Activity and wait for the existing attempt to resolve. An interrupted retry does not dismiss the original reservation. A lock can defer feedback until the next unlock. Process termination before a journal record exists can discard the transient notice.
 
 A matching transaction ID from the broadcast service displays one **Pending** debit, including the fee, before waiting for indexing. The original input reservation stays in place. The last verified preflight snapshot retains its original 90-second freshness limit. If a refresh fails, only the saved balance and history remain available for display. Cached outputs cannot authorise a spend.
 
@@ -50,9 +66,12 @@ The direct minimum is a compatibility decision served over HTTPS. It does not au
 
 ## Retest before distribution
 
+Complete the notification permission, offline, motion, currency and payment cases in PHASE12.6.3.md. Also test a system prompt with both Allow and Deny, leaving the app during the prompt, reboot after opt-in, delayed delivery and revocation from system settings. Confirm that a notification opens the standard launcher, deletion removes alerts, and a fresh installation starts with all alerts off. Use a controlled test fixture for any confirmation events.
+
+
 Use a spare Android phone with a disposable empty wallet. No real Bitcoin transfer is needed.
 
-1. Verify package ID, build 55, signing certificate and target API 36. Upgrade from build 53 through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
+1. Verify package ID, build 62, signing certificate and target API 36. Upgrade from build 55 through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
 2. Cancel an unlock. No wallet or update lookup should run. Unlock normally and check that the dashboard connects without a second connection prompt. Test offline unlock separately, background during the update check, screen lock, recents, process death and a rapid second unlock. Old callbacks must have no effect.
 3. Check Keystore and camera behaviour on a physical phone. Test interrupted approvals and a failed backup check with disposable data. Run device-credential changes only on a dedicated throwaway fixture. Confirm secrets and private UI stay out of captures, logs and backups.
 4. On a Play internal track, test a current, outdated, unavailable and freshly upgraded build. Check that the version requirement survives a restart and an offline launch. Confirm the store link opens the correct listing. Verify recovery remains available. Review transport with controlled test endpoints, including invalid chains and redirects. Do not send real addresses to test services.
@@ -75,5 +94,7 @@ python -IB tools/verify_android_payments.py --core /path/to/bitcoin-29.0/bin
 ```
 
 For JVM tests, compile AndroidSession.kt, WalletRecords.kt and UpdatePolicy.kt from android/app/src/main/kotlin/com/coinsnug/wallet with tools/native/AndroidPolicyTest.kt using Kotlin 2.4.20 and JDK 17. Run com.coinsnug.wallet.AndroidPolicyTestKt. These tests exercise session ownership, update status and journal compatibility without a phone.
+
+The standalone watcher regression command is in tools/native/WatchTest.kt. It checks public observation validation, persistence, notification depth, direction, privacy, duplicate suppression and simulated provider disagreement. Job scheduling, permission UI and delivery require device verification.
 
 See the [Dart security advisory](https://github.com/dart-lang/sdk/security/advisories/GHSA-frr6-h895-5pxp) and [Google Play update integration](https://developer.android.com/guide/playcore/in-app-updates/kotlin-java). This is a developer retest plan. Physical devices, distribution artefacts and independent MASVS review require separate evidence.

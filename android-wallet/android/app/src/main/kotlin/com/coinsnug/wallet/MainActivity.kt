@@ -16,12 +16,14 @@ class MainActivity : FlutterActivity() {
     private var scanner: MethodChannel? = null
     private var permission: MethodChannel.Result? = null
     private var sessionChannel: MethodChannel? = null
+    private var watch: WatchBridge? = null
     private var motion: MethodChannel? = null
     private val session = AndroidSession()
     @Volatile private var foreground = false
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        watch?.answered(requestCode, permissions, grantResults)
         if(requestCode==1168) {
             val request=permission
             permission=null
@@ -56,8 +58,10 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        WatchNotifications.foreground(true)
         confirmation?.resume()
         keyProbe?.resume()
+        watch?.resume()
     }
 
     override fun onUserLeaveHint() {
@@ -78,6 +82,7 @@ class MainActivity : FlutterActivity() {
 
     private fun closeSession() {
         session.close()
+        watch?.cancel()
         updates?.cancel()
         keyProbe?.interrupt()
         confirmation?.interrupt()
@@ -87,6 +92,7 @@ class MainActivity : FlutterActivity() {
     // A permission dialog may only pause the Activity. A true background
     // transition also revokes the visit independently of the Flutter frame.
     override fun onStop() {
+        WatchNotifications.foreground(false)
         closeSession()
         super.onStop()
     }
@@ -94,7 +100,10 @@ class MainActivity : FlutterActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         keyProbe?.focusChanged(hasFocus)
-        if (hasFocus) confirmation?.focusReturned()
+        if (hasFocus) {
+            confirmation?.focusReturned()
+            watch?.resume()
+        }
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -179,7 +188,13 @@ class MainActivity : FlutterActivity() {
         confirmation = prompt
         keyProbe = DeviceKey(this, messenger, storageReady, prompt, session)
         updates?.cancel()
-        val store = PlayUpdates(this) { visit ->
+        watch?.close()
+        val alerts = WatchBridge(this, messenger, session) {
+            foreground && storageReady.get() && confirmation === prompt &&
+                !prompt.keyBusy && !isFinishing && !isDestroyed
+        }
+        watch = alerts
+        val store = PlayUpdates(this, alerts) { visit ->
             foreground && storageReady.get() && session.visit === visit && visit.bound &&
                 confirmation === prompt && !prompt.keyBusy && !isFinishing && !isDestroyed
         }
@@ -207,8 +222,16 @@ class MainActivity : FlutterActivity() {
                 // Never return transaction data on this presence-only path.
                 val probe = method == "pending" && args == null
                 val visit = session.visit
+                val binding = method == "pending" && !probe && visit?.bound == false
                 if (!foreground || !storageReady.get() || (!probe && visit?.allows(method, args) != true)) {
                     result.error("closed", null, null)
+                    return@setMethodCallHandler
+                }
+                if (visit != null && (binding || method == "checkForUpdate")) {
+                    alerts.pause(visit)
+                }
+                if (visit != null && method in setOf("notificationSettings", "setNotificationSettings", "openNotificationSettings")) {
+                    alerts.handle(method, args, visit, result)
                     return@setMethodCallHandler
                 }
                 if (visit != null && (method == "checkForUpdate" || method == "allowUnlisted" || method == "openUpdate")) {
@@ -235,7 +258,7 @@ class MainActivity : FlutterActivity() {
                         "setPreferences" -> {
                             val bits = requireNotNull(AndroidSession.options(args))
                             app.getSharedPreferences("display", Context.MODE_PRIVATE)
-                                .edit().putInt("options", bits).commit()
+                                .edit().putInt("options", bits and 63).putInt("currency", bits ushr 6).commit()
                         }
                         else -> throw IllegalArgumentException()
                     }
@@ -256,16 +279,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    // Preserve all three legacy bits. Invalid settings default to hidden amounts.
+    // Preserve all six legacy bits. Invalid settings default to hidden amounts.
     private fun displayOptions(app: Context): Int = try {
         val prefs = app.getSharedPreferences("display", Context.MODE_PRIVATE)
-        AndroidSession.options(prefs.getInt("options", 0)) ?: 1
+        AndroidSession.display(prefs.getInt("options", 0), prefs.getInt("currency", 0))
     } catch (_: Exception) { 1 }
 
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
         foreground = false
         closeSession()
         updates = null
+        watch?.close()
+        watch = null
         sessionChannel?.setMethodCallHandler(null)
         sessionChannel = null
         motion?.setMethodCallHandler(null)
