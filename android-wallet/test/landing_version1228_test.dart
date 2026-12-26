@@ -1,10 +1,9 @@
 import 'dart:io';
-import 'package:coinsnug_btc/coin_art.dart' show WelcomeArt;
-import 'package:coinsnug_btc/engraved_actions.dart' show EngravedActionButton;
-import 'package:coinsnug_btc/motion.dart' show LaunchCard;
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'motion122_test.dart' show MotionFixture;
 
 void main() {
@@ -35,7 +34,7 @@ void main() {
     ]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets(
-          '${empty ? "Welcome" : "Locked"} Silk layout and version at $w and ${scale}x text',
+          '${empty ? "Setup" : "Locked"} Entry controls and version at $w and ${scale}x text',
           (t) async {
             final fixture = MotionFixture();
             t.platformDispatcher.textScaleFactorTestValue = scale;
@@ -48,39 +47,49 @@ void main() {
               ..viewPadding = insets;
             await t.pumpAndSettle();
 
-            final buttons = find.byType(EngravedActionButton);
-            expect(buttons, findsNWidgets(2));
-            expect(find.byType(Divider), findsNothing);
-            final art = t.getRect(find.byType(WelcomeArt));
-            final first = t.getRect(buttons.first);
-            final second = t.getRect(buttons.last);
-            expect(art.left, closeTo(0, .01));
-            expect(art.right, closeTo(w, .01));
-            expect(first.center.dx, closeTo(w / 2, .01));
-            expect(second.center.dx, closeTo(w / 2, .01));
-            expect(first.top, closeTo(art.bottom, .01));
-            expect(second.top - first.bottom, closeTo(11.5, .01));
+            final first = find.byKey(
+              ValueKey(empty ? 'button-create' : 'button-quiet'),
+            );
+            final second = find.byKey(
+              ValueKey(empty ? 'button-restore' : 'button-options'),
+            );
+            final head = find.byTooltip('Privacy and support');
+            expect(head, findsOneWidget);
+            expect(t.getRect(head).top, greaterThanOrEqualTo(top - .01));
+            expect(t.getRect(head).height, greaterThanOrEqualTo(44));
+            expect(t.getRect(head).bottom, lessThan(t.getRect(first).top));
+            expect(t.getRect(first).bottom, lessThan(t.getRect(second).top));
+            expect(t.getCenter(first).dx, closeTo(w / 2, .01));
             if (w == 393 && scale == 1) {
-              expect(art.top, closeTo(123, .01));
-              expect(first.top, closeTo(603.15, .01));
-              expect(first.width, 317);
-              expect(second.center.dy, closeTo(697.65, .01));
+              if (empty) {
+                expect(t.getSize(first).width, 341);
+                expect(t.getCenter(first).dy, closeTo(591.5, .01));
+                expect(t.getCenter(second).dy, closeTo(695.5, 1));
+              } else {
+                final touch = find.image(
+                  const AssetImage('assets/entry/touch.png'),
+                );
+                expect(t.getSize(touch), const Size.square(100));
+                expect(t.getCenter(touch).dy, closeTo(635, .01));
+                expect(t.getCenter(second).dy, closeTo(738, 1));
+              }
             }
-
+            expect(find.text('Version $version'), findsNothing);
+            final action = empty ? head : find.text('Wallet options');
+            await t.ensureVisible(action);
+            await t.pumpAndSettle();
+            await t.tap(action);
+            await t.pumpAndSettle();
             final footer = find.text('Version $version');
             expect(footer, findsOneWidget);
-            if (scale > 1) {
-              await t.ensureVisible(footer);
-              await t.pumpAndSettle();
-            }
+            await t.ensureVisible(footer);
+            await t.pumpAndSettle();
             final rect = t.getRect(footer);
-            expect(
-              rect.top,
-              greaterThan(t.getBottomLeft(find.byType(LaunchCard)).dy),
-            );
-            expect(rect.center.dx, closeTo(w / 2, .01));
-            expect(rect.top, greaterThanOrEqualTo(top));
-            expect(h - bottom - rect.bottom, inInclusiveRange(-.01, 34.0));
+            expect(rect.top, greaterThanOrEqualTo(top - .01));
+            expect(rect.bottom, lessThanOrEqualTo(h - bottom + .01));
+            await t.tap(find.byType(BackButton));
+            await t.pumpAndSettle();
+            expect(first.hitTestable(), findsOneWidget);
             expect(fixture.calls, ['checkStorage', 'statusBTC']);
             expect(fixture.service.events, isEmpty);
             expect(t.takeException(), isNull);

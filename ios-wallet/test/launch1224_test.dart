@@ -1,86 +1,40 @@
 import 'dart:async';
-
-import 'package:coinsnug_btc/coin_art.dart';
-import 'package:coinsnug_btc/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;
 import 'resume1221_test.dart' show nativeLock, foreground, background;
 
-class _PaintCounter extends CustomPainter {
-  int count = 0;
-  @override
-  void paint(Canvas canvas, Size size) {
-    ++count;
-    canvas.drawColor(Colors.blue, BlendMode.src);
-  }
-
-  @override
-  bool shouldRepaint(_PaintCounter oldDelegate) => true;
-}
-
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
-  final logo = find.byKey(const ValueKey('launch-wordmark'));
-  final art = find.byType(WelcomeArt);
-  final emblem = find.byKey(const ValueKey('nest-emblem'));
-  final name = find.byKey(const ValueKey('nest-name'));
-  void singleNest() {
-    expect(logo, findsNothing);
-    expect(art, findsOneWidget);
-    expect(emblem, findsOneWidget);
-    expect(name, findsOneWidget);
-    expect(
-      find.descendant(of: find.byType(AppBar), matching: find.image(wordmark)),
-      findsNothing,
-    );
-    expect(find.byTooltip('Privacy and support').hitTestable(), findsNothing);
-  }
-
-  void logoOnly() {
-    expect(logo, findsOneWidget);
-    expect(art, findsNothing);
-    expect(emblem, findsNothing);
-    expect(name, findsNothing);
-    expect(find.byType(WelcomeArt, skipOffstage: false), findsOneWidget);
-    expect(find.byTooltip('Privacy and support').hitTestable(), findsNothing);
-  }
+  final unlock = find.text('Unlock wallet');
 
   testWidgets(
-    'The Silk controls cannot paint a frame before their 870 ms entrance',
+    'Silk Wave keeps all interactions disabled up to the gate at 120 Hz',
     (t) async {
-      final clock = AnimationController(vsync: t, duration: Pace.launch);
-      addTearDown(clock.dispose);
-      final panel = _PaintCounter();
-      await t.pumpWidget(
-        MaterialApp(
-          home: LaunchFrame(
-            clock: clock,
-            child: LaunchCard(
-              clock: clock,
-              child: CustomPaint(
-                painter: panel,
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-        ),
-      );
-      clock.forward();
+      final fixture = MotionFixture();
+      await fixture.start(t);
       await t.pump();
-      // The combined native mark hands off to the two pieces after 120 ms.
-      // The independently moving emblem must not reveal the buttons early.
-      for (var i = 1; i <= 104; i++) {
-        await t.pump(const Duration(microseconds: 8333));
-        expect(panel.count, 0, reason: 'painted at 120 Hz frame $i');
-        expect(logo, i * 8333 < 120000 ? findsOneWidget : findsNothing);
+      const interval = 8333;
+      for (var i = 1; i <= 140; i++) {
+        await t.pump(const Duration(microseconds: interval));
+        expect(unlock.hitTestable(), findsNothing, reason: 'unlock frame $i');
+        expect(
+          find.text('Wallet options').hitTestable(),
+          findsNothing,
+          reason: 'options frame $i',
+        );
+        expect(
+          find.byTooltip('Privacy and support').hitTestable(),
+          findsNothing,
+        );
+        fixture.entry(t, progress: i * interval / 1700000);
       }
-      await t.pump(const Duration(microseconds: 870000 - 104 * 8333));
-      expect(panel.count, 0);
-      await t.pump(const Duration(milliseconds: 100));
-      expect(panel.count, greaterThan(0));
-      expect(logo, findsNothing);
+      await t.pump(const Duration(microseconds: 1170000 - 140 * interval));
+      expect(unlock.hitTestable(), findsOneWidget);
+      expect(find.text('Wallet options').hitTestable(), findsOneWidget);
+      expect(fixture.calls, ['checkStorage', 'statusBTC']);
       await t.pumpAndSettle();
+      fixture.entry(t, progress: 1);
       await t.pumpWidget(const SizedBox.shrink());
     },
     variant: ios,
@@ -88,39 +42,34 @@ void main() {
 
   for (final empty in [false, true]) {
     testWidgets(
-      'Late storage cannot restart Nest or enable actions early, empty $empty',
+      'Slow status resolution starts the correct launch from frame zero, empty $empty',
       (t) async {
         final result = Completer<String>();
         final f = MotionFixture();
         await f.start(t, check: result.future);
-        logoOnly();
+        f.covered(t);
         await t.pump(const Duration(milliseconds: 110));
-        logoOnly();
-        await t.pump(const Duration(milliseconds: 670));
-        singleNest();
-        final before = t.getRect(emblem);
-        final beforeName = t.getRect(name);
-        expect(find.text('Create wallet'), findsNothing);
-        expect(find.text('Unlock wallet'), findsNothing);
+        f.covered(t);
+        await t.pump(const Duration(seconds: 2));
+        f.covered(t);
         result.complete(empty ? 'empty' : 'stored');
         await t.pump();
-        singleNest();
-        expect(t.getRect(emblem), before);
-        expect(t.getRect(name), beforeName);
-        await t.pump(const Duration(milliseconds: 60));
-        singleNest();
-        await t.pump(const Duration(milliseconds: 130));
-        singleNest();
-        expect(t.getCenter(emblem).dx, closeTo(196.5, .01));
-        expect(t.getCenter(emblem).dy, closeTo(269, .01));
-        await t.pump(const Duration(milliseconds: 120));
-        singleNest();
-        expect(t.getCenter(name).dx, closeTo(196.5, .01));
-        expect(t.getCenter(name).dy, closeTo(401, .01));
+        await t.pump();
+        f.entry(t, empty: empty, progress: 0);
+        await t.pump(const Duration(milliseconds: 850));
+        f.entry(t, empty: empty, progress: .5);
         final action = find.text(empty ? 'Create wallet' : 'Unlock wallet');
         expect(action.hitTestable(), findsNothing);
-        await t.pumpAndSettle();
+        expect(
+          find.text(empty ? 'Unlock wallet' : 'Create wallet'),
+          findsNothing,
+        );
+        await t.pump(const Duration(milliseconds: 319));
+        expect(action.hitTestable(), findsNothing);
+        await t.pump(const Duration(milliseconds: 2));
         expect(action.hitTestable(), findsOneWidget);
+        await t.pumpAndSettle();
+        f.entry(t, empty: empty, progress: 1);
         expect(f.service.events, isEmpty);
         await t.pumpWidget(const SizedBox.shrink());
       },
@@ -128,36 +77,33 @@ void main() {
     );
   }
 
-  testWidgets('An inactive frame during flight never jumps to the lock image', (
-    t,
-  ) async {
-    final f = MotionFixture();
-    await f.start(t);
-    await t.pump(const Duration(milliseconds: 590));
-    singleNest();
-    final position = t.getCenter(emblem);
-    final namePosition = t.getCenter(name);
-    final change = t.binding.handleAppLifecycleStateChanged;
-    change(AppLifecycleState.inactive);
-    await t.pump();
-    logoOnly();
-    await t.pump(const Duration(seconds: 4));
-    logoOnly();
-    change(AppLifecycleState.resumed);
-    await t.pump();
-    logoOnly();
-    await t.pump(const Duration(milliseconds: 590));
-    singleNest();
-    expect(t.getCenter(emblem).dx, closeTo(position.dx, .01));
-    expect(t.getCenter(emblem).dy, closeTo(position.dy, .01));
-    expect(t.getCenter(name).dy, closeTo(namePosition.dy, .01));
-    await t.pump(const Duration(milliseconds: 228));
-    singleNest();
-    expect(t.getCenter(emblem).dy, lessThan(position.dy));
-    await t.pumpAndSettle();
-    expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
-    await t.pumpWidget(const SizedBox.shrink());
-  }, variant: ios);
+  testWidgets(
+    'An inactive frame interrupts Silk Wave and a genuine return starts it again',
+    (t) async {
+      final f = MotionFixture();
+      await f.start(t);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 590));
+      f.entry(t, progress: 590 / 1700);
+      final change = t.binding.handleAppLifecycleStateChanged;
+      change(AppLifecycleState.inactive);
+      await t.pump();
+      f.covered(t);
+      await t.pump(const Duration(seconds: 4));
+      f.covered(t);
+      change(AppLifecycleState.resumed);
+      await t.pump();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: .5);
+      expect(unlock.hitTestable(), findsNothing);
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: 1);
+      expect(unlock.hitTestable(), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: ios,
+  );
 
   testWidgets(
     'The first inactive frame and a second rapid background use the cover',
@@ -170,26 +116,28 @@ void main() {
       final change = t.binding.handleAppLifecycleStateChanged;
       change(AppLifecycleState.inactive);
       await t.pump();
-      logoOnly();
+      f.covered(t);
       expect(find.text('0.002 BTC', skipOffstage: false), findsNothing);
       change(AppLifecycleState.hidden);
       change(AppLifecycleState.paused);
       foreground(t);
       await t.pump();
-      await t.pump(const Duration(milliseconds: 820));
-      final inFlight = t.getCenter(emblem);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: .5);
       await nativeLock(t, 'showLock');
-      singleNest();
-      expect(t.getCenter(emblem), inFlight);
+      f.entry(t, progress: .5);
       background(t);
+      await t.pump();
+      f.covered(t);
       foreground(t);
       await t.pump();
-      expect(t.getCenter(logo), const Offset(196.5, 426));
-      await t.pump(const Duration(milliseconds: 960));
-      singleNest();
-      expect(find.text('Unlock wallet').hitTestable(), findsNothing);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 599));
+      f.entry(t, progress: 599 / 1700);
+      expect(unlock.hitTestable(), findsNothing);
       await t.pumpAndSettle();
-      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+      expect(unlock.hitTestable(), findsOneWidget);
       expect(f.service.events, ['read']);
       await t.pumpWidget(const SizedBox.shrink());
     },

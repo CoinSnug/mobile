@@ -118,7 +118,7 @@ void registerIPhoneTests({Preview121? capture}) {
         expect(find.text('Create wallet'), findsOneWidget);
         expect(find.text('Restore wallet'), findsOneWidget);
         inside(find.byTooltip('Privacy and support'));
-        await check('welcome');
+        await check('setup');
         await press(find.text('Restore wallet'));
         expect(find.text('Restore your wallet'), findsOneWidget);
         await check('restore');
@@ -126,6 +126,8 @@ void registerIPhoneTests({Preview121? capture}) {
         await t.pumpWidget(const SizedBox.shrink());
         stored = true;
         await start();
+        expect(find.text('locked'), findsOneWidget);
+        expect(find.text('Welcome', skipOffstage: false), findsNothing);
         await check('locked');
         final unlock = find.text('Unlock wallet');
         await t.ensureVisible(unlock);

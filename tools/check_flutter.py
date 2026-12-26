@@ -71,7 +71,7 @@ def main():
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet':66,'ios-wallet':66}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet':67,'ios-wallet':67}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -81,7 +81,7 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        check(total == {'android-wallet':591,'ios-wallet':588}[name], 'Unexpected test count')
+        check(total == {'android-wallet':599,'ios-wallet':596}[name], 'Unexpected test count')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
             suite = Path('test/connection_test.dart')
@@ -95,10 +95,10 @@ def main():
                     check(completed(report, [suite]) == 20, f'Incomplete {channel} checks')
                     print(channel, '20 connection tests passed.', flush=True)
         run('build','bundle','--no-pub')
-        for src in (ROOT/name/'assets').iterdir():
+        for src in (ROOT/name/'assets').rglob('*'):
             if src.is_file():
-                dst = ROOT/name/'build/flutter_assets/assets'/src.name
-                check(dst.is_file() and dst.read_bytes() == src.read_bytes(), 'Asset mismatch ' + src.name)
+                dst = ROOT/name/'build/flutter_assets'/src.relative_to(app)
+                check(dst.is_file() and dst.read_bytes() == src.read_bytes(), 'Asset mismatch ' + src.relative_to(app).as_posix())
         verify(files)
         print(name,'Flutter checks passed.')
 

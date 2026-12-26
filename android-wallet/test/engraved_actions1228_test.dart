@@ -1,9 +1,8 @@
-import 'package:coinsnug_btc/coin_art.dart' as art;
-import 'package:coinsnug_btc/engraved_actions.dart' show EngravedActionButton;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'motion122_test.dart' show MotionFixture;
 
 // These are layout and hit-testing checks only. No button is activated.
@@ -21,8 +20,8 @@ void main() {
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
 
-  const locked = ['Unlock wallet', 'Delete wallet'];
-  const welcome = ['Create wallet', 'Restore wallet'];
+  const locked = ['Unlock wallet', 'Wallet options'];
+  const setup = ['Create wallet', 'Restore wallet'];
   final android = TargetPlatformVariant.only(TargetPlatform.android);
 
   for (final empty in [false, true]) {
@@ -32,7 +31,7 @@ void main() {
     ]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets(
-          '${empty ? "Welcome" : "Locked"} buttons ${width}x$height at ${scale}x text',
+          '${empty ? "Setup" : "Locked"} buttons ${width}x$height at ${scale}x text',
           (t) async {
             final fixture = MotionFixture();
             t.platformDispatcher.textScaleFactorTestValue = scale;
@@ -46,28 +45,48 @@ void main() {
             await t.pumpAndSettle();
             expect(t.takeException(), isNull);
 
-            final actions = find.byType(EngravedActionButton);
-            expect(actions, findsNWidgets(2));
-            for (final label in empty ? locked : welcome) {
+            final ids = empty ? ['create', 'restore'] : ['quiet', 'options'];
+            expect(find.text('Delete wallet'), findsNothing);
+            for (final label in empty ? locked : setup) {
               expect(find.text(label), findsNothing);
             }
-            final labels = empty ? welcome : locked;
+            final labels = empty ? setup : locked;
             final buttons = <Finder>[];
             for (final label in labels) {
               final text = find.text(label);
               expect(text, findsOneWidget);
-              final button = find.ancestor(of: text, matching: actions);
+              final button = find.byKey(
+                ValueKey('button-${ids[buttons.length]}'),
+              );
+              expect(
+                find.descendant(of: button, matching: text),
+                findsOneWidget,
+              );
               expect(button, findsOneWidget);
               buttons.add(button);
             }
             final first = t.getRect(buttons.first);
             final second = t.getRect(buttons.last);
-            expect(
-              first.top,
-              greaterThanOrEqualTo(
-                t.getBottomLeft(find.byType(art.WelcomeArt)).dy - .01,
-              ),
-            );
+            expect(first.center.dx, closeTo(width / 2, .01));
+            if (!empty) {
+              expect(
+                t.getCenter(find.text('Unlock wallet')).dx,
+                closeTo(width / 2, .01),
+              );
+              final touch = find.descendant(
+                of: buttons.first,
+                matching: find.image(
+                  const AssetImage('assets/entry/touch.png'),
+                ),
+              );
+              expect(t.getCenter(touch).dx, closeTo(first.center.dx, .01));
+              expect(
+                t.getRect(touch).bottom,
+                lessThanOrEqualTo(
+                  t.getRect(find.text('Unlock wallet')).top + .01,
+                ),
+              );
+            }
             expect(second.top, greaterThanOrEqualTo(first.bottom));
 
             for (var i = 0; i < labels.length; i++) {

@@ -8,6 +8,43 @@ import 'fixtures112.dart';
 
 void main() {
   test(
+    'Only the exact accepted journal row can restore an offline pending debit',
+    () {
+      final plan = cases.a;
+      final id = plan.txid;
+      final accepted = cases.box.items;
+      final raw = cases.cache.encode();
+      final saved = PaymentLog.decode(raw);
+      final attempt = Outbox.empty.reserve(plan);
+      expect(saved.entries.first.acknowledged, isFalse);
+      expect(
+        saved.restorePending(attempt.items).entries.first.acknowledged,
+        isFalse,
+      );
+      final restored = saved.restorePending(accepted).restorePending(accepted);
+      expect(restored.entries.first.acknowledged, isTrue);
+      expect(restored.encode(), raw);
+      expect(restored.afterPendingSends(100000), 94716);
+      final repaired = PaymentLog.empty.restorePending(accepted);
+      expect(repaired.entries.single.acknowledged, isTrue);
+      expect(repaired.afterPendingSends(100000), 94716);
+      for (final tx in [
+        saved.entries.first.archived(),
+        Payment(id, -5284, 283, null, null, false),
+        Payment(id, -5285, 284, null, null, false),
+        Payment(id, 5284, 284, null, null, false),
+        Payment(id, -5284, 284, 950000, 1790000000, false),
+      ]) {
+        final check = PaymentLog(saved.tip, [
+          tx,
+        ], false).restorePending(accepted);
+        expect(check.entries.single, same(tx));
+        expect(check.entries.single.acknowledged, isFalse);
+      }
+    },
+  );
+
+  test(
     'A competing mempool spend shadows the old debit only until it leaves',
     () {
       final box = Outbox.decode(cases.box.raw);

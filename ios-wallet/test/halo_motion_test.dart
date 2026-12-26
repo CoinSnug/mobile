@@ -86,13 +86,26 @@ void main() {
       expect(seal, findsOneWidget);
       expect(returning, findsNothing);
       expect(launch, findsNothing);
-      disabled('Unlock wallet', 'Delete wallet');
+      fixture.entry(t, tucking: true, progress: 0);
+      disabled('Unlock wallet', 'Wallet options');
       await t.pump(const Duration(milliseconds: 480));
       cleared(t);
       expect(seal, findsOneWidget);
-      disabled('Unlock wallet', 'Delete wallet');
-      await t.pump(const Duration(milliseconds: 800));
+      disabled('Unlock wallet', 'Wallet options');
+      fixture.entry(t, tucking: true, progress: 480 / 900);
+      await t.pump(const Duration(milliseconds: 419));
+      expect(seal, findsOneWidget);
+      disabled('Unlock wallet', 'Wallet options');
+      fixture.entry(t, tucking: true, progress: 899 / 900);
+      await t.pump(const Duration(milliseconds: 1));
+      fixture.entry(t, tucking: seal.evaluate().isNotEmpty, progress: 1);
+      // Flutter completes the interpolation on the first tick past 900 ms.
+      await t.pump(const Duration(microseconds: 1));
+      expect(seal, findsNothing);
       await t.pumpAndSettle();
+      fixture.entry(t, progress: 1);
+      expect(find.text('Wallet options').hitTestable(), findsOneWidget);
+      expect(find.text('Welcome'), findsNothing);
       expect(seal, findsNothing);
       expect(launch, findsNothing);
       expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
@@ -102,44 +115,40 @@ void main() {
     }, variant: ios);
   }
 
-  testWidgets(
-    'Background during lock cancels the seal and returns via launch',
-    (t) async {
-      final fixture = MotionFixture();
-      await fixture.start(t);
-      await t.pumpAndSettle();
-      await fixture.unlock(t);
-      await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Lock'));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 310));
-      expect(seal, findsOneWidget);
-      background(t);
-      await t.pump();
-      cleared(t);
-      foreground(t);
-      await t.pump();
-      expect(launch, findsOneWidget);
-      expect(seal, findsNothing);
-      disabled('Unlock wallet', 'Delete wallet');
-      await t.pump(const Duration(milliseconds: 570));
-      expect(launch, findsNothing);
-      final emblem = find.byKey(const ValueKey('nest-emblem'));
-      expect(t.getCenter(emblem).dy, inExclusiveRange(269.0, 426.0));
-      expect(find.byKey(const ValueKey('nest-name')), findsOneWidget);
-      expect(seal, findsNothing);
-      cleared(t);
-      disabled('Unlock wallet', 'Delete wallet');
-      await t.pumpAndSettle();
-      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
-      expect(fixture.calls.where((c) => c == 'openBTC'), hasLength(1));
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-    variant: ios,
-  );
+  testWidgets('Background during Tuck cancels Tuck and restarts Silk Wave', (
+    t,
+  ) async {
+    final fixture = MotionFixture();
+    await fixture.start(t);
+    await t.pumpAndSettle();
+    await fixture.unlock(t);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Lock'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 310));
+    expect(seal, findsOneWidget);
+    background(t);
+    await t.pump();
+    cleared(t);
+    foreground(t);
+    await t.pump();
+    expect(launch, findsOneWidget);
+    expect(seal, findsNothing);
+    disabled('Unlock wallet', 'Wallet options');
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 570));
+    fixture.entry(t, progress: 570 / 1700);
+    expect(seal, findsNothing);
+    cleared(t);
+    disabled('Unlock wallet', 'Wallet options');
+    await t.pumpAndSettle();
+    expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+    expect(fixture.calls.where((c) => c == 'openBTC'), hasLength(1));
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 
   for (final entry in ['Create', 'Restore', 'Restore entry']) {
-    testWidgets('Back from $entry safely animates the welcome screen once', (
+    testWidgets('Back from $entry safely animates the setup screen once', (
       t,
     ) async {
       final fixture = MotionFixture();
@@ -208,6 +217,7 @@ void main() {
           expect(seal, findsNothing);
           expect(returning, findsNothing);
           expect(launch, findsNothing);
+          fixture.entry(t, empty: empty, progress: 1);
           expect(
             find.text(empty ? 'Create wallet' : 'Unlock wallet').hitTestable(),
             findsOneWidget,
@@ -245,7 +255,7 @@ void main() {
     cleared(t);
     for (final label in [
       'Unlock wallet',
-      'Delete wallet',
+      'Wallet options',
       'Create wallet',
       'Restore wallet',
     ]) {
@@ -253,6 +263,7 @@ void main() {
     }
     storage.complete('stored');
     await t.pumpAndSettle();
+    fixture.entry(t, progress: 1);
     expect(seal, findsNothing);
     expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);

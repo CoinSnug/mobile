@@ -263,6 +263,7 @@ void main() {
               await t.pumpAndSettle();
               expect(find.text('Unlock wallet'), findsOneWidget);
               expect(find.text('DELETE', skipOffstage: false), findsNothing);
+              await press('Wallet options');
               await press('Delete wallet');
               await tap(find.byType(BackButton));
               expect(find.text('Unlock wallet'), findsOneWidget);

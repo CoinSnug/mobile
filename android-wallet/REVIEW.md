@@ -1,12 +1,16 @@
-# CoinSnug for Android 12.5.4
+# CoinSnug for Android 12.5.6
 
-**1.0.50 (53) · com.coinsnug.wallet.bitcoin · Android 11 and later · 24 December 2026**
+**1.0.52 (55) · com.coinsnug.wallet.bitcoin · Android 11 and later · 26 December 2026**
 
-This update follows CoinSnug Android 12.5.3, version 1.0.49 (52). It retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. A 12.4 client cannot read a new pending record with an attempt timestamp.
+This update follows CoinSnug Android 12.5.4, version 1.0.50 (53). It retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. A 12.4 client cannot read a new pending record with an attempt timestamp.
 
 ## Lock screen and privacy policy
 
 The lock screen has no connection or address-reuse notice. Open the shield marked **Privacy and support** to read the policy before unlocking, or open **Privacy policy** in Settings. The policy describes automatic connections, what is shared and the privacy consequences of using a single Bitcoin address. The direct build describes the check at coinsnug.com.
+
+The app checks local storage before choosing a screen. With a stored wallet, Silk Wave plays for 1.70 seconds on startup and on return from the background. With an empty vault, Coin Drop plays for 1.70 seconds and leads to wallet setup. When storage is unavailable, the app offers a retry. It never treats an unreadable record as an empty wallet.
+
+A manual lock from the dashboard or Settings and an idle lock clear the active wallet before the 0.90-second Tuck animation. Silk Wave and Tuck both end on **Wallet locked**. The fingerprint and **Unlock wallet** label form one control. Cancelling authentication leaves the lock screen available for another attempt. Reduce motion skips the animation. Version information is available in **Wallet options**, **Privacy and support** and Settings. Wallet options also provides offline access and the existing deletion checks.
 
 ## Unlock behaviour
 
@@ -14,12 +18,20 @@ A successful ordinary unlock, setup or restoration opens the dashboard and start
 
 Blockstream and mempool.space receive the public Bitcoin address and IP address during sync. Blockstream also handles fee estimates and broadcast. The same address is used for deposits and change, which lets observers link payments. A different address scheme would require discovery and migration for previously used outputs. This version preserves existing recovery behaviour.
 
+## Payment updates
+
+A matching transaction ID from the broadcast service displays one **Pending** debit, including the fee, before waiting for indexing. The original input reservation stays in place. The last verified preflight snapshot retains its original 90-second freshness limit. If a refresh fails, only the saved balance and history remain available for display. Cached outputs cannot authorise a spend.
+
+A connected wallet rechecks immediately. While a recent acknowledgement is still missing from the network view, reads back off from 5 to 10, 20 and then 30 seconds, subject to provider pauses. The initial indexing period lasts up to two minutes after acknowledgement. After reopening, the stored first attempt time is used when available. The app never automatically broadcasts again. Losing a reply leaves the attempt unresolved pending verification. Locking closes the visit and cancels the checks.
+
+The dashboard, Activity, search and receipts retain previously verified **Confirmed** records with the local time and block of the last successful check. Only a fresh snapshot supplies a current confirmation count. An accepted outgoing payment is restored against the encrypted journal without double counting. Missing, replaced or inconsistent records can still show **Status unknown**. A new chain observation can change the result.
+
 ## Findings from the 1.0.46 engineering review
 
 | ID | Change in this source | Remaining verification or limitation |
 | --- | --- | --- |
 | CS-01 | Pin Flutter 3.50.4, its engine and Dart 3.14.4 in the build checks. Require the new SDK minima, locked packages, system trust and HTTPS. | Build a new APK or bundle. Verify the shipped engine and trust decisions on Android. An older installed app is unchanged until upgraded. |
-| CS-02 | A failed refresh or a snapshot older than 90 seconds invalidates live payment status. Saved activity remains identifiable and usable offline. | Check a receipt left open while the connection fails. Compare it after a fresh sync. |
+| CS-02 | A failed refresh or a snapshot older than 90 seconds hides live confirmation depth. Saved activity shows the last verified result and check time. | Check a receipt left open while the connection fails. Compare it after a fresh sync. |
 | CS-03 | New encrypted pending records include first-attempt time. Older records remain readable. The wallet shows uncertainty, age when known and recovery steps. | An ambiguous send can remain reserved indefinitely. Time alone cannot prove rejection. Check restart, late confirmation and confirmed conflict on a disposable fixture. |
 | CS-04 | Test the final review against independent expected scripts, inputs, recipient amount, change, fee, debit and decoded transaction using Bitcoin Core regtest. | Local fixtures use mock approval and storage. A real phone must exercise the native approval boundary. |
 | CS-05 | Play-distributed builds require a successful Play response before wallet networking. A newer available build blocks the online session. The highest known version code persists independently of the wallet. | Validate the actual Play track and account. Availability depends on rollout, device eligibility and Play metadata. This cannot retrospectively disable 12.4. |
@@ -40,11 +52,11 @@ The direct minimum is a compatibility decision served over HTTPS. It does not au
 
 Use a spare Android phone with a disposable empty wallet. No real Bitcoin transfer is needed.
 
-1. Verify package ID, build 53, signing certificate and target API 36. Upgrade from build 52 through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
+1. Verify package ID, build 55, signing certificate and target API 36. Upgrade from build 53 through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
 2. Cancel an unlock. No wallet or update lookup should run. Unlock normally and check that the dashboard connects without a second connection prompt. Test offline unlock separately, background during the update check, screen lock, recents, process death and a rapid second unlock. Old callbacks must have no effect.
 3. Check Keystore and camera behaviour on a physical phone. Test interrupted approvals and a failed backup check with disposable data. Run device-credential changes only on a dedicated throwaway fixture. Confirm secrets and private UI stay out of captures, logs and backups.
 4. On a Play internal track, test a current, outdated, unavailable and freshly upgraded build. Check that the version requirement survives a restart and an offline launch. Confirm the store link opens the correct listing. Verify recovery remains available. Review transport with controlled test endpoints, including invalid chains and redirects. Do not send real addresses to test services.
-5. Open a receipt, go offline, wait over 90 seconds and check that old confirmations cannot look current. Reconnect, pull down to refresh, compare the fee and amount, and verify that relocking clears private screens.
+5. Open a confirmed receipt, go offline and wait over 90 seconds. Check that **Confirmed** retains its last check time and the current depth disappears. Reconnect, pull down to refresh, compare the fee and amount, and verify that relocking clears private screens.
 6. In the isolated harness, test a lost reply after submission, disappearance, exact retry, provider disagreement and confirmed conflict. For a live unresolved send, keep the wallet installed, check the original transaction ID with the recipient and refresh. Retry only the identical transaction if offered. Never send a second payment to free a reservation. Escalate a persistent hold through Settings → Help and support without sharing recovery words.
 
 ## Reproduce the checks

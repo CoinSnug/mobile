@@ -1,6 +1,7 @@
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,8 +54,10 @@ void main() {
     'Fast',
     'max',
     'settlement',
+    'propagation',
     'repriced',
     'lost',
+    'retryAccepted',
     'retryResolved',
     'cancel',
     'changed',
@@ -76,12 +79,16 @@ void main() {
         'max' => '0.002 BTC',
         _ => '0.00005284 BTC',
       };
-      final uncertain = mode == 'lost' || mode == 'retryResolved';
+      final uncertain = mode == 'lost' || mode == 'retryResolved' ||
+          mode == 'retryAccepted';
       final service = Offline()..fail = uncertain;
       List<dynamic>? cached;
       String journal = '';
       final firstLookup = Completer<AddressHistory>();
-      if (mode == 'settlement') service.afterPost = (_) => firstLookup.future;
+      final commit = Completer<void>();
+      if (mode == 'settlement' || mode == 'propagation') {
+        service.afterPost = (_) => firstLookup.future;
+      }
       final messenger = t.binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
         const MethodChannel('com.coinsnug.bitcoin/local'),
@@ -97,6 +104,10 @@ void main() {
             expectSync(c.arguments[0], vector.a);
             expectSync(c.arguments[1], journal);
             final next = Outbox.decode(c.arguments[2]);
+            if (mode == 'propagation' &&
+                next.items.values.any((p) => p.accepted)) {
+              await commit.future;
+            }
             if (journal.isEmpty) {
               service.events.add('reserve');
               expectSync(next.items.values.single.rate, expectedRate);
@@ -211,24 +222,92 @@ void main() {
       }
       expect(find.text(reviewedTotal), findsOneWidget);
       expect(service.events, ['openBTC', 'read', 'read']);
-      await press('Confirm and send', until: 'Receive');
+      if (mode == 'propagation') {
+        final send = find.text('Confirm and send');
+        await t.ensureVisible(send);
+        await t.pumpAndSettle();
+        await t.tap(send);
+        for (int i = 0; i < 100 && !service.events.contains('post'); i++) {
+          await t.pump(const Duration(milliseconds: 60));
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+        }
+        await t.pump(const Duration(milliseconds: 600));
+        expect(service.events.last, 'post');
+        expect(find.text('Pending'), findsOneWidget);
+        expect(find.text('Review same transaction'), findsNothing);
+        expect(Outbox.decode(journal).items.values.single.accepted, isFalse);
+        commit.complete();
+        await t.pumpAndSettle();
+      } else {
+        await press('Confirm and send', until: 'Receive');
+      }
       // The dashboard applies the acknowledged payment, including its fee,
       // on the first frame. Failed or ambiguous results never imply success.
       const remaining = '0.00194716 BTC';
       final shown = switch (mode) {
         'max' => '0 BTC',
-        'send' || 'settlement' => remaining,
+        'send' || 'settlement' || 'propagation' => remaining,
         'Slow' => '0.00194858 BTC',
         'Fast' => '0.0019429 BTC',
         _ => '0.002 BTC',
       };
       expect(find.text(shown), findsOneWidget);
       expect(cached!.first, 200000);
+      void checkPending() {
+        expect(find.text('Status unknown'), findsNothing);
+        expect(find.text('Payment status uncertain'), findsNothing);
+        expect(find.text('Pending'), findsOneWidget);
+        expect(find.text('Confirmed'), findsNWidgets(2));
+        expect(find.textContaining('Send pending'), findsOneWidget);
+        expect(find.text('Review same transaction'), findsNothing);
+        expect(find.text(remaining), findsOneWidget);
+        expect(service.events.where((e) => e == 'post'), hasLength(1));
+      }
+      if (mode == 'propagation') {
+        final address = BitcoinAddress.parse(vector.a)!;
+        final id = service.reserved!;
+        checkPending();
+        expect(find.text('Balance unverified'), findsNothing);
+        expect(Outbox.decode(journal).items.values.single.accepted, isTrue);
+        firstLookup.complete(history112(address: address, pending: 0));
+        await t.pumpAndSettle();
+        checkPending();
+        final reads = service.events.length;
+        // The explorers disagree during propagation. No refresh tap, unlock,
+        // or second broadcast is required for the read to recover.
+        service.afterPost = (_) async => throw StateError('different tips');
+        await t.pump(const Duration(seconds: 6));
+        await t.pumpAndSettle();
+        expect(service.events.length, reads + 1);
+        checkPending();
+        expect(find.textContaining('Last checked'), findsWidgets);
+        expect(find.textContaining('Last known balance'), findsOneWidget);
+        service.afterPost = (_) async => _observed(address, id, false);
+        await t.pump(const Duration(seconds: 11));
+        await t.pumpAndSettle();
+        expect(service.events.length, reads + 2);
+        expect(find.textContaining('Last known balance'), findsNothing);
+        checkPending();
+        service.afterPost = (_) async => _observed(address, id, true);
+        await t.pump(const Duration(seconds: 31));
+        await t.pumpAndSettle();
+        expect(find.text('Confirmed'), findsNWidgets(3));
+        expect(find.text('Pending'), findsNothing);
+        expect(find.text(remaining), findsOneWidget);
+        expect(service.reserved, isNull);
+        expect(service.events.where((e) => e == 'post'), hasLength(1));
+        expect(service.events.where((e) => e == 'openBTC'), hasLength(1));
+        await t.pumpWidget(const SizedBox.shrink());
+        return;
+      }
       if (mode == 'settlement') {
         expect(find.text('Bitcoin sent'), findsOneWidget);
         expect(find.byKey(const ValueKey('sea-glass-pill')), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
-        expect(find.text('Status unknown'), findsNWidgets(3));
+        checkPending();
+        expect(find.text('Balance unverified'), findsNothing);
         expect(firstLookup.isCompleted, isFalse);
         final address = BitcoinAddress.parse(vector.a)!;
         final id = service.reserved!;
@@ -252,8 +331,8 @@ void main() {
         await press('Unlock wallet', until: 'Receive');
         expect(find.text(remaining), findsOneWidget);
         expect(find.textContaining('Last checked'), findsWidgets);
-        expect(find.textContaining('Balance unverified'), findsOneWidget);
-        expect(find.text('Status unknown'), findsNWidgets(3));
+        expect(find.textContaining('Last known balance'), findsOneWidget);
+        checkPending();
         await press('Send');
         expect(find.text('Last known · 0.00194716 BTC'), findsOneWidget);
         await t.tap(find.byType(BackButton));
@@ -326,6 +405,13 @@ void main() {
         ]);
         await t.tap(find.byTooltip('Lock'));
         await t.pumpAndSettle();
+        final originalTime = DateTime(2020, 12, 24, 14, 5);
+        if (mode == 'retryAccepted') {
+          final row = Outbox.decode(journal).items.values.single.data();
+          row[8] = originalTime.millisecondsSinceEpoch;
+          journal = jsonEncode([row]);
+          service.fail = false;
+        }
         await press('Unlock wallet', until: 'Receive');
         expect(find.text(shown), findsOneWidget);
         expect(find.text('Awaiting confirmation'), findsNothing);
@@ -366,7 +452,7 @@ void main() {
           expect(find.text('0.00005'), findsNothing);
           expect(service.events.where((e) => e == 'post'), hasLength(1));
         }
-        if (mode == 'lost') {
+        if (mode == 'lost' || mode == 'retryAccepted') {
           expect(find.text('Check balance'), findsNothing);
           await press('Review same transaction');
           await t.enterText(find.byType(TextField).at(0), vector.b);
@@ -379,6 +465,21 @@ void main() {
           await press('Submit same transaction', until: 'Receive');
           expect(service.events.where((e) => e == 'reserve').length, 1);
           expect(service.events.where((e) => e == 'post').length, 2);
+          if (mode == 'retryAccepted') {
+            final row = Outbox.decode(journal).items.values.single;
+            expect(row.firstAttemptAt, originalTime);
+            expect(row.accepted, isTrue);
+            expect(find.text('Pending'), findsOneWidget);
+            expect(find.text('Payment pending'), findsOneWidget);
+            expect(find.text('Payment status uncertain'), findsNothing);
+            expect(find.text('Review same transaction'), findsNothing);
+            expect(find.text(remaining), findsOneWidget);
+            final reads = service.events.length;
+            await t.pump(const Duration(seconds: 6));
+            await t.pumpAndSettle();
+            expect(service.events.length, reads + 1);
+            expect(service.events.last, 'read');
+          }
         }
       }
       await t.tap(find.byTooltip('Lock'));

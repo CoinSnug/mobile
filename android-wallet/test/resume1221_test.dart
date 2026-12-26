@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'motion122_test.dart' show MotionFixture;
 
 const mark = ValueKey('launch-wordmark');
@@ -44,16 +46,16 @@ void foreground(WidgetTester t) {
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
   final logo = find.byKey(mark);
-  final emblem = find.byKey(const ValueKey('nest-emblem'));
-  final name = find.byKey(const ValueKey('nest-name'));
   for (final empty in [true, false]) {
     testWidgets(
-      'Each genuine Android return replays one full Nest launch, empty $empty',
+      'Each genuine Android return uses one full 1700 ms startup, empty $empty',
       (t) async {
         final f = MotionFixture();
         await f.start(t, empty: empty);
         await t.pumpAndSettle();
         final button = find.text(empty ? 'Create wallet' : 'Unlock wallet');
+        final settled = t.getCenter(button);
+        final other = find.text(empty ? 'Restore wallet' : 'Wallet options');
         for (final early in [true, false]) {
           background(t);
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -68,22 +70,34 @@ void main() {
           await t.pump();
           expect(t.getCenter(logo), centre);
           expect(button.hitTestable(), findsNothing);
-          await t.pump(const Duration(milliseconds: 580));
-          expect(logo, findsNothing);
-          final y = t.getCenter(emblem).dy;
-          final letters = t.getCenter(name);
-          expect(y, inExclusiveRange(269.0, 426.0));
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 850));
+          f.entry(t, empty: empty, progress: .5);
+          final midway = t.getCenter(button);
           await nativeLock(t, 'showLock');
-          expect(t.getCenter(emblem).dy, closeTo(y, .01));
-          expect(t.getCenter(name), letters);
-          await t.pump(const Duration(milliseconds: 390));
-          expect(t.getCenter(emblem).dx, closeTo(196.5, .01));
-          expect(t.getCenter(emblem).dy, closeTo(269, .01));
-          expect(button.hitTestable(), findsNothing);
-          await t.pumpAndSettle();
-          expect(logo, findsNothing);
-          expect(t.getCenter(name).dy, closeTo(401, .01));
-          expect(button.hitTestable(), findsOneWidget);
+          f.entry(t, empty: empty, progress: .5);
+          expect(t.getCenter(button), midway);
+          // Match the complete cold-open timeline, including the gate for
+          // touch, focus and semantics. The earlier short return is gone.
+          var previous = 850;
+          for (final ms in [1169, 1170, 1699, 1700]) {
+            await t.pump(Duration(milliseconds: ms - previous));
+            previous = ms;
+            f.entry(t, empty: empty, progress: ms / 1700);
+            final expected = ms < 1170 ? findsNothing : findsOneWidget;
+            expect(button.hitTestable(), expected);
+            expect(other.hitTestable(), expected);
+            expect(
+              find.byTooltip('Privacy and support').hitTestable(),
+              expected,
+            );
+          }
+          expect(t.getCenter(button), settled);
+          if (!empty) {
+            final quiet = find.byKey(const ValueKey('button-quiet'));
+            expect(t.getCenter(quiet).dx, closeTo(centre.dx, .1));
+            expect(t.getCenter(button).dx, closeTo(t.getCenter(quiet).dx, .1));
+          }
         }
         expect(f.calls.where((c) => c == 'statusBTC'), hasLength(3));
         expect(f.service.events, isEmpty);
@@ -116,9 +130,10 @@ void main() {
         findsNothing,
       );
       expect(find.text('0.002 BTC', skipOffstage: false), findsNothing);
+      await t.pump();
       await t.pump(const Duration(milliseconds: 590));
-      expect(logo, findsNothing);
-      expect(t.getCenter(emblem).dy, inExclusiveRange(269.0, 426.0));
+      f.entry(t, progress: 590 / 1700);
+      expect(find.text('Unlock wallet').hitTestable(), findsNothing);
       background(t);
       foreground(t);
       await t.pump();
@@ -154,12 +169,12 @@ void main() {
         await t.pump();
         expect(t.getCenter(logo), centre);
         expect(find.text('Unlock wallet').hitTestable(), findsNothing);
-        await t.pump(const Duration(milliseconds: 620));
-        final point = t.getCenter(emblem);
-        expect(point.dy, inExclusiveRange(269.0, 426.0));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 850));
+        f.entry(t, progress: .5);
         change(AppLifecycleState.resumed);
         await nativeLock(t, 'showLock');
-        expect(t.getCenter(emblem), point);
+        f.entry(t, progress: .5);
         await t.pumpAndSettle();
         expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
       }
@@ -182,16 +197,23 @@ void main() {
       foreground(t);
       await t.pump();
       expect(logo, findsNothing);
-      final stationary = t.getRect(emblem);
-      expect(stationary.center.dy, closeTo(269, .01));
+      await t.pump();
+      f.entry(t, progress: 1);
+      final unlock = find.text('Unlock wallet');
+      final stationary = t.getRect(unlock);
+      expect(unlock.hitTestable(), findsOneWidget);
       await t.pump(const Duration(milliseconds: 450));
       expect(logo, findsNothing);
-      expect(t.getRect(emblem), stationary);
+      await t.pump();
+      f.entry(t, progress: 1);
+      expect(t.getRect(unlock), stationary);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pump();
       expect(logo, findsNothing);
-      expect(t.getRect(emblem), stationary);
+      await t.pump();
+      f.entry(t, progress: 1);
+      expect(t.getRect(unlock), stationary);
       await t.pumpAndSettle();
       expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
@@ -199,7 +221,7 @@ void main() {
   }
 
   testWidgets(
-    'An inactive-only return replays Nest, a recording lock alone does not',
+    'An inactive-only return restarts Silk Wave, a recording lock alone does not',
     (t) async {
       final f = MotionFixture();
       await f.start(t);
@@ -208,8 +230,9 @@ void main() {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pump();
       expect(t.getCenter(logo), centre);
-      await t.pump(const Duration(milliseconds: 620));
-      expect(t.getCenter(emblem).dy, inExclusiveRange(269.0, 426.0));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: .5);
       await t.pumpAndSettle();
       await nativeLock(t, 'lockForCapture');
       await nativeLock(t, 'showLock');

@@ -89,6 +89,8 @@ final class FlowMonth {
   static bool _confirmed(Payment tx, int tip) =>
       !tx.missing &&
       tx.timestamp != null &&
+      tx.timestamp! >= 1231006505 &&
+      tx.timestamp! <= 0xffffffff &&
       tx.height != null &&
       tx.height! > 0 &&
       tx.height! <= tip;
@@ -96,8 +98,12 @@ final class FlowMonth {
   // Keep the list, accessible text, search and open receipt in agreement.
   // A saved height is useful for history, never for current depth offline.
   static PaymentStatus statusOf(Payment tx, int tip, {required bool stale}) {
-    if (stale || tx.missing) return PaymentStatus.unknown;
-    if (tx.height == null && tx.timestamp == null) return PaymentStatus.pending;
+    if (tx.missing) return PaymentStatus.unknown;
+    if (tx.height == null && tx.timestamp == null) {
+      return !stale || tx.acknowledged
+          ? PaymentStatus.pending
+          : PaymentStatus.unknown;
+    }
     return _confirmed(tx, tip)
         ? PaymentStatus.confirmed
         : PaymentStatus.unknown;

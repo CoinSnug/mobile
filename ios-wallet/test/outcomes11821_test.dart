@@ -413,6 +413,7 @@ void main() {
         final full = find.text('Available · 0.002 BTC').evaluate().isNotEmpty;
         await t.tap(find.byTooltip('Lock'));
         await t.pumpAndSettle();
+        await press('Wallet options');
         await press('Delete wallet');
         final blocked = find
             .textContaining('pending payment')

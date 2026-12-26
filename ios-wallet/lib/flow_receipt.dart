@@ -117,7 +117,7 @@ class FlowReceipt extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = FlowMonth.statusOf(item, tip, stale: stale);
     final confirmed = state == PaymentStatus.confirmed;
-    final depth = confirmed ? tip - item.height! + 1 : 0;
+    final depth = confirmed && !stale ? tip - item.height! + 1 : 0;
     final pending = state == PaymentStatus.pending;
     final outgoing = !item.coinbase && item.delta < 0;
     final local = outgoing && !item.missing && item.height == null
@@ -127,11 +127,12 @@ class FlowReceipt extends StatelessWidget {
     final approval = pending ? local : null;
     // A local attempt or an offer to retry is not proof of a broadcast.
     final progress =
+        !stale &&
         pending &&
         outgoing &&
         onReview == null &&
         (approved == null || approval?.accepted == true);
-    final direction = pending && outgoing && !progress
+    final direction = pending && outgoing && !progress && !item.acknowledged
         ? 'Outgoing'
         : FlowMonth.directionOf(item, state);
     final status = state.label;
@@ -249,7 +250,7 @@ class FlowReceipt extends StatelessWidget {
                     ],
                     if (attempt != null)
                       _fact('First attempt', localCheckTime(attempt)),
-                    if (confirmed) ...[
+                    if (confirmed && !stale) ...[
                       _fact('Block', _number(item.height!)),
                       _fact(
                         'Status',
@@ -316,7 +317,7 @@ class FlowReceipt extends StatelessWidget {
               ),
               const SizedBox(height: 15),
               _actions(),
-              if (pending && outgoing && onReview != null) ...[
+              if (!stale && pending && outgoing && onReview != null) ...[
                 const SizedBox(height: 10),
                 PressScale(
                   child: TextButton(

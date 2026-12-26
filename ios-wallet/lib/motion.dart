@@ -7,7 +7,7 @@ import 'finish.dart';
 const wordmark = ResizeImage(AssetImage('assets/logo-primary.png'), width: 576);
 
 abstract final class Pace {
-  static const launch = Duration(milliseconds: 1550);
+  static const launch = Duration(milliseconds: 1700);
   static const launchWidth = 191.4;
   static double smooth(double ms, int start, int end) {
     final x = ((ms - start) / (end - start)).clamp(0.0, 1.0);
@@ -40,8 +40,12 @@ class LaunchFrame extends StatelessWidget {
     required this.clock,
     required this.child,
     this.unlocking = false,
+    this.checking = false,
+    this.silkWave = false,
   });
   final bool unlocking;
+  final bool checking;
+  final bool silkWave;
   final Animation<double> clock;
   final Widget child;
 
@@ -77,20 +81,30 @@ class LaunchFrame extends StatelessWidget {
         ),
       );
     }
+    // The dedicated status view has the same wordmark as the native cover.
+    // Allow its delayed progress indicator to show during a slow vault read.
+    if (checking) return child;
     return ColoredBox(
       color: Snug.paper,
       child: AnimatedBuilder(
         animation: clock,
         child: child,
         builder: (_, scaffold) {
+          final covered = clock.value == 0;
           final ms = clock.value * Pace.launch.inMilliseconds;
-          final covered = ms <= 120;
           final wait = ms < 1170;
+          // Blend the native-matched first frame into the blue silk only.
+          // A storage check, a prompt and Coin Drop have their own covers.
+          final opacity = silkWave
+              ? 1.0 - Pace.smooth(ms, 5, 145)
+              : covered
+              ? 1.0
+              : 0.0;
           return Stack(
             fit: StackFit.expand,
             children: [
               // Storage can complete behind the native-matched first frame.
-              // Switch to the two slices together, never cross-fade two logos.
+              // Do not expose actions to focus or hit testing under the cover.
               Offstage(
                 offstage: covered,
                 child: IgnorePointer(
@@ -101,15 +115,21 @@ class LaunchFrame extends StatelessWidget {
                   ),
                 ),
               ),
-              if (covered)
-                const Center(
-                  child: Image(
-                    key: ValueKey('launch-wordmark'),
-                    image: wordmark,
-                    width: Pace.launchWidth,
-                    height: Pace.launchWidth * 395 / 1800,
-                    filterQuality: FilterQuality.medium,
-                    excludeFromSemantics: true,
+              if (opacity > 0)
+                Opacity(
+                  opacity: opacity,
+                  child: const ColoredBox(
+                    color: Snug.paper,
+                    child: Center(
+                      child: Image(
+                        key: ValueKey('launch-wordmark'),
+                        image: wordmark,
+                        width: Pace.launchWidth,
+                        height: Pace.launchWidth * 395 / 1800,
+                        filterQuality: FilterQuality.medium,
+                        excludeFromSemantics: true,
+                      ),
+                    ),
                   ),
                 ),
             ],

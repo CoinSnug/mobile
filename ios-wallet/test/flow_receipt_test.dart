@@ -156,7 +156,13 @@ void main() {
     (t) async {
       final last = DateTime(2026, 12, 24, 14, 5);
       const checked = 'Last checked 24 Dec 2026, 14:05 · Block 950,000';
-      for (final item in [_pending, _confirmed, _income]) {
+      for (final (item, status, direction) in [
+        (_pending, 'Status unknown', 'Outgoing'),
+        (_confirmed, 'Confirmed', 'Sent'),
+        (_income, 'Confirmed', 'Received'),
+        (_confirmed.archived(), 'Status unknown', 'Outgoing'),
+        (Payment(_id, 100, 0, 950001, _time, false), 'Status unknown', 'Incoming'),
+      ]) {
         await _show(
           t,
           item,
@@ -167,14 +173,18 @@ void main() {
           review: () => fail('Stale payment offered for retry'),
         );
         expect(find.text(checked), findsOneWidget);
-        expect(find.text('Status unknown', findRichText: true), findsOneWidget);
+        expect(find.text(status, findRichText: true), findsOneWidget);
+        expect(find.text(direction, findRichText: true), findsOneWidget);
         expect(
-          find.bySemanticsLabel(RegExp('Status unknown.*$checked')),
+          find.bySemanticsLabel(RegExp('$direction.*$status.*$checked')),
           findsOneWidget,
         );
-        expect(find.text('Confirmed', findRichText: true), findsNothing);
-        expect(find.text('Received', findRichText: true), findsNothing);
-        expect(find.text('Sent', findRichText: true), findsNothing);
+        expect(find.text('Pending', findRichText: true), findsNothing);
+        if (status == 'Status unknown') {
+          expect(find.text('Confirmed', findRichText: true), findsNothing);
+          expect(find.text('Received', findRichText: true), findsNothing);
+          expect(find.text('Sent', findRichText: true), findsNothing);
+        }
         expect(find.textContaining('confirmation'), findsNothing);
         expect(find.text('Review same transaction'), findsNothing);
         expect(find.text('Block'), findsNothing);
@@ -182,6 +192,8 @@ void main() {
         expect(t.takeException(), isNull);
       }
       await _show(t, _confirmed, stale: true);
+      expect(find.text('Confirmed', findRichText: true), findsOneWidget);
+      expect(find.text('Block'), findsNothing);
       expect(
         find.text('Last check unavailable · Block 950,000'),
         findsOneWidget,
@@ -234,6 +246,8 @@ void main() {
       expect(find.textContaining('invoice was paid in full'), findsOneWidget);
       expect(t.takeException(), isNull);
       await _show(t, debit, approved: row, owner: vector.a, stale: true);
+      expect(find.text('Status unknown', findRichText: true), findsOneWidget);
+      expect(find.text('Pending', findRichText: true), findsNothing);
       expect(find.text('15 Dec 2026, 09:07'), findsOneWidget);
       expect(find.text(vector.b), findsNothing);
       expect(find.text('Sent', findRichText: true), findsNothing);

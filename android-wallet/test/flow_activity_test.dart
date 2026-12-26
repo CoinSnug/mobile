@@ -113,27 +113,35 @@ void main() {
       expect(receipt('View on mempool.space'), findsOneWidget);
       // A failed read can leave the very same PaymentLog instance in memory.
       await show(t, stale: true, verifiedAt: last);
-      expect(receipt('Status unknown'), findsOneWidget);
+      expect(receipt('Confirmed'), findsOneWidget);
+      expect(receipt('Received'), findsOneWidget);
+      expect(receipt('Status unknown'), findsNothing);
+      expect(receipt('Block'), findsNothing);
       expect(
         receipt('Last checked 24 Dec 2026, 14:05 · Block 950,000'),
         findsOneWidget,
       );
       expect(find.textContaining('confirmation'), findsNothing);
-      expect(find.text('Confirmed'), findsNothing);
       expect(header(t).partial, isTrue);
       await show(t, offline: true, verifiedAt: last);
       expect(receipt('View on mempool.space'), findsNothing);
-      expect(receipt('Status unknown'), findsOneWidget);
+      expect(receipt('Confirmed'), findsOneWidget);
+      expect(receipt('Received'), findsOneWidget);
+      expect(receipt('Status unknown'), findsNothing);
+      expect(receipt('Block'), findsNothing);
+      expect(receipt('2 confirmations'), findsNothing);
       expect(
-        find.text('Saved activity · Current status unknown'),
+        receipt('Last checked 24 Dec 2026, 14:05 · Block 950,000'),
         findsOneWidget,
       );
+      expect(find.text('Saved activity'), findsOneWidget);
       await show(
         t,
         log: PaymentLog(950001, [sample.entries[1].archived()], false),
         verifiedAt: next,
       );
       expect(receipt('Status unknown'), findsOneWidget);
+      expect(receipt('Confirmed'), findsNothing);
       expect(receipt('Block'), findsNothing);
       expect(
         receipt('Last checked 24 Dec 2026, 14:09 · Block 950,001'),
@@ -147,12 +155,12 @@ void main() {
       expect(receipt('Confirmed'), findsOneWidget);
       expect(receipt('4 confirmations'), findsOneWidget);
       expect(receipt(id(2)), findsOneWidget);
-      expect(find.text('Saved activity · Current status unknown'), findsNothing);
+      expect(find.text('Saved activity'), findsNothing);
     },
   );
 
   testWidgets(
-    'Saved dashboard rows expose time and unknown status to screen readers',
+    'Saved rows distinguish confirmed and unverified history to screen readers',
     (t) async {
       final last = DateTime(2026, 12, 24, 14, 5);
       t.view.devicePixelRatio = 1;
@@ -186,18 +194,26 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Status unknown'), findsNWidgets(2));
-      expect(find.text('Confirmed'), findsNothing);
+      expect(find.text('Status unknown'), findsOneWidget);
+      expect(find.text('Confirmed'), findsOneWidget);
       expect(find.text('Pending'), findsNothing);
       expect(find.text('Outgoing'), findsOneWidget);
-      expect(find.text('Incoming'), findsOneWidget);
+      expect(find.text('Received'), findsOneWidget);
       expect(
         find.bySemanticsLabel(
           RegExp(
-            'Status unknown, Last checked 24 Dec 2026, 14:05 · Block 950,000',
+            'Outgoing.*Status unknown, Last checked 24 Dec 2026, 14:05 · Block 950,000',
           ),
         ),
-        findsNWidgets(2),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(
+          RegExp(
+            'Received.*Confirmed.*Last checked 24 Dec 2026, 14:05 · Block 950,000',
+          ),
+        ),
+        findsOneWidget,
       );
       expect(t.takeException(), isNull);
     },

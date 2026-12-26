@@ -1,5 +1,15 @@
 # CoinSnug changelog
 
+## 12.5.6 · 26 December 2026
+
+**Android and iPhone · 1.0.52 (build 55) · Source update**
+
+- Coin Drop opens setup when there is no wallet. With an existing wallet, Silk Wave leads straight to **Wallet locked** on launch and return. The Welcome Back screen is gone. Manual and idle locks use Tuck. Reduce Motion skips the animations.
+- A matching broadcast acknowledgement shows one **Pending** debit including the fee. The connected wallet checks for the transaction while providers index it. An uncertain response keeps inputs reserved. The wallet never resends automatically.
+- Previously verified payments retain **Confirmed** and their last check time after restart or a failed refresh. Current confirmation counts and new payments require fresh data. Conflicting or missing records can still show an unknown status.
+
+The [Android Direct APK record](SNAPSHOT.md#android-direct-apk) still belongs to [12.5.4](https://github.com/CoinSnug/mobile/tree/f7826aaec8308c7a6f6d9b3e1fa2b236e08557be/android-wallet/).
+
 ## 12.5.4 · 24 December 2026
 
 **Android Direct APK · 1.0.50 (build 53)**

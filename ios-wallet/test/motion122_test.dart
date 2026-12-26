@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:coinsnug_btc/choice_art.dart';
+import 'package:coinsnug_btc/entry_screen.dart' show EntryScreen;
+import 'package:coinsnug_btc/halo.dart' show HaloExit;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,6 +82,72 @@ class MotionFixture {
     await t.pump();
   }
 
+  // Test the real entry illustration and its linear clock. A hidden widget
+  // from a different wallet state must never satisfy these assertions.
+  void entry(
+    WidgetTester t, {
+    bool empty = false,
+    bool tucking = false,
+    required double progress,
+  }) {
+    if (progress == 0 && !tucking) {
+      covered(t);
+      return;
+    }
+    final expected = empty ? 'choice' : 'quiet';
+    for (final state in ['choice', 'quiet', 'welcome']) {
+      expect(
+        find.byKey(ValueKey('entry-$state'), skipOffstage: false),
+        state == expected ? findsOneWidget : findsNothing,
+      );
+    }
+    expect(find.text('Welcome', skipOffstage: false), findsNothing);
+    final screen = t.widget<EntryScreen>(find.byType(EntryScreen));
+    expect(screen.departing, tucking ? HaloExit.seal : null);
+    final wave = !empty && !tucking;
+    final illustration = empty
+        ? 'coin-drop'
+        : tucking
+        ? 'tuck'
+        : 'silk-wave';
+    final target = find.byKey(ValueKey(illustration));
+    expect(target, findsOneWidget);
+    // The native-matched wordmark fades over the very start of Silk Wave.
+    expect(
+      find.byKey(const ValueKey('launch-wordmark')),
+      wave && progress * 1700 < 145 ? findsOneWidget : findsNothing,
+    );
+    expect(find.byType(ChoiceArt, skipOffstage: false), findsOneWidget);
+    final art = t.widget<ChoiceArt>(target);
+    expect(art.locked, !empty);
+    expect(art.silkWave, wave);
+    expect(art.progress, closeTo(progress, .0001));
+    expect(
+      find.byKey(const ValueKey('button-quiet')),
+      empty ? findsNothing : findsOneWidget,
+    );
+    expect(find.text('locked'), empty ? findsNothing : findsOneWidget);
+  }
+
+  void covered(WidgetTester t) {
+    expect(
+      t.getCenter(find.byKey(const ValueKey('launch-wordmark'))),
+      const Offset(196.5, 426),
+    );
+    expect(find.byType(ChoiceArt), findsNothing);
+    expect(find.text('Welcome', skipOffstage: false), findsNothing);
+    for (final action in [
+      'Create wallet',
+      'Restore wallet',
+      'Unlock wallet',
+      'Wallet options',
+      'Delete wallet',
+    ]) {
+      expect(find.text(action), findsNothing);
+    }
+    expect(find.byTooltip('Privacy and support').hitTestable(), findsNothing);
+  }
+
   Future<void> unlock(WidgetTester t) async {
     await t.tap(find.text('Unlock wallet'));
     for (int i = 0; i < 200 && find.text('Send').evaluate().isEmpty; i++) {
@@ -94,76 +163,75 @@ class MotionFixture {
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   final mark = find.byKey(const ValueKey('launch-wordmark'));
-  final emblem = find.byKey(const ValueKey('nest-emblem'));
-  final name = find.byKey(const ValueKey('nest-name'));
   for (final empty in [true, false]) {
-    testWidgets('Launch settles into one Nest signature, wallet empty $empty', (
-      t,
-    ) async {
-      final f = MotionFixture();
-      await f.start(t, empty: empty);
-      expect(f.calls, ['checkStorage', 'statusBTC']);
-      expect(t.getCenter(mark), const Offset(196.5, 426));
-      final button = find.text(empty ? 'Create wallet' : 'Unlock wallet');
-      expect(button.hitTestable(), findsNothing);
-      await t.pump(const Duration(milliseconds: 580));
-      expect(mark, findsNothing);
-      expect(t.getCenter(emblem).dy, inExclusiveRange(269.0, 426.0));
-      expect(t.getCenter(name).dy, inExclusiveRange(401.0, 426.0));
-      await t.pump(const Duration(milliseconds: 390));
-      expect(t.getCenter(emblem).dy, closeTo(269, .1));
-      expect(t.getCenter(emblem).dx, closeTo(196.5, .1));
-      expect(button.hitTestable(), findsNothing);
-      await t.pumpAndSettle();
-      expect(mark, findsNothing);
-      expect(button.hitTestable(), findsOneWidget);
-      expect(f.cues, isEmpty);
-      expect(f.service.events, isEmpty);
-      expect(t.getCenter(name).dx, closeTo(196.5, .1));
-      expect(t.getCenter(name).dy, closeTo(401, .1));
-      expect(
-        find.descendant(
-          of: find.byType(AppBar),
-          matching: find.image(wordmark),
-        ),
-        findsNothing,
-      );
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      await t.pump();
-      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await t.pump();
-      expect(t.getCenter(mark), const Offset(196.5, 426));
-      expect(button.hitTestable(), findsNothing);
-      await t.pumpAndSettle();
-      expect(button.hitTestable(), findsOneWidget);
-      await t.pumpWidget(const SizedBox.shrink());
-    }, variant: ios);
+    testWidgets(
+      'Cold launch selects the correct 1.7 second motion, empty $empty',
+      (t) async {
+        final f = MotionFixture();
+        await f.start(t, empty: empty);
+        await t.pump();
+        expect(f.calls, ['checkStorage', 'statusBTC']);
+        final button = find.text(empty ? 'Create wallet' : 'Unlock wallet');
+        final other = find.text(empty ? 'Unlock wallet' : 'Create wallet');
+        int previous = 0;
+        for (final ms in [0, 75, 146, 580, 970, 1169, 1171, 1699, 1700]) {
+          await t.pump(Duration(milliseconds: ms - previous));
+          previous = ms;
+          f.entry(t, empty: empty, progress: ms / 1700);
+          expect(other, findsNothing);
+          expect(
+            button.hitTestable(),
+            ms < 1170 ? findsNothing : findsOneWidget,
+          );
+        }
+        await t.pumpAndSettle();
+        expect(f.cues, isEmpty);
+        expect(f.service.events, isEmpty);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.image(wordmark),
+          ),
+          findsNothing,
+        );
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await t.pump();
+        f.covered(t);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pump();
+        await t.pump();
+        expect(button.hitTestable(), findsNothing);
+        await t.pumpAndSettle();
+        f.entry(t, empty: empty, progress: 1);
+        expect(button.hitTestable(), findsOneWidget);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: ios,
+    );
   }
   testWidgets(
-    'A slow check never invents wallet buttons and switcher restarts launch',
+    'A slow storage check and a switcher return never expose the wrong state',
     (t) async {
       final check = Completer<String>();
       final f = MotionFixture();
       await f.start(t, check: check.future);
       await t.pump(const Duration(milliseconds: 330));
-      final position = t.getCenter(emblem);
-      expect(mark, findsNothing);
+      f.covered(t);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await t.pump();
-      expect(t.getCenter(mark), const Offset(196.5, 426));
+      f.covered(t);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pump();
-      expect(t.getCenter(mark), const Offset(196.5, 426));
-      await t.pump(const Duration(milliseconds: 330));
-      expect(t.getCenter(emblem).dx, closeTo(position.dx, .01));
-      expect(t.getCenter(emblem).dy, closeTo(position.dy, .01));
+      f.covered(t);
       await t.pump(const Duration(seconds: 2));
-      expect(find.text('Unlock wallet'), findsNothing);
-      expect(find.text('Create wallet'), findsNothing);
+      f.covered(t);
       check.complete('stored');
       await t.pumpAndSettle();
-      expect(find.text('Unlock wallet'), findsOneWidget);
+      f.entry(t, progress: 1);
+      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+      expect(find.text('Create wallet'), findsNothing);
       expect(f.cues, isEmpty);
+      expect(f.calls, isNot(contains('openBTC')));
       await t.pumpWidget(const SizedBox.shrink());
     },
     variant: ios,
@@ -175,7 +243,8 @@ void main() {
         final f = MotionFixture();
         await f.start(t, systemQuiet: system, savedQuiet: !system);
         await t.pump();
-        expect(mark, findsNothing);
+        f.entry(t, progress: 1);
+        expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
         await t.pumpAndSettle();
         await f.unlock(t);
         await t.pumpAndSettle();

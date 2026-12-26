@@ -55,7 +55,7 @@ if [[ -z "$device" ]]; then
   echo 'Add an iPhone simulator with iOS 15 or later in Xcode, then run bash tools/review_ios.sh again.' >&2
   exit 1
 fi
-echo "CoinSnug 12.5.3 • Building and testing the iPhone simulator ($sim_arch)."
+echo "CoinSnug 12.5.6 • Building and testing the iPhone simulator ($sim_arch)."
 flutter --no-version-check build ios --simulator --debug --config-only --no-pub
 xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
   -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \

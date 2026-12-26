@@ -55,23 +55,36 @@ void main() {
     expect(log.afterPendingSends(2650000), 2486000);
   });
 
-  test('A cached height never supplies current status to search', () {
-    final saved = _log([pending, invoice, savings.archived()]);
-    expect(FlowMonth.search(saved, 'Confirmed', stale: true), isEmpty);
+  test('Search preserves valid saved confirmations and rejects dubious rows', () {
+    final missing = savings.archived();
+    final saved = _log([pending, invoice, missing, gift]);
+    expect(FlowMonth.search(saved, 'Confirmed', stale: true), [invoice, gift]);
+    expect(FlowMonth.search(saved, 'Received', stale: true), [invoice]);
+    expect(FlowMonth.search(saved, 'Sent', stale: true), [gift]);
     expect(FlowMonth.search(saved, 'Pending', stale: true), isEmpty);
-    expect(FlowMonth.search(saved, 'Status unknown', stale: true), saved.entries);
+    expect(FlowMonth.search(saved, 'Status unknown', stale: true), [
+      pending,
+      missing,
+    ]);
     expect(FlowMonth.search(saved, '750000 sat', stale: true), [invoice]);
-    expect(FlowMonth.search(saved, 'Confirmed'), [invoice]);
+    expect(FlowMonth.search(saved, 'Confirmed'), [invoice, gift]);
+    expect(FlowMonth.search(saved, 'Pending'), [pending]);
     for (final row in [
       invoice.archived(),
+      pending.archived(),
       Payment(invoice.txid, 750000, 0, _tip + 1, invoice.timestamp, false),
+      Payment(invoice.txid, 750000, 0, 0, invoice.timestamp, false),
       Payment(invoice.txid, 750000, 0, _tip, null, false),
+      Payment(invoice.txid, 750000, 0, _tip, 0, false),
+      Payment(invoice.txid, 750000, 0, _tip, 0x100000000, false),
       Payment(invoice.txid, 750000, 0, null, invoice.timestamp, false),
     ]) {
-      expect(
-        FlowMonth.statusOf(row, _tip, stale: false),
-        PaymentStatus.unknown,
-      );
+      for (final stale in [true, false]) {
+        expect(
+          FlowMonth.statusOf(row, _tip, stale: stale),
+          PaymentStatus.unknown,
+        );
+      }
     }
   });
 
