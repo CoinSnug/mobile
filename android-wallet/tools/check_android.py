@@ -1,4 +1,4 @@
-"""CoinSnug 12.5.4 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.5.6 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,12 +36,12 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.50+53", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.52+55", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
          "1bc79e03c9e5a5cec6c7802afe68110ff97fc61094fe815625bc4353ea93d954", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.50';" in main, "App label mismatch")
+    need("const String appVersion = '1.0.52';" in main, "App label mismatch")
     for name in ("lib/live.dart", "lib/bitcoin_reader.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
@@ -93,8 +93,8 @@ def check():
     need('distributionSha256Sum='+DIST in props.splitlines()
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
-    need(len(list((ROOT / "test").glob("*_test.dart"))) == 66, "Incomplete test tree")
-    print("Android source checks passed for CoinSnug 1.0.50 (53).")
+    need(len(list((ROOT / "test").glob("*_test.dart"))) == 67, "Incomplete test tree")
+    print("Android source checks passed for CoinSnug 1.0.52 (55).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'package:coinsnug_btc/coin_art.dart';
+
+import 'package:coinsnug_btc/entry_screen.dart';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,7 @@ void main() {
           'Create wallet',
           'Restore wallet',
           'Unlock wallet',
+          'Wallet options',
           'Delete wallet',
           'Check storage',
           'Checking…',
@@ -92,7 +94,7 @@ void main() {
       for (final label in ['Create wallet', 'Restore wallet']) {
         expect(find.text(label), empty ? findsOneWidget : findsNothing);
       }
-      for (final label in ['Unlock wallet', 'Delete wallet']) {
+      for (final label in ['Unlock wallet', 'Wallet options']) {
         expect(find.text(label), empty ? findsNothing : findsOneWidget);
       }
       expect(find.text('Check storage'), findsNothing);
@@ -101,32 +103,26 @@ void main() {
         find.textContaining('balance updates automatically'),
         findsNothing,
       );
-      expect(find.text('Wallet locked'), findsNothing);
       expect(find.textContaining('Self-custody'), findsNothing);
-      final art = find.byType(WelcomeArt);
-      expect(art, findsOneWidget);
+      final screen = t.widget<EntryScreen>(find.byType(EntryScreen));
+      expect(screen.kind, empty ? EntryKind.choice : EntryKind.quiet);
+      expect(find.text('Delete wallet'), findsNothing);
+      expect(find.text('Welcome', skipOffstage: false), findsNothing);
+      expect(find.text('Set up your'), empty ? findsOneWidget : findsNothing);
+      expect(find.text('locked'), empty ? findsNothing : findsOneWidget);
       expect(
-        find.descendant(of: art, matching: find.byType(CustomPaint)),
+        find.text('Your balance and activity are hidden.'),
+        empty ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byKey(ValueKey(empty ? 'coin-drop' : 'silk-wave')),
         findsOneWidget,
       );
+      expect(find.byTooltip('Privacy and support'), findsOneWidget);
       expect(
         find.byWidgetPredicate((w) => w is Image && w.fit == BoxFit.cover),
         findsNothing,
       );
-      final labels = t
-          .widgetList<Text>(find.byType(Text))
-          .map((w) => w.data)
-          .toList();
-      expect(labels, [
-        if (empty) ...[
-          'Create wallet',
-          'Restore wallet',
-        ] else ...[
-          'Unlock wallet',
-          'Delete wallet',
-        ],
-        'Version $appVersion',
-      ]);
       expect(
         calls,
         ['setup', 'stale', 'lost', 'busy', 'interrupted'].contains(state)

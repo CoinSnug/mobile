@@ -1,4 +1,5 @@
-import 'package:coinsnug_btc/coin_art.dart';
+import 'dart:async';
+import 'package:coinsnug_btc/choice_art.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/inlay.dart';
 import 'package:coinsnug_btc/motion.dart';
@@ -12,38 +13,27 @@ void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   for (final empty in [true, false]) {
     testWidgets(
-      'Inlaid logo handoff to a single Nest signature, empty = $empty',
+      'One public launch logo hands off to the selected illustration, empty = $empty',
       (t) async {
         final f = MotionFixture();
-        await f.start(t, empty: empty);
-        // The application preloads both assets before releasing its first frame.
+        final ready = Completer<void>();
+        await f.start(t, empty: empty, launchReady: ready.future);
+        final flying = find.byKey(const ValueKey('launch-wordmark'));
+        f.covered(t);
+        expect(t.widget<Image>(flying).image, wordmark);
         await t.runAsync(() async {
           await Future.wait([
             precacheImage(wordmark, t.binding.rootElement!),
             precacheImage(inlayMark, t.binding.rootElement!),
+            for (final asset
+                in empty ? ChoiceArt.setupAssets : ChoiceArt.lockedAssets)
+              precacheImage(AssetImage(asset), t.binding.rootElement!),
           ]);
         });
-        await t.pump();
-        final flying = find.byKey(const ValueKey('launch-wordmark'));
-        expect(t.widget<Image>(flying).image, wordmark);
-        expect(find.byType(WelcomeArt), findsNothing);
+        ready.complete();
         await t.pumpAndSettle();
+        f.entry(t, empty: empty, progress: 1);
         expect(flying, findsNothing);
-        expect(find.image(wordmark), findsOneWidget);
-        expect(find.image(inlayMark), findsOneWidget);
-        final art = find.byType(WelcomeArt);
-        final letters = find.byKey(const ValueKey('nest-name'));
-        final mark = find.byKey(const ValueKey('nest-emblem'));
-        expect(find.descendant(of: art, matching: letters), findsOneWidget);
-        expect(find.descendant(of: art, matching: mark), findsOneWidget);
-        expect(
-          find.descendant(of: letters, matching: find.image(wordmark)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: mark, matching: find.image(inlayMark)),
-          findsOneWidget,
-        );
         expect(
           find.descendant(
             of: find.byType(AppBar),
@@ -51,23 +41,50 @@ void main() {
           ),
           findsNothing,
         );
-        final raw = find.descendant(of: mark, matching: find.byType(RawImage));
-        expect(t.widget<RawImage>(raw).image?.width, 900);
-        final rect = t.getRect(raw);
-        expect(rect.width, closeTo(rect.height, .01));
-        expect(t.getRect(art).contains(rect.bottomRight), isTrue);
-        expect(t.getRect(art).contains(rect.topLeft), isTrue);
-        expect(t.getRect(art).contains(t.getRect(letters).bottomRight), isTrue);
-        // The 100-unit inlay sits in a 120-unit transparent image. Permit
-        // a shadow in the margin while keeping letters below the enamel.
-        final enamelBottom = rect.center.dy + rect.height * 50 / 120;
-        expect(t.getRect(letters).top, greaterThan(enamelBottom));
-        expect(t.getSize(letters).width, closeTo(151, .01));
-        expect(t.getCenter(letters).dx, closeTo(rect.center.dx, .01));
-        expect(
-          t.widget<Image>(find.image(inlayMark)).excludeFromSemantics,
-          isTrue,
-        );
+        final art = find.byType(ChoiceArt);
+        expect(art, findsOneWidget);
+        final images = find.descendant(of: art, matching: find.byType(Image));
+        expect(images, findsWidgets);
+        if (empty) {
+          final setup = t.widget<ChoiceArt>(art);
+          expect(setup.locked, isFalse);
+          for (final name in ChoiceArt.lockedAssets) {
+            expect(find.image(AssetImage(name)), findsNothing);
+          }
+        } else {
+          final wave = t.widget<ChoiceArt>(art);
+          expect(wave.locked, isTrue);
+          expect(wave.silkWave, isTrue);
+          for (final name in ChoiceArt.setupAssets) {
+            expect(find.image(AssetImage(name)), findsNothing);
+          }
+          final bounds = t.getRect(art);
+          for (final (index, width, x, y) in [
+            (0, 896, 158.0, 403.0),
+            (1, 896, 228.0, 425.0),
+            (2, 120, 291.35, 454.79),
+          ]) {
+            final image = find.descendant(
+              of: art,
+              matching: find.image(AssetImage(ChoiceArt.lockedAssets[index])),
+            );
+            expect(t.widget<Image>(image).excludeFromSemantics, isTrue);
+            final raw = find.descendant(
+              of: image,
+              matching: find.byType(RawImage),
+            );
+            expect(t.widget<RawImage>(raw).image?.width, width);
+            final center = t.getCenter(raw);
+            expect(
+              center.dx,
+              closeTo(bounds.left + bounds.width * x / 393, .1),
+            );
+            expect(
+              center.dy,
+              closeTo(bounds.top + bounds.height * y / 852, .1),
+            );
+          }
+        }
         expect(
           find.text(empty ? 'Create wallet' : 'Unlock wallet').hitTestable(),
           findsOneWidget,

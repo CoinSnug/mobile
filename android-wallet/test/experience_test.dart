@@ -239,9 +239,12 @@ void main() {
                 .onPressed,
             isNotNull,
           );
-          expect(find.text('Incoming'), findsOneWidget);
+          expect(find.text('Received'), findsOneWidget);
+          expect(find.text('Confirmed'), findsOneWidget);
+          expect(find.textContaining('Last checked'), findsWidgets);
           await press('Activity');
-          expect(find.textContaining('Current status unknown'), findsWidgets);
+          expect(find.text('Saved activity'), findsOneWidget);
+          expect(find.textContaining('Last checked'), findsWidgets);
           expectSilent();
           await elapse(6);
           expect(live.events, ['read', 'read', 'read']);
@@ -261,7 +264,9 @@ void main() {
           expect(find.text('0.001 BTC'), findsOneWidget);
           expectSilent();
           expect(find.text('Balance unverified'), findsOneWidget);
-          expect(find.text('Incoming'), findsOneWidget);
+          expect(find.text('Received'), findsOneWidget);
+          expect(find.text('Confirmed'), findsOneWidget);
+          expect(find.textContaining('Last checked'), findsWidgets);
           await elapse(4);
           expect(live.events.length, 2);
           await elapse(1);

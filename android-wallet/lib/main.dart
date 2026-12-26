@@ -12,9 +12,8 @@ import 'wallet.dart';
 import 'finish.dart';
 import 'motion.dart';
 import 'artwork.dart';
-import 'coin_art.dart';
+import 'entry_screen.dart';
 import 'inlay.dart' show inlayMark;
-import 'engraved_actions.dart';
 import 'payment_finish.dart';
 import 'bitcoin_address.dart';
 import 'bitcoin_activity.dart';
@@ -33,8 +32,8 @@ import 'ripple.dart';
 import 'halo.dart';
 import 'halo_setup.dart';
 
-// The landing and Settings labels are checked against pubspec.yaml.
-const String appVersion = '1.0.50';
+// Wallet options, Privacy and Settings show the current app version.
+const String appVersion = '1.0.52';
 // Set only by the private USB test build for pre-publication testing. An ordinary release
 // needs a verified listing. No runtime preference can enable review mode.
 const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
@@ -49,7 +48,7 @@ void main() {
       'ZXing core 3.5.3',
     ], await rootBundle.loadString('assets/ZXing-LICENSE.txt'));
   });
-  // Keep the native wordmark in place until its Flutter counterpart has
+  // Keep the native wordmark in place until the entry artwork has
   // decoded. Storage checks still start on the first framework frame.
   final binding = WidgetsFlutterBinding.ensureInitialized();
   binding.deferFirstFrame();
@@ -61,6 +60,7 @@ void main() {
       await Future.wait([
         precacheImage(wordmark, context),
         precacheImage(inlayMark, context),
+        ...preloadEntry(context),
       ]).timeout(const Duration(milliseconds: 350));
     } catch (_) {
       // An image failure must not block access to the app.
@@ -145,6 +145,22 @@ class _Home extends State<Home>
   late final AnimationController halo;
   HaloExit? departure;
   bool manualPulse = false;
+  // Only retain public lock artwork while rechecking after a seal or
+  // cancelled prompt. Actions require a new result from the vault.
+  bool keepLockDuringCheck = false;
+  bool showWalletOptions = false;
+
+  void startEntryIfReady() {
+    if (!mounted || !launchArtworkReady || returningFromBackground ||
+        page != View.lock || !intro.isDismissed || intro.isAnimating) return;
+    if (reduced || statusFailed) {
+      intro.value = 1;
+    } else if (stored != null && !busy) {
+      // The same launch clock serves cold starts and returns to the Android app.
+      intro.forward();
+    }
+  }
+
 
   void animateHalo() {
     if (!mounted || departure == null) return;
@@ -179,10 +195,12 @@ class _Home extends State<Home>
 
   Future<void> readLaunchMotion() async {
     try {
-      final quiet = await appearance
-          .invokeMethod<bool>('reduceMotion')
-          .timeout(const Duration(milliseconds: 250));
-      if (quiet == true && mounted && page == View.lock) {
+      // This is an independent preference read. Ignore late answers without
+      // scheduling a timeout callback that can outlive the entry route.
+      final elapsed = Stopwatch()..start();
+      final quiet = await appearance.invokeMethod<bool>('reduceMotion');
+      if (quiet == true && elapsed.elapsedMilliseconds < 250 &&
+          mounted && page == View.lock) {
         endHalo();
         intro.value = 1;
         setState(() => options |= 4);
@@ -378,6 +396,7 @@ class _Home extends State<Home>
   }
 
   void remember(AddressHistory h, DateTime when, {Plan? submitted}) {
+    _ackClocks.removeWhere((id, _) => !outbox.items.containsKey(id));
     _initiallyEmpty = false;
     lastBalance = h.balance;
     lastUpdate = when;
@@ -386,7 +405,7 @@ class _Home extends State<Home>
       outbox.items.keys.toSet(),
       pending: outbox.items,
     );
-    restorePendingRows();
+    payments = payments.restorePending(outbox.items);
     if (submitted != null) {
       payments = payments.submitted(
         submitted.txid,
@@ -394,18 +413,34 @@ class _Home extends State<Home>
         submitted.fee,
       );
     }
-    unawaited(saveDisplay());
+    // A submission is shown on acknowledgement, but the durable journal
+    // must be written before the optional display cache.
+    if (submitted == null) unawaited(saveDisplay());
   }
 
-  void restorePendingRows() {
-    // Repair a display snapshot interrupted just after acknowledgement.
-    // A known replaced payment must not be reinserted as another debit.
-    final active = {for (final p in payments.entries) p.txid};
-    for (final e in outbox.items.values) {
-      if (e.accepted && !active.contains(e.id)) {
-        payments = payments.submitted(e.id, e.total, e.fee);
+  // An explicitly approved retry preserves the original attempt date. Time
+  // the new acknowledgement separately and discard these clocks on lock.
+  final _ackClocks = <String, Stopwatch>{};
+
+  // Indexing is a short read-only grace period. Never infer acceptance from
+  // elapsed time or from a missing ID, or suppress a conflicting spend.
+  Set<String> get indexing {
+    if (outbox.items.isEmpty) return const {};
+    final now = DateTime.now();
+    final ids = <String>{};
+    for (final p in payments.entries) {
+      if (!p.acknowledged || p.missing || p.height != null) continue;
+      final start = outbox.items[p.txid]?.firstAttemptAt;
+      final age = _ackClocks[p.txid]?.elapsed ??
+          (start == null ? null : now.difference(start));
+      if (age != null && !age.isNegative && age < const Duration(minutes: 2)) {
+        ids.add(p.txid);
       }
     }
+    if (ids.isNotEmpty && history != null) {
+      ids.removeAll(history!.entries.map((tx) => tx.txid));
+    }
+    return ids;
   }
 
   Future<bool> replaceJournal(
@@ -1109,10 +1144,12 @@ class _Home extends State<Home>
     ]);
   }
 
-  void markChecked() {
-    expired = false;
+  void markChecked([Duration age = Duration.zero]) {
     expiryTimer?.cancel();
-    expiryTimer = Timer(const Duration(seconds: 90), () {
+    final remaining = const Duration(seconds: 90) - age;
+    expired = remaining <= Duration.zero;
+    if (expired) return;
+    expiryTimer = Timer(remaining, () {
       if (!mounted || owner == null) return;
       setState(() {
         expired = true;
@@ -1211,8 +1248,9 @@ class _Home extends State<Home>
   void scheduleRefresh({required bool failed}) {
     refreshTimer?.cancel();
     if (owner == null) return;
-    if (!failed) readFailures = 0;
-    final wait = failed
+    final followUp = failed || indexing.isNotEmpty;
+    if (!followUp) readFailures = 0;
+    final wait = followUp
         ? retryDelay(readFailures++)
         : const Duration(seconds: 30);
     refreshTimer = Timer(wait, () {
@@ -1230,26 +1268,16 @@ class _Home extends State<Home>
       ..addListener(animateHalo);
     if (defaultTargetPlatform == TargetPlatform.android) {
       unawaited(readLaunchMotion());
-      // Do not consume the beginning of Nest behind the native launch image.
-      // The storage probe runs independently of these two artwork decodes.
+      // The storage probe and decoding can complete in either order.
+      // Never infer an empty wallet while waiting for the native vault.
       final ready = widget.launchReady;
-      if (ready == null) {
-        intro.forward();
-      } else {
+      if (ready != null) {
         launchArtworkReady = false;
-        unawaited(
-          ready.then((_) {
-            if (!mounted) return;
-            launchArtworkReady = true;
-            if (intro.isDismissed &&
-                !intro.isAnimating &&
-                page == View.lock &&
-                !returningFromBackground &&
-                !reduced) {
-              intro.forward();
-            }
-          }),
-        );
+        unawaited(ready.then((_) {
+          if (!mounted) return;
+          setState(() => launchArtworkReady = true);
+          startEntryIfReady();
+        }));
       }
     } else {
       intro.value = 1;
@@ -1308,6 +1336,8 @@ class _Home extends State<Home>
   }
 
   void reset({bool coverLaunch = false}) {
+    keepLockDuringCheck = false;
+    showWalletOptions = false;
     ++connectionRequest;
     connected = openingStore = storeFailed = expired = false;
     updateState = '';
@@ -1347,6 +1377,7 @@ class _Home extends State<Home>
     _initiallyEmpty = false;
     lastBalance = null;
     outbox = Outbox.empty;
+    _ackClocks.clear();
     outboxStale = false;
     fundKey = null;
     readyCoins = const [];
@@ -1393,20 +1424,21 @@ class _Home extends State<Home>
   void lock({
     bool manual = false,
     bool idleLock = false,
-    bool returnToWelcome = false,
+    bool returnToSetup = false,
   }) {
     if (!mounted) return;
     final seal = owner != null && (manual || idleLock);
     final animate =
         !returningFromBackground &&
         !reduced &&
-        (seal || returnToWelcome || idleLock);
+        (seal || returnToSetup || (idleLock && stored == false));
     ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
     setState(() {
       // Close the session and remove private state before painting the lock.
       reset();
+      keepLockDuringCheck = seal;
       if (animate) {
-        departure = seal ? HaloExit.seal : HaloExit.welcome;
+        departure = seal ? HaloExit.seal : HaloExit.setup;
         manualPulse = manual && seal;
         halo.duration = seal ? haloLockTime : haloBackTime;
         halo.forward(from: 0);
@@ -1450,14 +1482,10 @@ class _Home extends State<Home>
       return;
     }
     if (returningFromBackground) {
-      // Consume the return once, even if Android and Flutter both report it.
-      // If preloading is still running, its completion starts the same clock.
+      // Consume this return once. A fresh vault result selects either
+      // Coin Drop or Silk Wave, with the same timing as a cold start.
       returningFromBackground = false;
-      if (!reduced && page == View.lock && owner == null && auth == null) {
-        if (launchArtworkReady) intro.forward(from: 0);
-      } else {
-        intro.value = 1;
-      }
+      startEntryIfReady();
     }
     if (page == View.lock && !busy && stored == null) status();
   }
@@ -1505,12 +1533,15 @@ class _Home extends State<Home>
     } catch (_) {
       // An unreadable record must never be treated as an empty wallet.
     } finally {
-      if (valid(id))
+      if (valid(id)) {
         setState(() {
           busy = false;
           statusFailed = stored == null;
           if (statusFailed) message = '';
+          if (stored == false || statusFailed) keepLockDuringCheck = false;
         });
+        startEntryIfReady();
+      }
     }
   }
 
@@ -1644,7 +1675,7 @@ class _Home extends State<Home>
       hidden = (options & 1) != 0;
       await readLastBalance(result, id);
       guard(id);
-      restorePendingRows();
+      payments = payments.restorePending(outbox.items);
       // Both Create and Restore save a wallet. Only the generated backup
       // passes through the three-word challenge, and local data takes priority.
       _initiallyEmpty =
@@ -1665,7 +1696,10 @@ class _Home extends State<Home>
       touch();
     } catch (error) {
       if (valid(id)) {
+        // A cancelled unlock returns to the settled lock screen. It is
+        // not a foreground transition and must not replay the entrance.
         reset();
+        keepLockDuringCheck = !save;
         message = error is _PasscodeNeeded
             ? 'Set up an Android screen lock before saving or opening a wallet.'
             : 'Wallet closed. Check authentication and storage.';
@@ -1717,7 +1751,7 @@ class _Home extends State<Home>
     }
   }
 
-  void go(View next, {String? retryOriginal}) {
+  void go(View next, {String? retryOriginal, bool walletOptions = false}) {
     if (busy || next == page || departure != null) return;
     if (next == View.send && !onlineAllowed) return;
     firstVisit = false;
@@ -1777,6 +1811,7 @@ class _Home extends State<Home>
       walletPull = null;
       sheets.clear();
       page = next;
+      showWalletOptions = next == View.privacy && walletOptions;
       message = '';
       plan = null;
       touch();
@@ -1846,7 +1881,7 @@ class _Home extends State<Home>
     }
     if (page != View.lock || busy)
       lock(
-        returnToWelcome: const {
+        returnToSetup: const {
           View.notice,
           View.backup,
           View.verify,
@@ -2040,6 +2075,7 @@ class _Home extends State<Home>
     });
     Uint8List? bytes;
     var submissionStarted = false;
+    var acknowledged = false;
     final retry = retryId;
     outcomeId = retry;
     try {
@@ -2056,6 +2092,7 @@ class _Home extends State<Home>
       fresh();
       final h = await client.sync(owner!);
       final observed = DateTime.now();
+      final preflightAge = Stopwatch()..start();
       fresh();
       if (h.address.text != owner) throw StateError('Changed');
       final snapshot = outbox.reconcile(h);
@@ -2098,6 +2135,21 @@ class _Home extends State<Home>
       }
       guard(id);
       final accepted = outbox.acknowledge(p.txid);
+      // The provider returned the exact signed TXID. Keep the last verified
+      // outputs and their original expiry, with the dispatch inputs held.
+      // Show the debit now. No new action is permitted during the commit.
+      setState(() {
+        history = h;
+        checked = observed;
+        markChecked(preflightAge.elapsed);
+        _ackClocks[p.txid] = Stopwatch()..start();
+        remember(h, observed, submitted: p);
+        justSubmitted = p.txid;
+        acknowledged = true;
+        outcomeVisit++;
+        page = View.home;
+        approving = null;
+      });
       try {
         await persist(accepted, id);
       } catch (_) {
@@ -2108,10 +2160,7 @@ class _Home extends State<Home>
         message = 'Payment submitted. Reopen the wallet to refresh its status.';
       }
       guard(id);
-      // Publish the acknowledged payment with its final preflight balance,
-      // before waiting for either explorer to index the transaction.
-      remember(h, observed, submitted: p);
-      justSubmitted = p.txid;
+      unawaited(saveDisplay());
       feedback(SnugCue.success);
       ScaffoldMessenger.of(context).removeCurrentSnackBar();
     } catch (_) {
@@ -2130,10 +2179,10 @@ class _Home extends State<Home>
         setState(() {
           busy = false;
           approving = null;
-          outcomeVisit++;
+          if (!acknowledged) outcomeVisit++;
           page = View.home;
           retryId = null;
-          history = null;
+          if (!acknowledged || outboxStale) history = null;
           amount.clear();
           rate.clear();
           to.clear();
@@ -2910,133 +2959,46 @@ class _Home extends State<Home>
       ),
     ),
   );
-  List<Widget> landing(BoxConstraints viewport) {
-    const actionGap = SizedBox(height: 11.5);
-    final locked = stored == true;
-    final waiting = busy || (stored == null && !statusFailed);
-    final motion = reduced ? Duration.zero : const Duration(milliseconds: 200);
-    // Reserve space for both actions and the version before sizing the art.
-    // In short windows the page remains scrollable, even with larger type.
-    final typeGrowth = (MediaQuery.textScalerOf(context).scale(17) - 17).clamp(
-      0.0,
-      34.0,
+  // This is the existing, single public route. Neither a wallet snapshot
+  // nor a modal route survives a reset, even during an interrupted animation.
+  Widget entryScreen() {
+    if (stored == null && !keepLockDuringCheck && departure != HaloExit.setup) {
+      return const EntryCheck();
+    }
+    void setup(bool restore) {
+      if (busy || stored != false || page != View.lock) return;
+      restoring = restore;
+      consent = false;
+      go(View.notice);
+    }
+    final source = stored == false ||
+            (stored == null && departure == HaloExit.setup)
+        ? EntryKind.choice
+        : EntryKind.quiet;
+    final ready = !busy && stored != null;
+    return EntryScreen(
+      key: ValueKey('entry-${source.name}'),
+      kind: source,
+      animation: departure != null ? halo : intro,
+      departing: departure,
+      message: message.isEmpty ? null : WalletNotice(message),
+      onPrivacy: ready ? () => go(View.privacy) : null,
+      onOptions: ready && stored == true
+          ? () => go(View.privacy, walletOptions: true) : null,
+      onUnlock: ready && stored == true ? () => open() : null,
+      onCreate: ready && stored == false ? () => setup(false) : null,
+      onRestore: ready && stored == false ? () => setup(true) : null,
     );
-    // The same two actions and version fit both the welcome and locked states.
-    const controlsHeight = 180.0;
-    final available = (viewport.maxHeight - controlsHeight - typeGrowth * 4).clamp(
-      130.0,
-      620.0,
-    );
-    final height = (viewport.maxWidth / WelcomeArt.aspectRatio).clamp(
-      130.0,
-      available,
-    );
-    final safe = MediaQuery.paddingOf(context);
-    final toolbar =
-        Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight;
-    final origin = Offset(
-      (safe.right - safe.left) / 2,
-      MediaQuery.sizeOf(context).height / 2 - safe.top - toolbar,
-    );
-    return [
-      SizedBox(
-        height: height,
-        child: HaloLanding(
-          clock: halo,
-          exit: departure,
-          intro: intro,
-          origin: origin,
-        ),
-      ),
-      HaloActions(
-        clock: halo,
-        exit: departure,
-        child: LaunchCard(
-          clock: intro,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: viewport.maxWidth < 360 ? 24 : 38,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: 444,
-                  minHeight: 120.5,
-                ),
-                child: motionSize(
-                  alignment: Alignment.topCenter,
-                  duration: motion,
-                  curve: Curves.easeOutCubic,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (waiting)
-                        const SizedBox(
-                          height: 120.5,
-                          child: Center(
-                            child: SnugLoader(
-                              size: 36,
-                              label: 'Checking wallet',
-                            ),
-                          ),
-                        )
-                      else if (locked) ...[
-                        EngravedActionButton(
-                          kind: EngravedAction.unlock,
-                          onPressed: busy ? null : () => open(),
-                        ),
-                        actionGap,
-                        EngravedActionButton(
-                          kind: EngravedAction.delete,
-                          onPressed: busy ? null : beginRemoval,
-                        ),
-                      ] else if (stored == false) ...[
-                        EngravedActionButton(
-                          kind: EngravedAction.create,
-                          onPressed: busy
-                              ? null
-                              : () {
-                                  restoring = false;
-                                  consent = false;
-                                  go(View.notice);
-                                },
-                        ),
-                        actionGap,
-                        EngravedActionButton(
-                          kind: EngravedAction.restore,
-                          onPressed: busy
-                              ? null
-                              : () {
-                                  restoring = true;
-                                  consent = false;
-                                  go(View.notice);
-                                },
-                        ),
-                      ] else ...[
-                        title(
-                          needsPasscode
-                              ? 'Set up a screen lock'
-                              : 'Wallet unavailable',
-                        ),
-                        Text(
-                          needsPasscode
-                              ? 'Add a screen lock in Android settings, then try again.'
-                              : 'Check your Android screen lock and try again. Keep your app data. If you removed your screen lock, restore from your 24 words on a separate trusted device.',
-                        ),
-
-                        button('Try again', status),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ];
   }
+
+  List<Widget> storageError() => [
+    const SizedBox(height: 40),
+    title(needsPasscode ? 'Set up a screen lock' : 'Wallet unavailable'),
+    Text(needsPasscode
+        ? 'Add a screen lock in Android settings, then try again.'
+        : 'Check your Android screen lock and try again. Keep your app data. If you removed your screen lock, restore from your 24 words on a separate trusted device.'),
+    button('Try again', status),
+  ];
 
   List<Widget> setupIntro() => [
     HaloIntro(restoring: restoring),
@@ -3456,9 +3418,10 @@ class _Home extends State<Home>
 
   bool canReviewOriginal(String id) {
     final h = history;
-    if (hidden || !onlineAllowed || snapshotStale ||
+    if (busy || hidden || !onlineAllowed || snapshotStale ||
         h == null ||
         refreshing ||
+        indexing.contains(id) ||
         outboxStale ||
         !outbox.items.containsKey(id) ||
         h.entries.any((e) => e.txid == id))
@@ -3479,15 +3442,22 @@ class _Home extends State<Home>
     final uncertain = outbox.items.keys.where((id) => !known.contains(id));
     final block = MaterialLocalizations.of(context).formatDecimal(payments.tip);
 
-    final count = payments.entries
-        .where((p) => p.height == null && p.delta < 0 && !p.missing)
-        .length;
     final cached = snapshotStale &&
         (lastUpdate != null || payments.tip > 0 || payments.entries.isNotEmpty);
+    final count = payments.entries
+        .where((p) => p.height == null && p.delta < 0 && !p.missing &&
+            (!cached || p.acknowledged))
+        .length;
     final hasBlock = payments.tip > 0;
     final prefix = hasBlock ? 'Block $block · ' : '';
     final status = hidden
         ? 'Balance hidden'
+        : cached && count > 0 && uncertain.isEmpty
+        ? (count > 1
+              ? '$count pending · Last known balance'
+              : 'Send pending · Last known balance')
+        : cached && checked == null && readFailures == 0 && lastUpdate != null
+        ? 'Last known balance'
         : cached
         ? 'Balance unverified'
         : uncertain.isNotEmpty
@@ -3634,7 +3604,11 @@ class _Home extends State<Home>
           const Text('History incomplete. Spending paused.'),
       ],
       if (!hidden && outbox.items.isNotEmpty)
-        PendingNotice(outbox: outbox, history: snapshotStale ? null : history),
+        PendingNotice(
+          outbox: outbox,
+          history: snapshotStale ? null : history,
+          indexing: indexing,
+        ),
     ];
   }
 
@@ -3857,20 +3831,43 @@ class _Home extends State<Home>
     );
   }
 
+  void offlineFromEntry() {
+    if (owner != null || stored != true || busy || page != View.privacy) return;
+    go(View.lock);
+    if (page == View.lock) unawaited(open(offline: true));
+  }
+
+  List<Widget> walletOptionsPage() => [
+    title('Wallet options'),
+    card([
+      const Text('View your wallet without connecting. Sending stays off until you lock and unlock normally.'),
+      button('Unlock offline', offlineFromEntry),
+    ]),
+    const SizedBox(height: 14),
+    card([
+      button('Privacy and support', () => setState(() => showWalletOptions = false)),
+      primary('Delete wallet', Icons.delete_forever_outlined, () {
+        if (busy || owner != null || stored != true || page != View.privacy) return;
+        go(View.lock);
+        if (page == View.lock) unawaited(beginRemoval());
+      }, red: true),
+    ]),
+    const SizedBox(height: 24),
+    const Text('Version $appVersion', textAlign: TextAlign.center),
+  ];
+
   List<Widget> privacy() => [
     title('Privacy and support'),
     if (owner == null && stored == true) ...[
       card([
         const Text('View this wallet without checking for updates or sharing your Bitcoin address. Sending stays off until you lock and unlock normally.'),
-        button('Unlock offline', () {
-          go(View.lock);
-          if (page == View.lock) unawaited(open(offline: true));
-        }),
+        button('Unlock offline', offlineFromEntry),
       ]),
       const SizedBox(height: 16),
     ],
     card([
       const Text(publisher, style: Snug.action),
+      const Text('Version $appVersion'),
       if (email.isNotEmpty) ...[
         const SizedBox(height: 4),
         SelectableText(
@@ -3939,7 +3936,7 @@ class _Home extends State<Home>
   ];
 
   List<Widget> content(BoxConstraints viewport) {
-    if (page == View.lock) return landing(viewport);
+    if (page == View.lock) return storageError();
     if (busy && page == View.home) return dashboard();
     if (busy) {
       final label = switch (page) {
@@ -3963,7 +3960,7 @@ class _Home extends State<Home>
     }
     switch (page) {
       case View.lock:
-        return landing(viewport);
+        return storageError();
       case View.notice:
         return setupIntro();
       case View.settings:
@@ -3981,7 +3978,8 @@ class _Home extends State<Home>
       case View.backupError:
         return verificationResult();
       case View.privacy:
-        return privacy();
+        return showWalletOptions && owner == null && stored == true
+            ? walletOptionsPage() : privacy();
       case View.remove:
         return removePage();
       case View.finalDelete:
@@ -4410,8 +4408,13 @@ class _Home extends State<Home>
       },
       child: LaunchFrame(
         clock: intro,
+        silkWave: page == View.lock && stored == true && departure == null,
+        checking: page == View.lock && stored == null && busy &&
+            !keepLockDuringCheck && departure == null &&
+            !returningFromBackground && launchArtworkReady,
         unlocking: openingWallet && page == View.lock,
         child: IgnorePointer(
+          key: departure == null ? null : ValueKey(departure == HaloExit.seal ? 'halo-lock' : 'halo-return'),
           ignoring: departure != null,
           child: ExcludeFocus(
             excluding: departure != null,
@@ -4425,7 +4428,10 @@ class _Home extends State<Home>
     ),
   );
 
-  Widget buildScaffold() => Scaffold(
+  Widget buildScaffold() => page == View.lock && !statusFailed
+      ? entryScreen() : walletScaffold();
+
+  Widget walletScaffold() => Scaffold(
     bottomNavigationBar:
         [View.home, View.activity, View.settings].contains(page)
         ? Settle(
@@ -4583,7 +4589,7 @@ class _Home extends State<Home>
               ),
             ),
       actions: [
-        if (page == View.lock && !busy && (stored != null || statusFailed))
+        if (page == View.lock && !busy && statusFailed)
           FadeTransition(
             opacity: intro.drive(CurveTween(curve: Pace.shield)),
             child: IconButton(

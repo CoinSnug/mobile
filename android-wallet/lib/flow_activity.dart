@@ -436,20 +436,20 @@ class BitcoinResultsState extends State<BitcoinResults>
       margin: EdgeInsets.fromLTRB(margin, 8, margin, 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xfffff3db),
+        color: const Color(0xffedf4fb),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Saved activity · Current status unknown',
-            style: _strong.copyWith(fontSize: 14, color: _amber),
+            'Saved activity',
+            style: _strong.copyWith(fontSize: 14, color: Snug.navy),
           ),
           const SizedBox(height: 3),
           Text(
             lastCheckText(widget.verifiedAt, history.tip),
-            style: _caption.copyWith(color: _amber),
+            style: _caption.copyWith(color: Snug.muted),
           ),
         ],
       ),
@@ -947,6 +947,7 @@ class BitcoinResultsState extends State<BitcoinResults>
   }
 
   bool _canReview(String id) {
+    if (_stale) return false;
     final row = _payment;
     return row != null &&
         row.txid == id &&

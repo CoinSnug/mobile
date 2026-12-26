@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:coinsnug_btc/coin_art.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +21,14 @@ enum _Case {
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   final cover = find.byKey(const ValueKey('unlock-cover'));
-  final art = find.byType(WelcomeArt, skipOffstage: false);
+  final art = find.byWidgetPredicate(
+    (w) => const [
+      ValueKey('entry-welcome'),
+      ValueKey('entry-quiet'),
+      ValueKey('entry-choice'),
+    ].contains(w.key),
+    skipOffstage: false,
+  );
   final unlock = find.text('Unlock wallet');
   final dashboard = find.text('Send');
 
@@ -83,6 +89,10 @@ void main() {
         expect(art, findsNothing);
         expect(unlock, findsNothing);
         expect(find.text('Delete wallet'), findsNothing);
+        expect(find.text('Wallet options'), findsNothing);
+        for (final key in ['tuck', 'silk-wave', 'coin-drop']) {
+          expect(find.byKey(ValueKey(key), skipOffstage: false), findsNothing);
+        }
         expect(dashboard, findsNothing);
         expect(app.service.events, isEmpty);
       }
@@ -168,7 +178,11 @@ void main() {
       }
       expect(cover, findsNothing);
       expect(art, findsOneWidget);
-      expect(unlock.hitTestable(), findsOneWidget);
+      expect(
+        unlock.hitTestable(),
+        findsOneWidget,
+        reason: 'Retry action should remain visible at ${t.getRect(unlock)}',
+      );
       expect(dashboard, findsNothing);
       expect(app.service.events, isEmpty);
       await t.pumpWidget(const SizedBox.shrink());

@@ -1,7 +1,7 @@
 name: coinsnug_btc
 description: CoinSnug Bitcoin wallet for Android
 publish_to: none
-version: 1.0.50+53
+version: 1.0.52+55
 environment:
   sdk: '>=3.14.4 <4.0.0'
   flutter: '>=3.50.4'
@@ -16,6 +16,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/entry/
     - assets/logo-primary.png
     - assets/OFL.txt
     - assets/ZXing-LICENSE.txt

@@ -1,15 +1,15 @@
 # CoinSnug for Android and iPhone
 
-CoinSnug is a self-custody Bitcoin wallet. This repository contains the Android 12.5.4 source for the [Direct APK preview](https://coinsnug.com/download/android/) and the previous iPhone 12.5.3 source. See the [changelog](CHANGELOG.md) for platform-specific changes.
+CoinSnug is a self-custody Bitcoin wallet. Both mobile projects are at **12.5.6**. The [changelog](CHANGELOG.md) covers the new lock screen, pending payments and saved confirmations.
 
-> **Preview for review only.** Both apps target Bitcoin mainnet. Use an empty test wallet. Keep real recovery words and funds out of review builds. An independent security review is pending.
+> **Source review.** Both apps target Bitcoin mainnet. Use an empty test wallet. Keep real recovery words and funds out of review builds. An independent security review is pending.
 
 | Platform | Project | App version | Native code | Minimum OS |
 | --- | --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.5.4](android-wallet/REVIEW.md) | 1.0.50 (53) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.5.3](ios-wallet/REVIEW.md) | 1.0.49 (52) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.5.6](android-wallet/REVIEW.md) | 1.0.52 (55) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.5.6](ios-wallet/REVIEW.md) | 1.0.52 (55) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
-The [Android release record](SNAPSHOT.md#android-direct-apk) gives the website APK’s SHA-256, signing certificate fingerprint and verification limits. Follow the [file and signature checks](BUILDING.md#verify-the-direct-apk) before installing. Git contains the source and checksum only.
+**Checking the Android download?** The [Direct APK release record](SNAPSHOT.md#android-direct-apk) and [signature checks](BUILDING.md#verify-the-direct-apk) apply to version **1.0.50 (53)**. Use the [12.5.4 source at its original commit](https://github.com/CoinSnug/mobile/tree/f7826aaec8308c7a6f6d9b3e1fa2b236e08557be/android-wallet/). This 12.5.6 update publishes source only.
 
 ## Start with the source
 
@@ -17,6 +17,7 @@ Both app directories contain a complete Flutter project. Keep their separate loc
 
 | What to inspect | Where to start in each project |
 | --- | --- |
+| Wallet setup and locking | `lib/entry_screen.dart`, `lib/choice_art.dart` and `lib/main.dart` |
 | Recovery and transaction handling | `lib/wallet.dart` and `lib/bitcoin_address.dart` |
 | Network requests | `lib/live.dart`, `lib/bitcoin_reader.dart` and `lib/bitcoin_probe.dart` |
 | Payment state | `lib/payment_log.dart` and `lib/pending_sends.dart` |

@@ -9,11 +9,11 @@ import 'motion.dart' show Pace;
 
 part 'halo_art.dart';
 
-enum HaloExit { seal, welcome }
+enum HaloExit { seal, setup }
 
 enum HaloStage { creating, restoring, saving }
 
-const haloLockTime = Duration(milliseconds: 1240);
+const haloLockTime = Duration(milliseconds: 900);
 const haloBackTime = Duration(milliseconds: 620);
 const haloCreateTime = Duration(milliseconds: 1050);
 const haloApprovalTime = Duration(milliseconds: 600);

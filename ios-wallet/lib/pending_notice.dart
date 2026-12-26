@@ -12,11 +12,13 @@ class PendingNotice extends StatelessWidget {
     super.key,
     required this.outbox,
     required this.history,
+    this.indexing = const {},
     this.now,
   });
 
   final Outbox outbox;
   final AddressHistory? history;
+  final Set<String> indexing;
   final DateTime? now;
 
   String _age(PendingSend payment, DateTime instant) {
@@ -45,13 +47,20 @@ class PendingNotice extends StatelessWidget {
         for (final tx in current.entries)
           if (tx.height == null) tx.txid,
     };
-    final unseen = complete && rows.any((row) => !found.contains(row.id));
+    final unaccounted = rows.where((row) => !found.contains(row.id));
+    final propagating =
+        unaccounted.isNotEmpty &&
+        unaccounted.every((row) => indexing.contains(row.id));
+    final unseen = complete && unaccounted.isNotEmpty && !propagating;
     final waiting = rows.any((row) {
+      if (indexing.contains(row.id)) return false;
       final start = row.firstAttemptAt;
       return start != null && instant.difference(start).inDays >= 1;
     });
-    final caution = !complete || unseen || waiting;
-    final title = !complete
+    final caution = (!complete && !propagating) || unseen || waiting;
+    final title = propagating && !waiting
+        ? (rows.length == 1 ? 'Payment pending' : 'Payments pending')
+        : !complete
         ? 'Waiting for a network check'
         : unseen
         ? 'Payment status uncertain'
@@ -102,7 +111,12 @@ class PendingNotice extends StatelessWidget {
                     style: const TextStyle(color: Snug.muted, fontSize: 14),
                   ),
                 ),
-            if (!complete || unseen) ...[
+            if (propagating) ...[
+              const Text(
+                'Submitted. Waiting for the network to show the payment.',
+              ),
+              const SizedBox(height: 8),
+            ] else if (!complete || unseen) ...[
               const Text('A missing transaction may still confirm.'),
               const SizedBox(height: 8),
             ],

@@ -1,17 +1,14 @@
 import 'dart:async';
-import 'package:coinsnug_btc/coin_art.dart';
-import 'package:coinsnug_btc/inlay.dart' show inlayMark;
+
+import 'package:coinsnug_btc/choice_art.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'motion122_test.dart' show MotionFixture;
 
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
-  final logo = find.byKey(const ValueKey('launch-wordmark'));
-  final mark = find.byKey(const ValueKey('nest-emblem'));
-  final name = find.byKey(const ValueKey('nest-name'));
-  final ribbon = find.byKey(const ValueKey('nest-ribbon'));
-
+  final unlock = find.text('Unlock wallet');
   testWidgets(
     'Cold launch waits for artwork while checking storage independently',
     (t) async {
@@ -20,136 +17,126 @@ void main() {
       await f.start(t, launchReady: ready.future);
       await t.pump(const Duration(milliseconds: 350));
       expect(f.calls, ['checkStorage', 'statusBTC']);
-      expect(t.getCenter(logo), const Offset(196.5, 426));
+      f.covered(t);
       ready.complete();
       await t.pump();
       await t.pump();
-      await t.pump(const Duration(milliseconds: 120));
-      expect(logo, findsOneWidget);
-      expect(mark, findsNothing);
-      await t.pump(const Duration(milliseconds: 1));
-      expect(logo, findsNothing);
-      expect(t.getCenter(mark).dx, closeTo(121.8, .05));
-      expect(t.getCenter(mark).dy, closeTo(426, .01));
-      expect(t.getCenter(name).dx, closeTo(219.15, .03));
-      await t.pump(const Duration(milliseconds: 1429));
-      expect(t.getCenter(name).dy, closeTo(401, .01));
-      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+      f.entry(t, progress: 0);
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: .5);
+      expect(unlock.hitTestable(), findsNothing);
+      await t.pump(const Duration(milliseconds: 850));
+      f.entry(t, progress: 1);
+      expect(unlock.hitTestable(), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
     },
     variant: android,
   );
 
-  testWidgets('Nest positions, ribbon reveal and interaction match option B', (
-    t,
-  ) async {
-    await MotionFixture().start(t, empty: true);
-    var previous = 0;
+  testWidgets('Coin Drop gates both setup actions at 1170 ms', (t) async {
+    final f = MotionFixture();
+    await f.start(t, empty: true);
+    await t.pump();
+    int previous = 0;
     for (final ms in [
+      0,
       250,
       500,
       750,
       1000,
       1040,
       1169,
-      1171,
+      1170,
       1250,
       1300,
       1550,
+      1700,
     ]) {
       await t.pump(Duration(milliseconds: ms - previous));
       previous = ms;
-      expect(logo, findsNothing);
-      expect(mark, findsOneWidget);
-      expect(name, findsOneWidget);
-      final u = ((ms - 370) / 930).clamp(0.0, 1.0);
-      final paper = t.widget<DecoratedBox>(ribbon).decoration as BoxDecoration;
-      final opacity = paper.gradient?.colors.first.a ?? 0;
-      expect(1 - opacity, closeTo(u * u * (3 - 2 * u), .0001));
-      if (ms >= 1000) {
-        expect(t.getCenter(mark).dx, closeTo(196.5, .001));
-        expect(t.getCenter(mark).dy, closeTo(269, .001));
-        expect(t.getSize(mark), const Size.square(227));
+      f.entry(t, empty: true, progress: ms / 1700);
+      for (final label in ['Create wallet', 'Restore wallet']) {
+        expect(
+          find.text(label).hitTestable(),
+          ms < 1170 ? findsNothing : findsOneWidget,
+        );
       }
-      if (ms >= 1040) {
-        expect(t.getCenter(name).dx, closeTo(196.5, .001));
-        expect(t.getCenter(name).dy, closeTo(401, .001));
-        expect(t.getSize(name).width, closeTo(151, .001));
-      }
-      expect(
-        find.text('Create wallet').hitTestable(),
-        ms < 1170 ? findsNothing : findsOneWidget,
-      );
+      expect(unlock, findsNothing);
+      expect(find.text('Wallet options'), findsNothing);
     }
-    expect(find.bySemanticsLabel('CoinSnug'), findsOneWidget);
+    expect(f.calls, ['checkStorage', 'statusBTC']);
+    expect(f.service.events, isEmpty);
     await t.pumpWidget(const SizedBox.shrink());
   }, variant: android);
 
   for (final hz in [60, 120]) {
-    testWidgets('Nest paint continuity at $hz Hz, including 40% of launch', (
-      t,
-    ) async {
-      await MotionFixture().start(t);
-      final texture = find.image(inlayMark, skipOffstage: false);
-      final initial = t.element(texture);
-      final step = (1000000 / hz).round();
-      Rect? last;
-      Offset? previousStep;
-      double? previousGrowth;
-      for (var us = step; us <= 1080000; us += step) {
-        await t.pump(Duration(microseconds: step));
-        // Never mount a replacement emblem or relayout the logo on a tick.
-        expect(t.element(texture), same(initial));
-        if (us <= 120000) continue;
-        expect(t.getSize(mark), const Size.square(227));
-        expect(t.getSize(name).width, closeTo(151, .001));
-        final current = t.getRect(mark);
-        expect(current.width, closeTo(current.height, .0001));
-        if (last != null) {
-          final delta = current.center - last.center;
-          final growth = current.width - last.width;
-          expect(growth, greaterThanOrEqualTo(-.0001));
-          expect(delta.dy, lessThanOrEqualTo(.0001));
-          if (previousStep != null) {
-            // Bound the change in velocity on successive vsyncs. This also
-            // catches a one-frame stall followed by a catch-up jump.
-            final factor = (60 / hz) * (60 / hz);
-            expect((delta - previousStep).distance, lessThan(.60 * factor));
-            expect((growth - previousGrowth!).abs(), lessThan(.63 * factor));
+    testWidgets(
+      'Silk Wave uses a single continuous clock and illustration at $hz Hz',
+      (t) async {
+        final f = MotionFixture();
+        await f.start(t);
+        await t.pump();
+        final wave = find.byKey(
+          const ValueKey('silk-wave'),
+          skipOffstage: false,
+        );
+        final initial = t.element(wave);
+        final size = t.getSize(wave);
+        final step = (1000000 / hz).round();
+        Offset? last;
+        for (var us = step; us <= 1700000; us += step) {
+          await t.pump(Duration(microseconds: step));
+          f.entry(t, progress: us / 1700000);
+          expect(t.element(wave), same(initial));
+          expect(t.getSize(wave), size);
+          // The patterned card on the wave glides from the left edge to
+          // the locked position without a discrete jump at either refresh rate.
+          if (us >= 330000 && us <= 1140000) {
+            final back = find.descendant(
+              of: wave,
+              matching: find.image(AssetImage(ChoiceArt.lockedAssets.first)),
+            );
+            final point = t.getCenter(back);
+            if (last != null) {
+              final distance = (point - last).distance;
+              expect(distance, lessThan(8 * 60 / hz));
+              if (us <= 940000) expect(point.dx, greaterThan(last.dx));
+            }
+            last = point;
           }
-          if (us >= 520000 && us <= 720000) {
-            expect(delta.distance, greaterThan(3.7 * 60 / hz));
-            expect(growth, greaterThan(5 * 60 / hz));
-          }
-          previousStep = delta;
-          previousGrowth = growth;
         }
-        last = current;
-      }
-      await t.pumpAndSettle();
-      expect(t.getCenter(mark), const Offset(196.5, 269));
-      await t.pumpWidget(const SizedBox.shrink());
-    }, variant: android);
+        await t.pumpAndSettle();
+        f.entry(t, progress: 1);
+        final quiet = t.getCenter(find.byKey(const ValueKey('button-quiet')));
+        expect(quiet.dx, closeTo(196.5, .1));
+        expect(t.getCenter(unlock).dx, closeTo(quiet.dx, .1));
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: android,
+    );
   }
 
   testWidgets('A quick switcher return waits for cold-launch assets once', (
     t,
   ) async {
     final ready = Completer<void>();
-    await MotionFixture().start(t, launchReady: ready.future);
+    final f = MotionFixture();
+    await f.start(t, launchReady: ready.future);
     final change = t.binding.handleAppLifecycleStateChanged;
     change(AppLifecycleState.inactive);
     change(AppLifecycleState.resumed);
     await t.pump();
     await t.pump(const Duration(milliseconds: 200));
-    expect(logo, findsOneWidget);
+    f.covered(t);
     ready.complete();
     await t.pump();
     await t.pump();
-    await t.pump(const Duration(milliseconds: 620));
-    expect(t.getCenter(mark).dy, inExclusiveRange(269.0, 426.0));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(unlock.hitTestable(), findsNothing);
+    expect(find.byKey(const ValueKey('entry-quiet')), findsOneWidget);
     await t.pumpAndSettle();
-    expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+    expect(unlock.hitTestable(), findsOneWidget);
+    expect(f.calls.where((c) => c == 'statusBTC'), hasLength(2));
     await t.pumpWidget(const SizedBox.shrink());
   }, variant: android);
 
@@ -157,12 +144,9 @@ void main() {
     testWidgets(
       'Late artwork respects background state and reduced motion ($quiet)',
       (t) async {
+        final f = MotionFixture();
         final ready = Completer<void>();
-        await MotionFixture().start(
-          t,
-          savedQuiet: quiet,
-          launchReady: ready.future,
-        );
+        await f.start(t, savedQuiet: quiet, launchReady: ready.future);
         if (!quiet) {
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
           await t.pump();
@@ -171,26 +155,26 @@ void main() {
         await t.pump();
         await t.pump(const Duration(seconds: 2));
         if (!quiet) {
-          expect(logo, findsOneWidget);
+          f.covered(t);
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
           await t.pump();
-          expect(logo, findsOneWidget);
+          expect(unlock.hitTestable(), findsNothing);
           await t.pumpAndSettle();
         }
-        expect(logo, findsNothing);
-        expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
-        expect(t.getSize(name).width, closeTo(151, .001));
+        expect(find.byKey(const ValueKey('entry-quiet')), findsOneWidget);
+        expect(unlock.hitTestable(), findsOneWidget);
+        expect(f.cues, isEmpty);
         await t.pumpWidget(const SizedBox.shrink());
       },
       variant: android,
     );
   }
-
   for (final w in [320.0, 430.0]) {
     testWidgets(
-      'Nest scales uniformly on a $w point screen at double text size',
+      'The fingerprint control remains centred and operable at $w points with double text',
       (t) async {
-        await MotionFixture().start(t);
+        final f = MotionFixture();
+        await f.start(t);
         final small = w == 320;
         final padding = FakeViewPadding(
           top: small ? 40 : 118,
@@ -203,23 +187,24 @@ void main() {
         t.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
         await t.pumpAndSettle();
-        final art = t.getRect(find.byType(WelcomeArt));
-        final emblem = t.getRect(mark);
-        final type = t.getRect(name);
-        expect(emblem.center.dx, closeTo(w / 2, .01));
-        expect(emblem.width, closeTo(emblem.height, .01));
-        expect(
-          emblem.center.dy,
-          closeTo(art.top + art.height * 146 / 480.1506024, .01),
-        );
-        expect(
-          type.center.dy,
-          closeTo(art.top + art.height * 278 / 480.1506024, .01),
-        );
-        expect(emblem.width / type.width, closeTo(227 / 151, .001));
-        expect(emblem.top, greaterThan(art.top));
-        expect(type.bottom, lessThan(art.bottom));
-        expect(find.bySemanticsLabel('CoinSnug'), findsOneWidget);
+        f.entry(t, progress: 1);
+        expect(t.takeException(), isNull);
+        for (final label in [unlock, find.text('Wallet options')]) {
+          await t.ensureVisible(label);
+          await t.pumpAndSettle();
+          expect(label.hitTestable(), findsOneWidget);
+          final rect = t.getRect(label);
+          final control = t.getCenter(
+            find.byKey(
+              ValueKey(label == unlock ? 'button-quiet' : 'button-options'),
+            ),
+          );
+          expect(control.dx, closeTo(w / 2, .1));
+          if (label == unlock) expect(rect.center.dx, closeTo(control.dx, .1));
+          expect(rect.left, greaterThan(0));
+          expect(rect.right, lessThan(w));
+        }
+        expect(find.text('Delete wallet'), findsNothing);
         await t.pumpWidget(const SizedBox.shrink());
       },
       variant: android,

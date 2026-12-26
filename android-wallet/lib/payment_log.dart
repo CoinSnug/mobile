@@ -8,6 +8,9 @@ class Payment {
   final int delta, fee;
   final int? height, timestamp;
   final bool coinbase, missing;
+  // In-memory only. The encrypted send journal, never a cached flag, is
+  // authoritative for a pending local debit when there is no live read.
+  final bool acknowledged;
   const Payment(
     this.txid,
     this.delta,
@@ -16,7 +19,15 @@ class Payment {
     this.timestamp,
     this.coinbase, [
     this.missing = false,
-  ]);
+  ]) : acknowledged = false;
+
+  const Payment._submitted(this.txid, int total, this.fee)
+    : delta = -total,
+      height = null,
+      timestamp = null,
+      coinbase = false,
+      missing = false,
+      acknowledged = true;
   List<Object?> data() => [
     txid,
     delta,
@@ -58,13 +69,46 @@ class PaymentLog {
 
   PaymentLog submitted(String id, int total, int fee) => PaymentLog(
     tip,
-    [
-      Payment(id, -total, fee, null, null, false),
-      ...entries.where((e) => e.txid != id),
-    ],
+    [Payment._submitted(id, total, fee), ...entries.where((e) => e.txid != id)],
     incomplete,
     _displaced,
   );
+
+  // Cover a crash between committing an acknowledgement and writing the
+  // optional display snapshot. Never revive a displaced or confirmed row.
+  PaymentLog restorePending(Map<String, PendingSend> journal) {
+    if (journal.isEmpty) return this;
+    final pending = {
+      for (final p in journal.values)
+        if (p.accepted) p.id: p,
+    };
+    if (pending.isEmpty) return this;
+    final rows = <Payment>[];
+    for (final tx in entries) {
+      final local = pending.remove(tx.txid);
+      if (local != null &&
+          !tx.coinbase &&
+          !tx.missing &&
+          tx.height == null &&
+          tx.timestamp == null &&
+          tx.delta == -local.total &&
+          tx.fee == local.fee) {
+        rows.add(Payment._submitted(local.id, local.total, local.fee));
+      } else {
+        rows.add(tx);
+      }
+    }
+    return PaymentLog(
+      tip,
+      [
+        for (final p in pending.values.toList().reversed)
+          Payment._submitted(p.id, p.total, p.fee),
+        ...rows,
+      ],
+      incomplete,
+      _displaced,
+    );
+  }
 
   PaymentLog update(
     AddressHistory h,

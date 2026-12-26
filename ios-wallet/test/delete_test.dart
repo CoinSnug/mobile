@@ -83,7 +83,8 @@ void main() {
 
       void expectLocked() {
         expect(find.text('Unlock wallet'), findsOneWidget);
-        expect(find.text('Delete wallet'), findsOneWidget);
+        expect(find.text('Wallet options'), findsOneWidget);
+        expect(find.text('Delete wallet'), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
         expect(find.text('DELETE'), findsNothing);
         expect(find.byType(TextField), findsNothing);
@@ -118,6 +119,7 @@ void main() {
       await t.pumpWidget(const BitcoinApp());
       await t.pumpAndSettle();
       expectLocked();
+      await press('Wallet options');
       await press('Delete wallet');
       expect(requests, isEmpty);
       expect(checks, 1);
@@ -182,6 +184,7 @@ void main() {
       }
       if (scenario == _Case.cancelled) {
         // Cancelled approval must discard both the typed text and the nonce.
+        await press('Wallet options');
         await press('Delete wallet');
         await advance();
         await t.enterText(find.byType(TextField), 'DELETE');
