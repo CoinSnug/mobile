@@ -4,13 +4,18 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as ed;
 import 'package:pointycastle/digests/ripemd160.dart';
 import 'package:pointycastle/ecc/curves/secp256k1.dart';
 
 import 'package:pointycastle/export.dart' as pc;
+
+import 'assets.dart';
 import 'bitcoin_address.dart';
 import 'bitcoin_activity.dart';
 part 'english1154.dart';
+part 'native_sign.dart';
+part 'token_sign.dart';
 
 typedef Coin = ({String txid, int vout, int sats, String script});
 List<int> backupIndices(Uint8List entropy) {
@@ -65,7 +70,10 @@ Uint8List verifiedEntropy(List<int> words) {
   return bytes;
 }
 
-String _paperRows(List<int> input, List<BigInt> keys) {
+String _paperRows(List<int> input, List<BigInt> keys) =>
+    _derive(_walletSeed(input), keys);
+
+Uint8List _walletSeed(List<int> input) {
   if (!backupValid(input)) throw const FormatException();
   // Write the English words directly to the buffer cleared below. Building
   // a spread list first would leave a second, unmanaged copy of the phrase.
@@ -90,58 +98,75 @@ String _paperRows(List<int> input, List<BigInt> keys) {
           64,
         ),
       );
-    return _derive(kdf.process(password), keys);
+    return kdf.process(password);
   } finally {
     password.fillRange(0, password.length, 0);
   }
 }
 
-// Commit the confirmation to the complete review, including prevout values and
+BigInt _unsigned(Iterable<int> bytes) =>
+    bytes.fold<BigInt>(BigInt.zero, (n, b) => (n << 8) | BigInt.from(b));
+
 String _hex(Iterable<int> data) =>
     data.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-String _derive(Uint8List seed, List<BigInt> keys) {
+// crypto 3.0.7 returns a fresh Uint8List. Keep it writable for cleanup
+// and never construct immutable hex strings of private key material.
+Uint8List _keyMaterial(List<int> key, Uint8List message) {
+  final bytes = Hmac(sha512, key).convert(message).bytes;
+  return bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+}
+
+// Paths are fixed by the account type. No caller-supplied derivation paths.
+BigInt _bip32Key(Uint8List seed, int purpose, int coinType) {
+  if (seed.length != 64 || seed.every((b) => b == seed.first))
+    throw const FormatException();
+  final curve = ECCurve_secp256k1();
+  var node = _keyMaterial(ascii.encode('Bitcoin seed'), seed);
+  final frame = Uint8List(37);
   try {
-    if (seed.length != 64 || seed.every((b) => b == seed.first))
-      throw const FormatException();
-    final curve = ECCurve_secp256k1();
-    final root = Hmac(sha512, ascii.encode('Bitcoin seed')).convert(seed).bytes;
-    final master = BigInt.parse(_hex(root.take(32)), radix: 16);
-    if (master == BigInt.zero || master >= curve.n)
-      throw const FormatException();
-    Uint8List public(BigInt k) => (curve.G * k)!.getEncoded(true);
-    (BigInt, List<int>) child((BigInt, List<int>) parent, int index) {
-      final (k, chain) = parent;
-      final frame = Uint8List(37);
+    var key = _unsigned(node.take(32));
+    if (key == BigInt.zero || key >= curve.n) throw const FormatException();
+    for (final index in [
+      purpose | 0x80000000,
+      coinType | 0x80000000,
+      0x80000000,
+      0,
+      0,
+    ]) {
       if (index >= 0x80000000) {
-        var n = k;
+        frame[0] = 0;
+        var n = key;
         for (int i = 32; i > 0; i--) {
           frame[i] = n.toUnsigned(8).toInt();
-          n = n >> 8;
+          n >>= 8;
         }
       } else {
-        frame.setRange(0, 33, public(k));
+        frame.setRange(0, 33, (curve.G * key)!.getEncoded(true));
       }
       ByteData.sublistView(frame).setUint32(33, index, Endian.big);
-      final mac = Hmac(sha512, chain).convert(frame).bytes;
-      frame.fillRange(0, 37, 0);
-      final tweak = BigInt.parse(_hex(mac.take(32)), radix: 16);
-      final next = (k + tweak) % curve.n;
-      if (tweak >= curve.n || next == BigInt.zero)
-        throw const FormatException();
-      return (next, mac.sublist(32));
+      final next = _keyMaterial(Uint8List.sublistView(node, 32), frame);
+      node.fillRange(0, node.length, 0);
+      node = next;
+      final tweak = _unsigned(node.take(32));
+      key = (key + tweak) % curve.n;
+      if (tweak >= curve.n || key == BigInt.zero) throw const FormatException();
     }
+    return key;
+  } finally {
+    node.fillRange(0, node.length, 0);
+    frame.fillRange(0, frame.length, 0);
+  }
+}
 
-    var account = (master, root.sublist(32));
-    for (final i in [0x80000054, 0x80000000, 0x80000000]) {
-      account = child(account, i);
-    }
-    final receive = child(account, 0);
-
-    final key = child(receive, 0).$1;
+String _derive(Uint8List seed, List<BigInt> keys) {
+  try {
+    final key = _bip32Key(seed, 84, 0);
     keys.add(key);
     final hash = RIPEMD160Digest().process(
-      Uint8List.fromList(sha256.convert(public(key)).bytes),
+      Uint8List.fromList(
+        sha256.convert((ECCurve_secp256k1().G * key)!.getEncoded(true)).bytes,
+      ),
     );
     return _encode(BigInt.parse(_hex(hash), radix: 16));
   } finally {
@@ -412,9 +437,8 @@ List<Coin> spendable(
 // Parse decimal BTC without floating-point rounding or silent truncation.
 int? parseBtc(String input) {
   final value = input.replaceAll(',', '.');
-  if (!RegExp(
-    r'^(?:[0-9]{1,8}(?:\.[0-9]{0,8})?|\.[0-9]{1,8})$',
-  ).hasMatch(value))
+  if (!RegExp(r'^(?:[0-9]{1,8}(?:\.[0-9]{0,8})?|\.[0-9]{1,8})$')
+      .hasMatch(value))
     return null;
   final parts = value.split('.');
   final whole = int.parse(parts.first.isEmpty ? '0' : parts.first);
@@ -437,6 +461,7 @@ class Plan {
   final String source, recipient, raw, txid;
   final List<Coin> coins;
   final int amount, rate, fee, change;
+  final Plan? _returning;
   const Plan._(
     this.source,
     this.recipient,
@@ -446,8 +471,9 @@ class Plan {
     this.amount,
     this.rate,
     this.fee,
-    this.change,
-  );
+    this.change, [
+    this._returning,
+  ]);
 
   static List<Coin> _ordered(List<Coin> available) {
     return available.toList()..sort((a, b) {
@@ -572,6 +598,72 @@ class Plan {
     );
   }
 
+  // For a missing payment only. Outbox.returnPlan must first verify the
+  // journal against current history. Repeat the original construction here
+  // and in the signing worker so a return cannot add or drop any input.
+  static Plan returnToSelf(Plan original, int marketRate) {
+    _require(
+      original._returning == null && marketRate >= 1 && marketRate <= 1000,
+    );
+    final payment = make(
+      original.source,
+      original.coins,
+      original.recipient,
+      original.amount,
+      original.rate,
+    );
+    _require(
+      payment.txid == original.txid && payment.binding == original.binding,
+    );
+    final back = _bytes(BitcoinAddress.parse(payment.source)!.scriptHex);
+    final size = _size(payment.coins.length, back.length);
+    // Include the original's actual fee (including any dust remainder)
+    // plus at least one sat/vB of the new transaction. Even a lower market
+    // quote cannot reduce the rate or the absolute fee.
+    final rate = max(
+      marketRate,
+      max(payment.rate + 1, (payment.fee + size - 1) ~/ size + 1),
+    );
+    final fee = size * rate;
+    final amount = payment.amount + payment.fee + payment.change - fee;
+    if (rate > 1000 ||
+        fee > 100000 ||
+        fee > payment.amount ||
+        fee > amount ||
+        amount < 546) {
+      throw const FormatException(
+        'A higher Bitcoin fee would exceed the return limit.',
+      );
+    }
+    // Copy the verified version and entire fixed P2WPKH input section.
+    // Replace all outputs with just the wallet's own script at index 0.
+    final bytes = Uint8List.fromList([
+      ..._bytes(payment.raw).take(5 + 41 * payment.coins.length),
+      1,
+      ..._little(amount, 8),
+      back.length,
+      ...back,
+      0,
+      0,
+      0,
+      0,
+    ]);
+    final id = _hex(_double(bytes).reversed);
+    _require(id != payment.txid);
+    return Plan._(
+      payment.source,
+      payment.source,
+      payment.coins,
+      _hex(bytes),
+      id,
+      amount,
+      rate,
+      fee,
+      0,
+      payment,
+    );
+  }
+
   String get binding => sha256
       .convert(
         utf8.encode(
@@ -583,6 +675,8 @@ class Plan {
             rate,
             fee,
             change,
+            if (_returning != null)
+              ['bitcoin-return-v1', _returning.txid, _returning.binding],
             for (final c in coins) [c.txid, c.vout, c.sats, c.script],
           ]),
         ),
@@ -597,22 +691,44 @@ Future<String> signPayment(
   String expected,
 ) async => _signPacket(_takeEntropy(entropy), plan, expected);
 
+/// Consumes [entropy]. Requires separate approval of the exact return plan.
+Future<String> signBitcoinReturn(
+  Uint8List entropy,
+  Plan plan,
+  String expected,
+) async => _signPacket(_takeEntropy(entropy), plan, expected, returning: true);
+
 Future<String> _signPacket(
   TransferableTypedData packet,
   Plan plan,
-  String expected,
-) => Isolate.run(() {
+  String expected, {
+  bool returning = false,
+}) => Isolate.run(() {
   final keys = <BigInt>[];
   final words = _receiveIndices(packet);
   try {
     final owner = _paperRows(words, keys);
-    final rebuilt = Plan.make(
-      owner,
-      plan.coins,
-      plan.recipient,
-      plan.amount,
-      plan.rate,
-    );
+    final original = plan._returning;
+    final Plan rebuilt;
+    if (returning) {
+      _require(
+        original != null &&
+            original.source == owner &&
+            plan.source == owner &&
+            plan.recipient == owner &&
+            plan.change == 0,
+      );
+      rebuilt = Plan.returnToSelf(original!, plan.rate);
+    } else {
+      _require(original == null);
+      rebuilt = Plan.make(
+        owner,
+        plan.coins,
+        plan.recipient,
+        plan.amount,
+        plan.rate,
+      );
+    }
     _require(
       rebuilt.binding == expected &&
           plan.binding == expected &&

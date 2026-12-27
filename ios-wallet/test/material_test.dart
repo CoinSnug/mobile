@@ -239,7 +239,7 @@ void main() {
                 status: hidden
                     ? 'Balance hidden'
                     : pending
-                    ? 'Block 950,000 · 2 payments pending'
+                    ? 'Block 950,000 · 2 sends pending'
                     : value == null
                     ? ''
                     : 'Block 950,000 · Confirmed',
@@ -392,7 +392,7 @@ void main() {
           );
           final bounds = t.getRect(find.byType(BitcoinPanel));
           final figure = t.getRect(find.text(value));
-          final status = t.getRect(find.textContaining('2 payments pending'));
+          final status = t.getRect(find.textContaining('2 sends pending'));
           expect(figure.center.dx, closeTo(bounds.center.dx, .5));
           expect(figure.left, greaterThanOrEqualTo(bounds.left - 1));
           expect(figure.bottom, lessThan(status.top));

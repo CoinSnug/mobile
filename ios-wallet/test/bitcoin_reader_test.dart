@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/bitcoin_probe.dart';
 import 'package:coinsnug_btc/bitcoin_reader.dart';
+import 'package:coinsnug_btc/payment_log.dart';
+import 'package:coinsnug_btc/portfolio.dart' show ledgerRows;
 import 'package:coinsnug_btc/service_limits.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -171,6 +173,36 @@ _Reply _history(Uri url, {int count = 501, int pending = 0}) {
 }
 
 void main() {
+  test(
+    'Reopening Activity checks just the first page of 501 unchanged BTC transactions',
+    () async {
+      final network = _Network((url) => _history(url));
+      await network.run((reader) async {
+        final previous = await reader.readAll(sample112);
+        network.calls.clear();
+        expect(await reader.activityChanged(previous), isFalse);
+        expect(network.calls.where((c) => c.url.path == _txs), hasLength(2));
+        expect(
+          network.calls.any((c) => c.url.path.contains('/chain/')),
+          isFalse,
+        );
+      });
+    },
+  );
+
+  test(
+    'A changed BTC head requests a full sync without mutating the previous observation',
+    () async {
+      final network = _Network((url) => _history(url, count: 3, pending: 1));
+      await network.run((reader) async {
+        final previous = history112(count: 2, pending: 0);
+        expect(await reader.activityChanged(previous), isTrue);
+        expect(previous.entries, hasLength(2));
+        expect(previous.pendingCount, 0);
+      });
+    },
+  );
+
   for (final count in [25, 500, 501, 1027]) {
     test(
       'Live sync verifies all $count rows and derives every output',
@@ -249,30 +281,156 @@ void main() {
     });
   }
 
-  test('An ambiguous boundary cannot publish a partial Live sync', () async {
-    final network = _Network((url) {
-      if (url.path == _txs) {
-        final rows = page112(count: 501, pending: 0);
-        rows[24]['status'] = rows[23]['status'];
-        return _Reply(
-          jsonEncode(
-            url.host == _second ? [...rows.take(23), rows[24], rows[23]] : rows,
+  test(
+    'A divergent cursor with no continuation never publishes a partial sync',
+    () async {
+      final rows = page112(count: 26, pending: 0, pageSize: 26);
+      rows[24]['status'] = rows[23]['status'];
+      final network = _Network((url) {
+        if (url.path == _txs) {
+          return _Reply(
+            jsonEncode(
+              url.host == _second
+                  ? [...rows.take(23), rows[24], rows[23]]
+                  : rows.take(25).toList(),
+            ),
+          );
+        }
+        if (url.host == _second &&
+            url.path == '$_txs/chain/${rows[23]['txid']}') {
+          return _Reply('[]');
+        }
+        return _history(url, count: 26);
+      });
+      await network.run((reader) async {
+        await expectLater(
+          reader.readAll(sample112),
+          throwsA(ProbeFailure.disagreement),
+        );
+        expect(
+          network.calls.where((c) => c.url.path.contains('/chain/')),
+          hasLength(2),
+        );
+      });
+    },
+  );
+
+  // One block is larger than two pages. Each explorer orders its receipts
+  // differently, and the 50-row service may overlap its own next request.
+  _Network splitBlock({int pageSize = 50, String? defect}) {
+    const count = 64;
+    final rows = page112(count: count, pending: 0, pageSize: count);
+    for (int i = 5; i < 56; i++) {
+      rows[i]['status'] = rows[4]['status'];
+    }
+    var secondHeads = 0;
+    final reversed = [
+      ...rows.take(4),
+      ...rows.sublist(4, 56).reversed,
+      ...rows.skip(56),
+    ];
+    return _Network((url) {
+      if (url.path != _txs && !url.path.startsWith('$_txs/chain/')) {
+        return _history(url, count: count, pending: 1);
+      }
+      final second = url.host == _second;
+      final ordered = second ? reversed : rows;
+      final start = url.path == _txs
+          ? 0
+          : ordered.indexWhere((r) => r['txid'] == url.pathSegments.last) + 1;
+      if (url.path != _txs && start != 25 && start != 50)
+        throw StateError('Foreign cursor');
+      final page = [
+        if (start == 0) ...page112(count: 0),
+        ...ordered.skip(start).take(second ? pageSize : 25),
+      ];
+      if (second &&
+          start == 0 &&
+          ++secondHeads > 1 &&
+          defect == 'changed recheck') {
+        // This confirmed ID appears on the first page of only one explorer.
+        final changed = jsonDecode(jsonEncode(page[5])) as Map<String, dynamic>;
+        changed['vin'][0]['prevout']['scriptpubkey'] = '52';
+        page[5] = changed;
+      }
+      if (second && start == 50 && defect != null) {
+        final changed =
+            jsonDecode(jsonEncode(page.first)) as Map<String, dynamic>;
+        switch (defect) {
+          case 'duplicate':
+            changed['txid'] = reversed.first['txid'];
+          case 'wrong ID':
+            changed['txid'] = 'f' * 64;
+          case 'changed input':
+            changed['vin'][0]['prevout']['scriptpubkey'] = '52';
+          case 'changed block':
+            changed['status']['block_time'] += 1;
+        }
+        page[0] = changed;
+      }
+      return _Reply(jsonEncode(page));
+    });
+  }
+
+  for (final size in [25, 50]) {
+    test(
+      'Independent $size-row cursors recover every Bitcoin Activity row once',
+      () async {
+        final network = splitBlock(pageSize: size);
+        await network.run((_) async {
+          final client = Live();
+          final h = await client.sync(sample112.text);
+          client.close();
+          expect(h.cursor, isNull);
+          expect(h.balance, 6400000);
+          expect(h.pendingDelta, 500);
+          expect(spendable(h), hasLength(64));
+          final log = PaymentLog.empty.update(h, {});
+          expect(log.incomplete, isFalse);
+          final restored = PaymentLog.decode(log.encode());
+          final ledger = ledgerRows(restored, const [], null);
+          expect(ledger, hasLength(65));
+          expect(ledger.first.height, 0);
+          expect(
+            ledger.map((m) => m.id).toSet(),
+            h.entries.map((tx) => tx.txid).toSet(),
+          );
+          expect(ledger.any((m) => m.missing), isFalse);
+          expect(network.calls.where((c) => c.url.path == _txs), hasLength(4));
+          expect(
+            network.calls.where((c) => c.url.path.contains('/chain/')),
+            hasLength(4),
+          );
+        });
+      },
+    );
+  }
+
+  for (final defect in [
+    'duplicate',
+    'wrong ID',
+    'changed input',
+    'changed block',
+    'changed recheck',
+  ]) {
+    test('A split block fails closed on $defect', () async {
+      final network = splitBlock(defect: defect);
+      await network.run((reader) async {
+        await expectLater(
+          reader.readAll(sample112),
+          throwsA(
+            defect == 'duplicate'
+                ? ProbeFailure.invalid
+                : ProbeFailure.disagreement,
           ),
         );
-      }
-      return _history(url);
+        expect(
+          network.calls.where((c) => c.url.path.contains('/chain/')),
+          hasLength(4),
+        );
+      });
     });
-    await network.run((reader) async {
-      await expectLater(
-        reader.readAll(sample112),
-        throwsA(ProbeFailure.disagreement),
-      );
-      expect(
-        network.calls.where((c) => c.url.path.contains('/chain/')),
-        isEmpty,
-      );
-    });
-  });
+  }
 
   test(
     'Matching summary cannot hide a pending replacement during a long scan',

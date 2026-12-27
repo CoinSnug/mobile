@@ -21,6 +21,36 @@ class BitcoinReader {
     AddressHistory? previous,
   }) => _read(address, previous, all: false);
 
+  // A display hint only. A changed head must go through readAll before it
+  // affects any state, and an unchanged one cannot renew a spending check.
+  Future<bool> activityChanged(AddressHistory previous) async {
+    final head = await read(previous.address);
+    if (previous.cursor != null ||
+        previous.pendingTruncated ||
+        head.confirmedCount != previous.confirmedCount ||
+        head.pendingCount != previous.pendingCount ||
+        head.balance != previous.balance ||
+        head.pendingDelta != previous.pendingDelta ||
+        head.tip.height < previous.tip.height ||
+        head.tip.height == previous.tip.height &&
+            head.tip.hash != previous.tip.hash)
+      return true;
+    final known = {for (final row in previous.entries) row.txid: row};
+    for (final m in head.entries) {
+      final old = known[m.txid];
+      if (old == null ||
+          old.height != m.height ||
+          old.blockHash != m.blockHash ||
+          old.timestamp != m.timestamp ||
+          old.fee != m.fee ||
+          old.received != m.received ||
+          old.spent != m.spent ||
+          old.coinbase != m.coinbase)
+        return true;
+    }
+    return false;
+  }
+
   /// One pair of persistent connections across confirmed pages. Never use
   /// display history or another lookup's pages to authorize a payment.
   Future<AddressHistory> readAll(BitcoinAddress address) =>
@@ -138,10 +168,13 @@ class _Lookup {
     });
 
     var multiple = false;
-    Future<List<Object?>> pages(String? after) {
-      if (after != null) multiple = true;
-      final path = after == null ? '$base/txs' : '$base/txs/chain/$after';
+    Future<List<Object?>> pages(String? first, String? second) {
+      if (first != null) multiple = true;
       return _both((host) async {
+        // The same block may have a different order on each explorer.
+        // Return each cursor only to the service that supplied it.
+        final after = host == _hosts.first ? first : second;
+        final path = after == null ? '$base/txs' : '$base/txs/chain/$after';
         final data = await explorerJson(
           await _get(host, path, 4 * 1024 * 1024),
         );
@@ -156,7 +189,7 @@ class _Lookup {
     final AddressHistory result;
     if (all) {
       // The collector checks both summaries before invoking pages(). A
-      // request failure or ambiguous boundary discards the entire scan.
+      // request failure or unmatched transaction discards the entire scan.
       result = await AddressHistory.collect(
         address: address,
         tip: tip,
@@ -178,7 +211,7 @@ class _Lookup {
         secondStats: stats.last,
         previous: previous,
       );
-      final pair = await pages(cursor);
+      final pair = await pages(cursor, cursor);
       result = AddressHistory.reconcile(
         address: address,
         tip: tip,

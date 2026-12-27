@@ -355,31 +355,32 @@ void main() {
       },
     );
   }
-  testWidgets('A small Android phone can search and edit with an onscreen keyboard', (
-    t,
-  ) async {
-    await show(t, width: 320, scale: 2);
-    t.view.physicalSize = const Size(320, 568);
-    await t.pumpAndSettle();
-    await hit(t, key('search'));
-    t.view.viewInsets = const FakeViewPadding(bottom: 304);
-    await t.pumpAndSettle();
-    await t.enterText(key('query'), '0.019 BTC');
-    await t.pumpAndSettle();
-    expect(key('query').hitTestable(), findsOneWidget);
-    expect(t.takeException(), isNull);
-    t.view.resetViewInsets();
-    await t.testTextInput.receiveAction(TextInputAction.search);
-    await t.pumpAndSettle();
-    await hit(t, row(3).last);
-    await hit(t, find.text('Add label'));
-    t.view.viewInsets = const FakeViewPadding(bottom: 304);
-    await t.pumpAndSettle();
-    await t.enterText(key('edit'), 'Gift');
-    await t.testTextInput.receiveAction(TextInputAction.done);
-    t.view.resetViewInsets();
-    await t.pumpAndSettle();
-    expect(find.text('Gift'), findsOneWidget);
-    expect(t.takeException(), isNull);
-  });
+  testWidgets(
+    'A small Android phone can search and edit with an onscreen keyboard',
+    (t) async {
+      await show(t, width: 320, scale: 2);
+      t.view.physicalSize = const Size(320, 568);
+      await t.pumpAndSettle();
+      await hit(t, key('search'));
+      t.view.viewInsets = const FakeViewPadding(bottom: 304);
+      await t.pumpAndSettle();
+      await t.enterText(key('query'), '0.019 BTC');
+      await t.pumpAndSettle();
+      expect(key('query').hitTestable(), findsOneWidget);
+      expect(t.takeException(), isNull);
+      t.view.resetViewInsets();
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      await hit(t, row(3).last);
+      await hit(t, find.text('Add label'));
+      t.view.viewInsets = const FakeViewPadding(bottom: 304);
+      await t.pumpAndSettle();
+      await t.enterText(key('edit'), 'Gift');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(find.text('Gift'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
 }

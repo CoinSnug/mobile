@@ -10,7 +10,7 @@ import java.io.EOFException
  *   curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$out/json.jar"
  *   echo "3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  $out/json.jar" | shasum -a 256 -c -
  *   src=android/app/src/main/kotlin/com/coinsnug/wallet
- *   kotlinc -cp "$out/json.jar" "$src/WatchReader.kt" "$src/WatchProgress.kt" "$src/WatchSubscription.kt" \
+ *   kotlinc -cp "$out/json.jar" "$src/WatchReader.kt" "$src/WatchProgress.kt" "$src/WatchSubscription.kt" "$src/WatchChains.kt" \
  *     tools/native/WatchTest.kt -d "$out/tests.jar"
  *   kotlin -cp "$out/tests.jar:$out/json.jar" com.coinsnug.wallet.WatchTestKt
  *

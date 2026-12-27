@@ -8,7 +8,8 @@ import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 
-// Independent Bitcoin mainnet record. A fixed 48-byte header followed by the
+// Keep the original Bitcoin vault for all derived accounts. The fixed
+// 48-byte header is followed by the
 // Android RSA-OAEP ciphertext. The entire header is repeated inside OAEP.
 internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
     const val DELETE = "deleteBTC"
@@ -18,12 +19,24 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
     const val SIGN = "signPaper1160"
     const val OPEN = "openBTC"
     const val READY = "paper-ready"
-    fun operation(action: String) = action == DELETE || action == CREATE || action == OPEN || action == SIGN || action == SEND
+    private val payments = setOf(SEND, "sendETH", "sendSOL", "sendBNB", "sendXRP", "sendUSDT",
+        "transferCustom", "setTrustLimit", "cancelETH", "cancelBNB", "returnBTC")
+    fun payment(action: String) = action in payments
+    fun operation(action: String) = action == DELETE || action == CREATE || action == OPEN || action == SIGN || payment(action)
     fun owns(action: String) = operation(action) || action == STATUS
     private val domain = "CS-BITCOIN-LIVE1".toByteArray(Charsets.US_ASCII)
 
     // Only entropy from the verified paper exercise. SIGN unwraps once for local review. Never overwrite.
     fun exists(context: Context) = stat(location(directory(context))) != null
+    // The digest itself is not an identifier sent over a channel. Bind
+    // optional files to one encrypted vault instance, even on re-import.
+    fun binding(context: Context): ByteArray {
+        val root = location(directory(context))
+        val frame = read(member(root), size)
+        checkData(frame.copyOf(16).contentEquals(domain))
+        return MessageDigest.getInstance("SHA-256").digest(frame)
+    }
+
     private fun snapshot(context: Context, pin: ByteArray): ByteArray? {
         val root = location(directory(context))
         val before = stat(root) ?: return null
@@ -40,7 +53,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
         val stored = snapshot(context, pin)
         val frame = when (action) {
             STATUS -> return if (stored == null) "absent" else "stored"
-            OPEN, SIGN, SEND, DELETE -> stored ?: return "missing"
+            OPEN, SIGN, DELETE, in payments -> stored ?: return "missing"
             CREATE -> {
                 if (stored != null) return "exists"
                 val header = domain + pin
@@ -76,7 +89,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
                 proceed(valid)
                 publish(dir, location(dir), frame, valid, bound)
             }
-            OPEN, SIGN, SEND, DELETE -> Unit
+            OPEN, SIGN, DELETE, in payments -> Unit
             else -> return "failed"
         }
         bound()
@@ -122,6 +135,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
         val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         val alias="com.coinsnug.wallet.bitcoin.bitcoin1165.v1"
         checkData(WatchNotifications.erase(context))
+        WalletStorage.clearDeleted(context)
         PendingSends.clearDeleted(context)
         BalanceCache.clear(context)
         FolioRecord.clearDeleted(context)

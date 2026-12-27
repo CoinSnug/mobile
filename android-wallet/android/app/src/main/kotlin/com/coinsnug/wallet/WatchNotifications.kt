@@ -14,6 +14,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * This component accepts public observations only. No wallet record, private
@@ -24,6 +26,8 @@ internal object WatchNotifications {
     private const val CHANNEL = "coinsnug-confirmations-v1"
     private const val TAG = "coinsnug-confirmed-"
     private const val JOB = 0x43534e1
+    private val scans = Executors.newFixedThreadPool(4)
+    private val foregroundReads = mutableMapOf<String, Long>()
     private val build = BuildConfig.VERSION_NAME + "+" + BuildConfig.VERSION_CODE + when {
         BuildConfig.COINSNUG_DIRECT_APK -> "-direct"
         BuildConfig.COINSNUG_LOCAL_REVIEW -> "-review"
@@ -58,7 +62,7 @@ internal object WatchNotifications {
         !blocked && state.authorizedBuild == build && !PlayUpdates.updateRequired
 
     private fun prepareChannel(context: Context) {
-        val channel = NotificationChannel(CHANNEL, "Bitcoin confirmations", NotificationManager.IMPORTANCE_DEFAULT)
+        val channel = NotificationChannel(CHANNEL, "Payment confirmations", NotificationManager.IMPORTANCE_DEFAULT)
         channel.description = "Confirmed payments sent and received"
         channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         manager(context).createNotificationChannel(channel)
@@ -150,13 +154,17 @@ internal object WatchNotifications {
         return mapOf(
             "enabled" to options.enabled, "sent" to options.sent, "received" to options.received,
             "amounts" to options.amounts, "confirmations" to options.confirmations, "permission" to status,
-            "ready" to (state?.progress?.ready(options) ?: false), "refresh" to refresh,
+            "bitcoinOnly" to (state != null && state.accounts == null),
+            "ready" to (state != null && state.progress.ready(options) &&
+                state.accounts?.progress?.values?.all { it.ready(options) } != false),
+            "refresh" to refresh,
             "paused" to (state != null && !current(state))
         )
     }
 
     @Synchronized fun write(context: Context, address: String, change: WatchOptions, tip: Int?,
-                            permission: String, active: () -> Boolean): Map<String, Any> {
+                            permission: String, accounts: Map<String, String>?, expand: Boolean,
+                            active: () -> Boolean): Map<String, Any> {
         require(change.valid && WatchReader.validAddress(address) && active())
         if (!change.enabled) {
             check(erase(context))
@@ -164,15 +172,19 @@ internal object WatchNotifications {
             val store = WatchStorage(context)
             val old = store.load()
             require(old == null || old.address == address)
-            val progress = (old?.progress ?: WatchProgress()).configure(old?.options ?: WatchOptions(), change, tip)
+            val next = watchSettings(address, old, change, tip, accounts, expand, build)
             prepareChannel(context)
             check(active() && !PlayUpdates.updateRequired && permitted(context))
             generation++
             if (old != null && old.options != change) clearNotices(context)
-            val next = WatchSubscription(address, change, progress, build)
             store.save(next)
             if (!active() || !permitted(context) || PlayUpdates.updateRequired) {
-                if (old == null) erase(context) else pause(context)
+                if (old == null) erase(context)
+                else {
+                    stop(context)
+                    try { store.save(old.copy(authorizedBuild = "")) }
+                    catch (_: Exception) { erase(context) }
+                }
                 error("Visit closed")
             }
             blocked = false
@@ -197,6 +209,53 @@ internal object WatchNotifications {
         } catch (_: Exception) { false }
     }
 
+    // A public account binding alone does not authorize background watches.
+    // Use only the exact address set and options already approved in Settings.
+    @Synchronized fun poll(context: Context, address: String, accounts: Map<String, String>,
+                           valid: () -> Boolean): Boolean {
+        return try {
+            if (!valid()) return false
+            val state = WatchStorage(context).load() ?: return false
+            if (!current(state) || state.address != address || state.accounts?.addresses != accounts) return false
+            if (!permitted(context)) { pause(context); return false }
+            val epoch = generation
+            val isActive = { generation == epoch && valid() && current(state) && permitted(context) }
+            for (network in WatchAccounts.networks) {
+                if (foregroundReads[network] == epoch) continue
+                foregroundReads[network] = epoch
+                scans.execute {
+                    try { scan(context, state, network, isActive) }
+                    catch (_: Exception) { /* Retain this chain's previous checkpoint. */ }
+                    finally {
+                        synchronized(this) {
+                            if (foregroundReads[network] == epoch) foregroundReads.remove(network)
+                        }
+                    }
+                }
+            }
+            true
+        } catch (_: Exception) { false }
+    }
+
+    private fun scan(context: Context, expected: WatchSubscription, network: String, active: () -> Boolean) {
+        if (!active()) return
+        val enrolled = expected.accounts ?: return
+        val address = enrolled.addresses.getValue(network)
+        val progress = enrolled.progress.getValue(network)
+        val page = progress.scan(network, address, expected.options) { cursor ->
+            publicHistory(network, address, cursor, active)
+        }
+        synchronized(this) {
+            if (!active()) return
+            val current = latest(context, expected) ?: return
+            val accounts = current.accounts ?: return
+            if (accounts.progress[network] != progress) return
+            val (position, notices) = progress.observe(page, network, current.options, canResume = true)
+            val updated = accounts.copy(progress = accounts.progress + (network to position))
+            commit(context, current, current.copy(accounts = updated), notices, active)
+        }
+    }
+
     // Read-only background store decisions do not create visit grants.
     // The monitor is never held while waiting for a network response.
     fun background(context: Context, running: () -> Boolean) {
@@ -211,23 +270,49 @@ internal object WatchNotifications {
             value
         }
         if (!PlayUpdates.watchAllowed(context) || !active()) return
-        val authorized = { active() && permitted(context) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(108)
+        val authorized = { active() && System.nanoTime() < deadline && permitted(context) }
         if (!authorized()) return
-        val snapshot = WatchReader().read(state.address, authorized) ?: return
-        synchronized(this) {
-            if (authorized()) publish(context, state, snapshot, authorized)
+        // Independent providers must not stall Bitcoin or another account.
+        val pending = state.accounts?.addresses?.keys.orEmpty().map { network ->
+            scans.submit { scan(context, state, network, authorized) }
         }
+        try {
+            val snapshot = WatchReader().read(state.address, authorized)
+            if (snapshot != null) synchronized(this) {
+                if (authorized()) publish(context, state, snapshot, authorized)
+            }
+            for (task in pending) {
+                if (!authorized()) break
+                try { task.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) }
+                catch (_: java.util.concurrent.ExecutionException) { /* independent chain */ }
+            }
+        } finally { pending.forEach { it.cancel(true) } }
     }
 
-    // Reserve first, then deliver. Overlapping foreground and background
-    // observations cannot both claim a payment. Never retry a partial batch.
+    private fun latest(context: Context, expected: WatchSubscription): WatchSubscription? {
+        val saved = WatchStorage(context).load() ?: return null
+        if (!current(saved) || !current(expected) || expected.address != saved.address ||
+            expected.options != saved.options || expected.accounts?.addresses != saved.accounts?.addresses) return null
+        return saved
+    }
+
     private fun publish(context: Context, expected: WatchSubscription, snapshot: WatchSnapshot,
                         active: () -> Boolean): Boolean {
+        if (!active()) return false
+        val saved = latest(context, expected) ?: return false
+        if (saved.progress != expected.progress) return false
+        val (progress, notices) = saved.progress.observe(snapshot, saved.options) ?: return false
+        return commit(context, saved, saved.copy(progress = progress), notices, active)
+    }
+
+    // Reserve first, then deliver. Merge each accepted chain with the latest
+    // file under this monitor so sibling chain writes cannot roll one another back.
+    private fun commit(context: Context, expected: WatchSubscription, next: WatchSubscription,
+                       notices: List<WatchNotice>, active: () -> Boolean): Boolean {
         if (!active() || !current(expected) || !permitted(context)) return false
         val store = WatchStorage(context)
         if (store.load() != expected) return false
-        val (progress, notices) = expected.progress.observe(snapshot, expected.options) ?: return false
-        val next = expected.copy(progress = progress)
         if (next != expected) store.save(next)
         if (notices.isEmpty()) return true
         var delivered = 0

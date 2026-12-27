@@ -16,7 +16,7 @@ void main() {
     }
   });
   final pill = find.byKey(const ValueKey('sea-glass-pill'));
-  final sent = find.text('Bitcoin sent');
+  final sent = find.text('Payment sent');
   final panel = find.byType(BitcoinPanel);
   const status = 'Block 950,000 · Send pending';
   Widget screen({
@@ -69,51 +69,54 @@ void main() {
     (405.0, 1.0),
     (430.0, 2.0),
   ]) {
-    testWidgets(
-      'Sea glass stays over the wave at $width pt × $scale',
-      (t) async {
-        t.view
-          ..physicalSize = Size(width, 800)
-          ..devicePixelRatio = 1;
-        addTearDown(t.view.reset);
-        var taps = 0;
-        await t.pumpWidget(screen(visit: null, scale: scale));
-        expect(sent, findsNothing);
-        final before = t.getRect(panel);
-        final action = t.getRect(find.text('Send'));
-        await t.pumpWidget(screen(scale: scale, onTap: () => taps++));
-        await t.pump(const Duration(milliseconds: 750));
-        expect(t.getRect(panel), before);
-        expect(t.getRect(find.text('Send')), action);
-        expect(pill, findsOneWidget);
-        expect(find.bySemanticsLabel('Bitcoin sent'), findsOneWidget);
-        expect(find.byType(SnackBar), findsNothing);
-        final bounds = t.getRect(pill);
-        expect(bounds.center.dx, closeTo(width / 2, .01));
-        expect(bounds.center.dy, closeTo(before.bottom - 56, .01));
-        if (scale == 1) expect(bounds.size, const Size(188, 54));
-        expect(bounds.top, greaterThan(t.getBottomLeft(find.text(status)).dy));
-        expect(bounds.bottom, lessThan(before.bottom));
-        expect(bounds.left, greaterThanOrEqualTo(before.left - .1));
-        expect(bounds.right, lessThanOrEqualTo(before.right + .1));
-        expect(
-          find.descendant(
-            of: find.byType(SeaGlassSent),
-            matching: find.byType(IgnorePointer),
-          ),
-          findsOneWidget,
-        );
-        await t.tap(find.text('Send'));
-        expect(taps, 1);
-        await t.pump(const Duration(milliseconds: 1500));
-        await t.pumpAndSettle();
-        expect(sent, findsNothing);
-        expect(t.getRect(panel), before);
-        expect(t.getRect(find.text('Send')), action);
-        expect(find.text(status), findsOneWidget);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.android),
-    );
+    testWidgets('Sea glass stays over the wave at $width pt × $scale', (
+      t,
+    ) async {
+      t.view
+        ..physicalSize = Size(width, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      var taps = 0;
+      await t.pumpWidget(screen(visit: null, scale: scale));
+      expect(sent, findsNothing);
+      final before = t.getRect(panel);
+      final action = t.getRect(find.text('Send'));
+      await t.pumpWidget(screen(scale: scale, onTap: () => taps++));
+      await t.pump(const Duration(milliseconds: 750));
+      expect(t.getRect(panel), before);
+      expect(t.getRect(find.text('Send')), action);
+      expect(pill, findsOneWidget);
+      expect(find.bySemanticsLabel('Payment sent'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      final bounds = t.getRect(pill);
+      expect(bounds.center.dx, closeTo(width / 2, .01));
+      expect(bounds.center.dy, closeTo(before.bottom - 56, .01));
+      if (scale == 1) {
+        // The shared wording is wider than the original BTC-only label.
+        // Allow subpixel font metrics while keeping the same height.
+        expect(bounds.width, closeTo(204, 1));
+        expect(bounds.height, 54);
+      }
+      expect(bounds.top, greaterThan(t.getBottomLeft(find.text(status)).dy));
+      expect(bounds.bottom, lessThan(before.bottom));
+      expect(bounds.left, greaterThanOrEqualTo(before.left - .1));
+      expect(bounds.right, lessThanOrEqualTo(before.right + .1));
+      expect(
+        find.descendant(
+          of: find.byType(SeaGlassSent),
+          matching: find.byType(IgnorePointer),
+        ),
+        findsOneWidget,
+      );
+      await t.tap(find.text('Send'));
+      expect(taps, 1);
+      await t.pump(const Duration(milliseconds: 1500));
+      await t.pumpAndSettle();
+      expect(sent, findsNothing);
+      expect(t.getRect(panel), before);
+      expect(t.getRect(find.text('Send')), action);
+      expect(find.text(status), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
   testWidgets(
@@ -138,13 +141,13 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(screen(quiet: true));
-    final live = find.bySemanticsLabel('Bitcoin sent');
+    final live = find.bySemanticsLabel('Payment sent');
     expect(live, findsOneWidget);
     final regions = find.byWidgetPredicate(
       (w) =>
           w is Semantics &&
           w.properties.liveRegion == true &&
-          w.properties.label == 'Bitcoin sent',
+          w.properties.label == 'Payment sent',
     );
     expect(regions, findsOneWidget);
     final frame = t.getRect(pill);

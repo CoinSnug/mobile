@@ -201,7 +201,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Hide balance'));
       await t.pump();
-      expect(find.text('Payments hidden'), findsOneWidget);
+      expect(find.text('••••'), findsNWidgets(6));
+      expect(find.text('0.002 BTC'), findsNothing);
       expect(strand, findsNothing);
       await t.tap(find.text('Wallet'));
       await t.pump();
@@ -250,22 +251,24 @@ void main() {
     variant: android,
   );
 
-  testWidgets('Android Reduce Motion mid-flight finishes once and never resumes', (
-    t,
-  ) async {
-    await open(t);
-    await t.pump(const Duration(milliseconds: 140));
-    expect(strand, findsOneWidget);
-    t.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(disableAnimations: true);
-    await t.pump();
-    expect(strand, findsNothing);
-    expect(mark, findsNothing);
-    expect(actions.hitTestable(), findsOneWidget);
-    t.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures();
-    await t.pump();
-    expect(strand, findsNothing);
-    await close(t);
-  }, variant: android);
+  testWidgets(
+    'Android Reduce Motion mid-flight finishes once and never resumes',
+    (t) async {
+      await open(t);
+      await t.pump(const Duration(milliseconds: 140));
+      expect(strand, findsOneWidget);
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      await t.pump();
+      expect(strand, findsNothing);
+      expect(mark, findsNothing);
+      expect(actions.hitTestable(), findsOneWidget);
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      await t.pump();
+      expect(strand, findsNothing);
+      await close(t);
+    },
+    variant: android,
+  );
 }

@@ -1,10 +1,18 @@
 import 'dart:async';
 
+import 'package:coinsnug_btc/assets.dart';
+import 'package:coinsnug_btc/finish.dart';
+import 'package:coinsnug_btc/folio_settings.dart';
+import 'package:coinsnug_btc/folio_store.dart';
+import 'package:coinsnug_btc/native_rpc.dart';
+import 'package:coinsnug_btc/qr.dart';
+import 'package:coinsnug_btc/token_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'motion122_test.dart' show MotionFixture;
+import 'native_flow_test.dart' show sender, recipient;
 import 'wallet_test.dart' as vector;
 
 /// Exercise the production navigation and lifecycle with a local-only store.
@@ -96,6 +104,246 @@ class _Phone {
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
+  Future<void> settingsSheet(
+    WidgetTester t,
+    FolioPage pane, {
+    Map<Asset, String> addresses = sender,
+    TokenSession? watch,
+  }) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 650);
+    t.platformDispatcher.textScaleFactorTestValue = 1.75;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = FolioStore(
+      const MethodChannel('settings-test'),
+      vector.a,
+      () {},
+    );
+    addTearDown(store.close);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: Snug.theme(),
+        home: Scaffold(
+          body: FolioSheet(
+            pane: pane,
+            nested: false,
+            returning: false,
+            store: store,
+            open: (_) {},
+            close: () {},
+            options: 1,
+            saveTimer: (_) async => true,
+            verify: () {},
+            privacy: () {},
+            interact: () {},
+            cue: () {},
+            address: vector.a,
+            accounts: addresses,
+            watch: watch,
+            email: 'help@coinsnug.com',
+            active: (page, current) => page == pane && current == store,
+            version: 'test',
+            guide: const SizedBox(),
+            lost: const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<void> choose(WidgetTester t, String key) async {
+    final target = find.byKey(ValueKey(key));
+    await t.ensureVisible(target);
+    await t.pumpAndSettle();
+    await t.tap(target);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Settings shows supported networks without revealing addresses or holdings',
+    (t) async {
+      final phone = _Phone(t)..options = 1;
+      final methods = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.coinsnug.bitcoin/observations'),
+        (call) async {
+          methods.add(call.method);
+          return null;
+        },
+      );
+      await phone.start();
+      expect(methods, isEmpty);
+      expect(find.text('Notifications'), findsNothing);
+      expect(find.text('Hide balance on unlock'), findsOneWidget);
+      expect(find.text('Haptic feedback'), findsOneWidget);
+      expect(find.text('Reduce motion'), findsOneWidget);
+      expect(find.text('Assets and networks'), findsOneWidget);
+      expect(find.text('Wallet addresses'), findsOneWidget);
+      expect(find.text('Custom tokens'), findsOneWidget);
+      expect(find.text(vector.a), findsNothing);
+      expect(find.text('Bitcoin unit'), findsOneWidget);
+      expect(find.text('Fiat currency'), findsOneWidget);
+      await phone.tap('Custom tokens');
+      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(find.text(vector.a), findsNothing);
+      await phone.finish();
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Each asset has its own labelled, validated receiving QR and copy action',
+    (t) async {
+      final calls = <MethodCall>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method.startsWith('Clipboard.')) calls.add(call);
+          return null;
+        },
+      );
+      await settingsSheet(t, FolioPage.address);
+      for (final asset in Asset.values) {
+        final address = asset == Asset.btc ? vector.a : sender[asset]!;
+        await choose(t, 'settings-address-${asset.symbol}');
+        expect(
+          find.text('${asset.symbol} · ${asset.networkLabel}'),
+          findsOneWidget,
+        );
+        expect(find.text(address), findsOneWidget);
+        final qr = t.widget<CustomPaint>(
+          find.byKey(ValueKey('settings-qr-${asset.symbol}')),
+        );
+        expect((qr.painter as AddressPainter).text, address);
+        expect(calls, isEmpty);
+        await choose(t, 'settings-copy-${asset.symbol}');
+        expect(calls.single.method, 'Clipboard.setData');
+        expect(calls.single.arguments, {'text': address});
+        calls.clear();
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Missing, malformed and inconsistent accounts never offer a stale QR or copy',
+    (t) async {
+      await settingsSheet(
+        t,
+        FolioPage.address,
+        addresses: {
+          ...sender,
+          Asset.bnb: recipient[Asset.bnb]!,
+          Asset.sol: 'bad',
+        }..remove(Asset.xrp),
+      );
+      for (final asset in Asset.values.skip(1)) {
+        await choose(t, 'settings-address-${asset.symbol}');
+        expect(
+          find.textContaining('${asset.symbol} address is unavailable'),
+          findsOneWidget,
+        );
+        expect(find.text(vector.a), findsNothing);
+        expect(find.text('Copy address'), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is AddressPainter,
+          ),
+          findsNothing,
+        );
+      }
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Saved tokens use network and identifier, even with the same ticker or contract',
+    (t) async {
+      final tokens = [
+        for (final network in [Asset.eth, Asset.bnb, Asset.sol, Asset.xrp])
+          WatchedToken.parse(
+            network: network,
+            address: recipient[network]!,
+            symbol: 'COIN',
+            currency: network == Asset.xrp ? 'usd' : '',
+          ),
+      ];
+      const channel = MethodChannel('settings-test');
+      final watch = TokenSession(vector.a, sender, channel);
+      addTearDown(watch.dispose);
+      final calls = <MethodCall>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return tokens.map((token) => token.toMap()).toList();
+      });
+      await watch.load();
+      await settingsSheet(t, FolioPage.tokens, watch: watch);
+      expect(find.text('COIN'), findsNWidgets(4));
+      for (final token in tokens) {
+        expect(find.text(token.network.network), findsOneWidget);
+        await choose(t, 'settings-token-${token.id}');
+        expect(find.text(token.address), findsOneWidget);
+        expect(
+          find.text(switch (token.network) {
+            Asset.sol => 'Mint address',
+            Asset.xrp => 'Issuer address',
+            _ => 'Contract address',
+          }),
+          findsOneWidget,
+        );
+        expect(find.text('Copy address'), findsNothing);
+      }
+      expect(find.text('usd'), findsOneWidget);
+      expect(calls.single.method, 'readTokens');
+      expect(calls.single.arguments, vector.a);
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Unreadable token settings allow retry and only then report an empty list',
+    (t) async {
+      const channel = MethodChannel('settings-test');
+      final watch = TokenSession(vector.a, sender, channel);
+      addTearDown(watch.dispose);
+      var attempts = 0;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (++attempts == 1) throw PlatformException(code: 'storage');
+        return [];
+      });
+      await watch.load();
+      await settingsSheet(t, FolioPage.tokens, watch: watch);
+      expect(find.text('No custom tokens yet'), findsNothing);
+      final retry = find.text('Try again');
+      await t.ensureVisible(retry);
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      expect(find.text('No custom tokens yet'), findsOneWidget);
+      expect(attempts, 2);
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Wallet format gives the matching derivation path on every network',
+    (t) async {
+      await settingsSheet(t, FolioPage.format);
+      expect(find.text("m/84'/0'/0'"), findsOneWidget);
+      expect(find.text("m/44'/60'/0'/0/0"), findsNWidgets(2));
+      expect(find.text("m/44'/501'/0'/0'"), findsOneWidget);
+      expect(find.text("m/44'/144'/0'/0/0"), findsOneWidget);
+    },
+    variant: ios,
+  );
+
   testWidgets(
     'Folio reminder survives locking and clears without a false check',
     (t) async {
@@ -168,7 +416,7 @@ void main() {
       expect(clipboard, isEmpty);
       await phone.tap('Copy support email');
       expect(find.text('Email address copied'), findsOneWidget);
-      await phone.tap('Your Bitcoin address');
+      await phone.tap('Wallet addresses');
       expect(find.text(vector.a), findsOneWidget);
       expect(clipboard, [
         {'text': 'help@coinsnug.com'},
@@ -348,7 +596,12 @@ void main() {
     expect(find.textContaining('Couldn’t open coinsnug.com'), findsNothing);
     await phone.tap('Privacy policy');
     expect(find.text('Automatic connections'), findsOneWidget);
-    expect(find.textContaining('your IP address and public Bitcoin address'), findsOneWidget);
+    expect(find.text('Transaction notifications'), findsNothing);
+    expect(find.textContaining('stops payment checks'), findsOneWidget);
+    expect(
+      find.textContaining('your IP address and public Bitcoin address'),
+      findsOneWidget,
+    );
     expect(find.textContaining('can link your payments'), findsOneWidget);
     expect(find.text('CoinSnug Pty Ltd'), findsOneWidget);
     expect(find.textContaining('CoinSnug Pty Ltd receives'), findsOneWidget);
@@ -478,7 +731,7 @@ void main() {
         if (lock) {
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         } else {
-          await phone.tap('Your Bitcoin address');
+          await phone.tap('Wallet addresses');
           expect(find.text(vector.a), findsOneWidget);
         }
         cues.clear();

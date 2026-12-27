@@ -1,4 +1,5 @@
 import 'package:coinsnug_btc/wallet_material.dart';
+
 import 'coin_art.dart' show WalletArt;
 import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';
@@ -184,15 +185,13 @@ class HaloIntro extends StatelessWidget {
                 const _Guidance(
                   icon: SnugIcon(SnugGlyph.privacy, size: 20, color: Snug.blue),
                   heading: 'Keep your words private',
-                  detail:
-                      'Anyone with these words can spend your Bitcoin. Never share them or take a screenshot. You’ll need them if you remove your Android screen lock.',
+                  detail: 'Anyone with these words can spend all six assets. Never share them or take a screenshot. You’ll need them if you remove your Android screen lock.',
                 ),
                 const Divider(height: 1),
                 const _Guidance(
                   icon: Icon(Icons.public_rounded, size: 20, color: Snug.blue),
                   heading: 'Automatic balance updates',
-                  detail:
-                      'CoinSnug refreshes your balance after setup and each regular unlock. To open the wallet offline, choose Unlock offline under Privacy and support on the lock screen.',
+                  detail: 'CoinSnug refreshes your balance after setup and each regular unlock. To open the wallet offline, choose Unlock offline under Privacy and support on the lock screen.',
                 ),
               ],
             ),

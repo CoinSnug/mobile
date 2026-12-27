@@ -168,49 +168,43 @@ void main() {
       }
     },
   );
-  test(
-    'A pre-upgrade payment with no known inputs allows only its own retry until seen',
-    () {
-      final old = Outbox.decode(one.txid, legacyRate: 2);
-      expect(old.reconcile(h).raw, one.txid);
-      expect(() => old.available(h), throwsFormatException);
-      expect(() => old.reserve(two), throwsFormatException);
-      expect(() => old.reserve(two, retry: one.txid), throwsFormatException);
-      expect(old.available(h, retry: one.txid), coins);
-      final updated = old.reserve(one, retry: one.txid);
-      expect(updated.available(h), [coins.last]);
-      expect(Outbox.decode(updated.raw).items[one.txid]!.legacy, isFalse);
-    },
-  );
-  test(
-    'Prefer independent inputs when the fee is the same and use verified change if needed',
-    () {
-      final box = Outbox.empty.reserve(one).acknowledge(one.txid);
-      final change = (
-        txid: one.txid,
-        vout: 1,
-        sats: one.change,
-        script: owner.scriptHex,
-      );
-      final independent = (
-        txid: coins.last.txid,
-        vout: 0,
-        sats: 60000,
-        script: owner.scriptHex,
-      );
-      final available = [change, independent];
-      expect(box.payment(vector.a, available, vector.b, 10000, 2).coins, [
-        independent,
-      ]);
-      expect(box.payment(vector.a, available, vector.b, 80000, 2).coins, [
-        change,
-      ]);
-      expect(
-        box.payment(vector.a, available, vector.b, 120000, 2).coins,
-        hasLength(2),
-      );
-    },
-  );
+  test('A pre-upgrade payment with no known inputs allows only its own retry until seen', () {
+    final old = Outbox.decode(one.txid, legacyRate: 2);
+    expect(old.reconcile(h).raw, one.txid);
+    expect(() => old.available(h), throwsFormatException);
+    expect(() => old.reserve(two), throwsFormatException);
+    expect(() => old.reserve(two, retry: one.txid), throwsFormatException);
+    expect(old.available(h, retry: one.txid), coins);
+    final updated = old.reserve(one, retry: one.txid);
+    expect(updated.available(h), [coins.last]);
+    expect(Outbox.decode(updated.raw).items[one.txid]!.legacy, isFalse);
+  });
+  test('Prefer independent inputs when the fee is the same and use verified change if needed', () {
+    final box = Outbox.empty.reserve(one).acknowledge(one.txid);
+    final change = (
+      txid: one.txid,
+      vout: 1,
+      sats: one.change,
+      script: owner.scriptHex,
+    );
+    final independent = (
+      txid: coins.last.txid,
+      vout: 0,
+      sats: 60000,
+      script: owner.scriptHex,
+    );
+    final available = [change, independent];
+    expect(box.payment(vector.a, available, vector.b, 10000, 2).coins, [
+      independent,
+    ]);
+    expect(box.payment(vector.a, available, vector.b, 80000, 2).coins, [
+      change,
+    ]);
+    expect(
+      box.payment(vector.a, available, vector.b, 120000, 2).coins,
+      hasLength(2),
+    );
+  });
   test('A pending receipt neither funds nor blocks another payment', () {
     final incoming = history112(address: owner, pending: 1);
     expect(Outbox.empty.available(incoming), coins);
@@ -382,7 +376,10 @@ void main() {
     final sent = Outbox.decode(attempt.dispatch.raw).reconcile(h);
     await t.pumpWidget(notice(sent, h, later));
     expect(find.text('First attempt 30 days ago'), findsOneWidget);
-    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    expect(
+      find.text('Check the original before sending the same payment again.'),
+      findsOneWidget,
+    );
     await t.tap(find.text('Payment status uncertain'));
     await t.pumpAndSettle();
     expect(find.textContaining('may still confirm'), findsOneWidget);
@@ -411,7 +408,10 @@ void main() {
     final mixed = Outbox.empty.reserve(two).prepare(one, now: firstAttempt);
     await t.pumpWidget(notice(mixed.dispatch, null, firstAttempt));
     expect(find.text('2 sends · View attempt times'), findsOneWidget);
-    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    expect(
+      find.text('Check the original before sending the same payment again.'),
+      findsOneWidget,
+    );
     await t.tap(find.text('Waiting for a network check'));
     await t.pumpAndSettle();
     expect(

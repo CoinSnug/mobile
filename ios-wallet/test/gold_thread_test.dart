@@ -201,7 +201,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Hide balance'));
       await t.pump();
-      expect(find.text('Payments hidden'), findsOneWidget);
+      expect(find.text('••••'), findsNWidgets(6));
+      expect(find.text('0.002 BTC'), findsNothing);
       expect(strand, findsNothing);
       await t.tap(find.text('Wallet'));
       await t.pump();

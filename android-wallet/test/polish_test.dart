@@ -1,10 +1,22 @@
+import 'package:coinsnug_btc/bitcoin_activity.dart';
+import 'package:coinsnug_btc/bitcoin_reader.dart';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'flow_test.dart' show Offline;
 import 'wallet_test.dart' as vector;
+
+class _Probe extends BitcoinReader {
+  int heads = 0;
+  @override
+  Future<bool> activityChanged(AddressHistory previous) async {
+    heads++;
+    return false;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -185,7 +197,10 @@ void main() {
           await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
         }
 
-        await t.pumpWidget(BitcoinApp(connect: () => service));
+        final probe = _Probe();
+        await t.pumpWidget(
+          BitcoinApp(connect: () => service, activityReader: () => probe),
+        );
         await t.pumpAndSettle();
         await checkAccess();
         final unlock = find.text('Unlock wallet');
@@ -210,6 +225,7 @@ void main() {
           spec.systemReduced,
         );
         await press(find.text('Activity'));
+        expect(probe.heads, 1);
         await press(find.text('Received', skipOffstage: false).first);
         expect(find.text('Transaction ID'), findsOneWidget);
         await checkAccess();

@@ -206,7 +206,8 @@ final class FlowMonth {
       if (signed) return false;
       final status = statusOf(tx, log.tip, stale: stale);
       final direction = directionOf(tx, status);
-      if ('$direction ${status.label}'.toLowerCase().contains(text)) return true;
+      if ('$direction ${status.label}'.toLowerCase().contains(text))
+        return true;
       if (tx.height != null &&
           'block ${tx.height}'.contains(needle) &&
           needle.isNotEmpty)

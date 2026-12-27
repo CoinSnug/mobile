@@ -26,10 +26,8 @@ final class WalletBridge: NSObject {
     private var walletID: UUID?
     private var session: UUID?
     private var publicAddress: String?
-    private var recentTip: (height: Int, expires: DispatchTime)?
-    private var usingReviewListing = false
-    private var changingNotifications = false
-    private let alerts = WatchNotifications.shared
+    private var accountAddresses: [String: String]?
+    private var historyReads: [String: Task<Void, Never>] = [:]
     private let storePolicy = StorePolicy()
     private var lookup: StoreLookup?
     private var storeGrant = StoreGrant()
@@ -72,6 +70,15 @@ final class WalletBridge: NSObject {
         UIApplication.shared.isProtectedDataAvailable && !UIScreen.main.isCaptured
     }
 
+    #if (DEBUG || CS_SANDBOX_PROFILE) && os(iOS)
+    // The sandbox receives only this decision, never a wallet identifier or address.
+    var canOpenSandbox: Bool {
+        ready && foreground && cover == nil && !needsLockFrame && approval == nil &&
+            session != nil && session == walletID &&
+            publicAddress != nil && storeGrant.permitsPayment()
+    }
+    #endif
+
     private func coverWindow(_ scene: UIScene?) {
         let windows = (scene as? UIWindowScene)?.windows ??
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
@@ -96,6 +103,7 @@ final class WalletBridge: NSObject {
 
     @objc private func inactive(_ note: Notification) {
         coverWindow(note.object as? UIScene)
+        cancelHistoryReads()
     }
 
     @objc private func background(_ note: Notification) {
@@ -159,13 +167,17 @@ final class WalletBridge: NSObject {
         cover = nil
     }
 
+    private func cancelHistoryReads() {
+        for read in historyReads.values { read.cancel() }
+        historyReads.removeAll()
+    }
+
     private func endSession() {
         generation &+= 1
+        cancelHistoryReads()
+        accountAddresses = nil
         session = nil
         publicAddress = nil
-        recentTip = nil
-        changingNotifications = false
-        usingReviewListing = false
         storeGrant = StoreGrant()
         let active = lookup
         lookup = nil
@@ -249,18 +261,47 @@ final class WalletBridge: NSObject {
                 reply(Self.unavailable)
                 return
             }
-            if method == "tip", let height = call.arguments as? Int, (840000...9999999).contains(height) {
-                recentTip = (height, .now() + .seconds(90))
-                reply(alerts.enrolled(owner: id, address: address))
+            let stamp = generation
+            let current = { [weak self] () -> Bool in
+                guard let self = self else { return false }
+                return self.generation == stamp && self.foreground && self.approval == nil &&
+                    self.walletID == id && self.session == id && self.publicAddress == address &&
+                    self.storeGrant.permitsPayment()
+            }
+            if method == "bindAccounts" {
+                // Bind the foreground history addresses once per authenticated visit.
+                guard let accounts = ActivityAccounts.parse(call.arguments),
+                      accountAddresses == nil || accountAddresses == accounts else {
+                    reply(Self.unavailable)
+                    return
+                }
+                accountAddresses = accounts
+                reply(true)
                 return
             }
-            guard method == "observe", let snapshot = WatchSnapshot.foreground(call.arguments),
-                  snapshot.height == recentTip?.height else {
-                reply(Self.unavailable)
+            if method == "history" {
+                guard let accounts = accountAddresses,
+                      let request = ActivityAccounts.history(call.arguments, accounts: accounts) else {
+                    reply(Self.unavailable)
+                    return
+                }
+                let network = request.network
+                historyReads[network]?.cancel()
+                historyReads[network] = Task { @MainActor [weak self] in
+                    guard !Task.isCancelled, current() else { reply(Self.unavailable); return }
+                    let page = try? await ChainHistory.read(network: network, address: request.address,
+                                                            cursor: request.cursor)
+                    guard !Task.isCancelled, let self = self else { reply(Self.unavailable); return }
+                    self.historyReads[network] = nil
+                    guard current(), self.accountAddresses == accounts, let page = page else {
+                        reply(Self.unavailable)
+                        return
+                    }
+                    reply(page.wire)
+                }
                 return
             }
-            alerts.observe(snapshot, owner: id, address: address)
-            reply(nil)
+            reply(FlutterMethodNotImplemented)
         case "scan":
             guard session != nil && approval == nil else { reply(Self.unavailable); return }
             camera.handle(call, result: reply)
@@ -278,49 +319,10 @@ final class WalletBridge: NSObject {
         let args = call.arguments
         let probe = method == "pending" && args == nil
         guard let id = walletID, probe || session == id else { reply(Self.unavailable); return }
-        if ["notificationSettings", "setNotificationSettings", "openNotificationSettings"].contains(method) {
-            guard session == id, approval == nil, !changingNotifications,
-                  let address = publicAddress else { reply(Self.unavailable); return }
-            if method == "openNotificationSettings" {
-                guard args == nil, let url = URL(string: UIApplication.openSettingsURLString) else {
-                    reply(false)
-                    return
-                }
-                UIApplication.shared.open(url, options: [:]) { ok in reply(ok) }
-                return
-            }
-            var next: WatchOptions?
-            if method == "setNotificationSettings" {
-                guard let value = WatchOptions.parse(args) else { reply(Self.unavailable); return }
-                next = value
-            } else if args != nil { reply(Self.unavailable); return }
-            let stamp = generation
-            let needsConnection = next?.enabled == true
-            // A delayed iOS answer must not enrol the address after Flutter's
-            // 60-second permission request has timed out.
-            let deadline = DispatchTime.now() + .seconds(58)
-            changingNotifications = true
-            let active = { [weak self] () -> Bool in
-                guard let self = self else { return false }
-                return self.generation == stamp && DispatchTime.now() < deadline &&
-                    self.foreground && self.session == id &&
-                    self.publicAddress == address && self.approval == nil &&
-                    (!needsConnection || self.storeGrant.permitsPayment())
-            }
-            let tip = recentTip.flatMap { DispatchTime.now() < $0.expires ? $0.height : nil }
-            alerts.settings(owner: id, address: address, change: next, tip: tip,
-                            review: usingReviewListing, valid: active) { [weak self] result in
-                if let self = self, self.generation == stamp { self.changingNotifications = false }
-                guard active(), let values = result else { reply(Self.unavailable); return }
-                reply(values)
-            }
-            return
-        }
         if method == "checkForUpdate" {
             guard args == nil, lookup == nil, approval == nil else { reply("unavailable"); return }
+            cancelHistoryReads()
             storeGrant = StoreGrant()
-            usingReviewListing = false
-            alerts.pause()
             // If an update is already known to be required there is no
             // reason to contact the store again on this installation.
             guard storePolicy.updateURL == nil else { reply("required"); return }
@@ -339,21 +341,13 @@ final class WalletBridge: NSObject {
                 }
                 let status = self.storePolicy.evaluate(data)
                 self.storeGrant.record(status)
-                if status == .ok, let address = self.publicAddress {
-                    self.alerts.online(owner: id, address: address, review: false)
-                }
                 reply(status.rawValue)
             }
             return
         }
         if method == "allowUnlisted" {
             guard args == nil, lookup == nil, approval == nil else { reply(false); return }
-            let allowed = storeGrant.allowUnlisted()
-            if allowed, let address = publicAddress {
-                usingReviewListing = true
-                alerts.online(owner: id, address: address, review: true)
-            }
-            reply(allowed)
+            reply(storeGrant.allowUnlisted())
             return
         }
         if method == "openUpdate" {
@@ -385,9 +379,9 @@ final class WalletBridge: NSObject {
                 DispatchQueue.main.async {
                     guard self.generation == stamp && self.foreground else { reply(Self.unavailable); return }
                     // Only the authenticated address that passed the encrypted
-                    // state's owner check can ever be enrolled for alerts.
+                    // state's owner check can enable history or sandbox access.
                     if method == "pending", self.session == id, let address = args as? String,
-                       WatchReader.validAddress(address) { self.publicAddress = address }
+                       ActivityAccounts.validOwner(address) { self.publicAddress = address }
                     reply(value)
                 }
             } catch { DispatchQueue.main.async { reply(Self.unavailable) } }
@@ -408,11 +402,12 @@ final class WalletBridge: NSObject {
         }
         guard let request = request, !recentTokens.contains(request.token),
               (request.action == .create) == (walletID == nil),
-              request.action != .payment || storeGrant.permitsPayment(),
-              (request.action == .payment) == (session != nil) else { reply("blocked"); return }
+              !request.action.isPayment || storeGrant.permitsPayment(),
+              (request.action.isPayment) == (session != nil) else { reply("blocked"); return }
         recentTokens.append(request.token)
         if recentTokens.count > 128 { recentTokens.removeFirst() }
         let ticket = Approval(request, reply)
+        cancelHistoryReads()
         approval = ticket
         guard ticket.context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
         else { finish(ticket, "passcode"); return }
@@ -439,17 +434,12 @@ final class WalletBridge: NSObject {
         ticket.context.interactionNotAllowed = true
         let action = ticket.request.action
         let id = walletID
-        if action == .delete || action == .create {
-            // Clear the public subscription before a destructive commit so a
-            // crash, background transition or timeout cannot leave it active.
-            do { try alerts.erase() } catch { finish(ticket, "unavailable"); return }
-        }
         let input = ticket.request.input
         queue.async {
             let valid = {
                 DispatchQueue.main.sync {
                     self.approval === ticket && self.foreground && DispatchTime.now() < ticket.deadline &&
-                        (action != .payment || self.storeGrant.permitsPayment())
+                        (!action.isPayment || self.storeGrant.permitsPayment())
                 }
             }
             do {
@@ -462,7 +452,7 @@ final class WalletBridge: NSObject {
                     guard let data = input else { throw VaultFailure.invalid }
                     record = try archive.create(data, valid: valid)
                     secret = try archive.open(record)
-                case .open, .payment:
+                case .open, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
                     guard let current = id else { throw VaultFailure.invalid }
                     record = current
                     secret = try archive.open(current)
@@ -475,16 +465,14 @@ final class WalletBridge: NSObject {
                 DispatchQueue.main.async {
                     guard self.approval === ticket else { return }
                     guard self.foreground, DispatchTime.now() < ticket.deadline,
-                          action != .payment || self.storeGrant.permitsPayment() else {
+                          !action.isPayment || self.storeGrant.permitsPayment() else {
                         self.finish(ticket, "cancelled")
                         return
                     }
                     if let bytes = secret {
-                        if action != .payment {
-                            self.alerts.pause()
+                        if !action.isPayment {
                             self.publicAddress = nil
-                            self.recentTip = nil
-                            self.usingReviewListing = false
+                            self.accountAddresses = nil
                         }
                         self.walletID = record
                         self.session = record

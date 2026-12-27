@@ -66,7 +66,7 @@ private data class Record(
 
 // Refuse deeply nested or excessively fragmented data before JSONTokener
 // allocates objects. Only accept actual integers, never coerced strings or floats.
-private fun json(bytes: ByteArray): Any {
+internal fun watchJson(bytes: ByteArray): Any {
     val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
     var depth = 0
     var budget = 500_000
@@ -134,7 +134,7 @@ internal class WatchScan(
 
     private fun summary(): Stats {
         val (left, right) = pair("address/$address", 8192) {
-            val obj = json(it) as JSONObject
+            val obj = watchJson(it) as JSONObject
             require(obj.get("address") == address)
             val stats = obj.getJSONObject("chain_stats")
             Stats(stats.amount("tx_count", UINT_MAX), stats.amount("funded_txo_count", UINT_MAX),
@@ -187,7 +187,7 @@ internal class WatchScan(
     }
 
     private fun page(data: ByteArray, remaining: Long): List<Record> {
-        val items = json(data) as JSONArray
+        val items = watchJson(data) as JSONArray
         require(items.length().toLong() in listOf(minOf(25L, remaining), minOf(50L, remaining)))
         var ceiling = rows.lastOrNull()?.height ?: height
         val unique = mutableSetOf<String>()

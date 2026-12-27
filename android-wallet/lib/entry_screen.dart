@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
+
 import 'choice_art.dart';
 import 'finish.dart';
 import 'halo.dart' show HaloExit;
@@ -412,9 +414,8 @@ class _Wash extends CustomPainter {
         at,
         radius,
         Paint()
-          ..shader = RadialGradient(
-            colors: [color, color.withAlpha(0)],
-          ).createShader(bounds),
+          ..shader = RadialGradient(colors: [color, color.withAlpha(0)])
+              .createShader(bounds),
       );
     }
   }

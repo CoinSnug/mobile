@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flutter/widgets.dart';
 
 /// A 100-unit emblem plus 10 units on each side for the contact shadow.
@@ -96,11 +97,7 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
         const [0, .5, 1],
       ),
   );
-  canvas.drawCircle(
-    dot,
-    r - .8,
-    Paint()..color = const Color(0xffcc7711),
-  );
+  canvas.drawCircle(dot, r - .8, Paint()..color = const Color(0xffcc7711));
   canvas.drawCircle(
     dot + const Offset(.12, .46),
     r - 1.35,

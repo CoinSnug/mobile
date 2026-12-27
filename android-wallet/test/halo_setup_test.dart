@@ -3,6 +3,7 @@ import 'package:coinsnug_btc/main.dart' as app;
 import 'package:coinsnug_btc/wallet.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'motion122_test.dart' show MotionFixture;
 import 'resume1221_test.dart' show background, foreground;
 import 'wallet_test.dart' as vector;

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/wallet.dart';
+
 import 'wallet_test.dart' show a, b;
 
 Coin coin(int n, int value) => (

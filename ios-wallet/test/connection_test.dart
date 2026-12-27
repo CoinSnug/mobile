@@ -134,6 +134,18 @@ void main() {
             await press(find.byTooltip('Privacy and support'));
             expect(find.text('CoinSnug · Privacy policy'), findsOneWidget);
             expect(find.text('Automatic connections'), findsOneWidget);
+            expect(
+              find.textContaining('checks its public App Store listing for updates'),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining('Apple receives your IP address and the app identifier'),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining(RegExp('australia', caseSensitive: false)),
+              findsNothing,
+            );
             expect(find.textContaining('Blockstream and mempool.space receive your IP address and public Bitcoin address'), findsOneWidget);
             expect(find.textContaining('the same address for deposits and change'), findsOneWidget);
             expect(find.textContaining('can link your payments'), findsOneWidget);

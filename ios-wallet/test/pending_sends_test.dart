@@ -382,7 +382,7 @@ void main() {
     final sent = Outbox.decode(attempt.dispatch.raw).reconcile(h);
     await t.pumpWidget(notice(sent, h, later));
     expect(find.text('First attempt 30 days ago'), findsOneWidget);
-    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    expect(find.text('Check the original before sending the same payment again.'), findsOneWidget);
     await t.tap(find.text('Payment status uncertain'));
     await t.pumpAndSettle();
     expect(find.textContaining('may still confirm'), findsOneWidget);
@@ -411,7 +411,7 @@ void main() {
     final mixed = Outbox.empty.reserve(two).prepare(one, now: firstAttempt);
     await t.pumpWidget(notice(mixed.dispatch, null, firstAttempt));
     expect(find.text('2 sends · View attempt times'), findsOneWidget);
-    expect(find.text('Do not send a second payment.'), findsOneWidget);
+    expect(find.text('Check the original before sending the same payment again.'), findsOneWidget);
     await t.tap(find.text('Waiting for a network check'));
     await t.pumpAndSettle();
     expect(

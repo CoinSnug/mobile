@@ -179,8 +179,7 @@ class ActivityMore extends StatelessWidget {
                 ProbeFailure.timeout =>
                   'Loading older activity timed out. Try again.',
                 ProbeFailure.limited => limitedHint,
-                _ =>
-                  'Older activity is unavailable. Earlier results are still shown.',
+                _ => 'Older activity is unavailable. Earlier results are still shown.',
               },
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -195,9 +194,9 @@ class ActivityMore extends StatelessWidget {
             key: Key(id),
             onPressed: seconds > 0 ? null : onMore,
             style: OutlinedButton.styleFrom(
-              disabledForegroundColor: Theme.of(
-                context,
-              ).colorScheme.onSurfaceVariant,
+              disabledForegroundColor: Theme.of(context)
+                  .colorScheme
+                  .onSurfaceVariant,
               minimumSize: const Size.fromHeight(48),
             ),
             child: Text(

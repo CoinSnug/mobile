@@ -198,7 +198,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Unlock wallet'), findsOneWidget);
       expect(live.events, isNot(contains('post')));
-      expect(find.text('Bitcoin sent'), findsNothing);
+      expect(find.text('Payment sent'), findsNothing);
       await t.pumpWidget(const SizedBox.shrink());
     },
   );

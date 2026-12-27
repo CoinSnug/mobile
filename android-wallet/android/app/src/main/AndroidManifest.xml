@@ -11,6 +11,11 @@
     <!-- Play Core binds to the Play Store after wallet authentication. -->
     <queries>
         <package android:name="com.android.vending" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
     <application
         android:name="${applicationName}"
@@ -43,6 +48,7 @@
             </intent-filter>
         </activity>
         <meta-data android:name="com.coinsnug.wallet.CHANNEL" android:value="${coinSnugChannel}" />
+        <meta-data android:name="com.coinsnug.wallet.CHECKOUT" android:value="${coinSnugCheckout}" />
         <meta-data android:name="flutterEmbedding" android:value="2" />
         <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
     </application>

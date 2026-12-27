@@ -1,57 +1,53 @@
 # CoinSnug for Android and iPhone
 
-CoinSnug is a self-custody Bitcoin wallet. Both mobile projects are at **12.6.3**. The [changelog](CHANGELOG.md) covers fiat estimates, optional payment alerts, interrupted payments and the updated artwork.
+CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP and USDT on Ethereum. Both projects also handle compatible custom tokens on Ethereum, BNB Smart Chain, Solana and XRP Ledger. Check the network, contract, mint or issuer before sending. ETH and BNB can share the same address string on different networks.
 
-> **Source review.** Both apps target Bitcoin mainnet. Use an empty test wallet. Keep real recovery words and funds out of review builds. An independent security review is pending.
-
-| Platform | Project | App version | Native code | Minimum OS |
+| Platform | Source milestone | App version (build) | Native code | Minimum OS |
 | --- | --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.6.3](android-wallet/REVIEW.md) | 1.0.59 (62) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.6.3](ios-wallet/REVIEW.md) | 1.0.59 (62) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.8.9](android-wallet/REVIEW.md) | 1.0.81 (84) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.8.10](ios-wallet/REVIEW.md) | 1.0.82 (85) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
-**Android Direct APK.** [Download 1.0.59 (62)](https://coinsnug.com/download/android/) and verify the [release record](SNAPSHOT.md#android-direct-apk), [checksum](releases/android/CoinSnug-1.0.59-Direct.apk.sha256) and [signing certificate](BUILDING.md#verify-the-direct-apk). The iPhone source is available here. App Store and Google Play distribution are pending.
+> **For source review.** These apps can access mainnet. Use disposable wallets on empty test devices. Never enter real recovery words or send funds to any example address. An independent security review is pending.
 
-## Start with the source
+[Changes](CHANGELOG.md) · [Build and review](BUILDING.md) · [Source snapshot](SNAPSHOT.md) · [Report a security issue](SECURITY.md)
 
-Both app directories contain a complete Flutter project. Keep their separate lockfiles. A change to one app does not automatically update the other.
+## Explore the source
 
-| What to inspect | Where to start in each project |
+Each folder contains its own Flutter project and locked dependencies. Select one project and follow the paths below.
+
+| Review area | Files |
 | --- | --- |
-| Wallet setup and locking | `lib/entry_screen.dart`, `lib/choice_art.dart` and `lib/main.dart` |
-| Recovery and transaction handling | `lib/wallet.dart` and `lib/bitcoin_address.dart` |
-| Network requests | `lib/live.dart`, `lib/bitcoin_reader.dart` and `lib/bitcoin_probe.dart` |
-| Payment state | `lib/payment_log.dart` and `lib/pending_sends.dart` |
-| Fiat estimates | `lib/fiat.dart` |
-| Confirmation alerts | `lib/notification_settings.dart`, [Kotlin](android-wallet/android/app/src/main/kotlin/com/coinsnug/wallet/WatchNotifications.kt) and [Swift](ios-wallet/ios/Runner/WatchNotifications.swift) |
-| Receipt presentation | `lib/flow_receipt.dart` |
-| Tests | `test/`, plus `tools/native/` on Android and `ios/RunnerTests/` on iPhone |
+| Setup and unlocking | `lib/main.dart`, `lib/entry_screen.dart`, `lib/wallet.dart` |
+| Payments and recovery | `lib/pending_sends.dart`, `lib/payment_log.dart`, `lib/activity_recovery.dart` |
+| Custom assets | `lib/token_sheet.dart`, `lib/token_payments.dart`, `lib/token_history.dart` |
+| Activity and portfolio history | `lib/activity_feed.dart`, `lib/portfolio_activity.dart` |
+| Optional checkout preview | `lib/buy_sandbox.dart` |
+| Tests | `test/` in each project, plus [Android native tests](android-wallet/tools/native/) and [iPhone native tests](ios-wallet/ios/RunnerTests/) |
 
-## Check a clean checkout
+The Buy preview uses a private MoonPay sandbox. Normal builds leave it disabled. The repository excludes the hosted service, client configuration, deployment tools and signing credentials. No production checkout or installer accompanies this snapshot.
 
-Use Python 3.10+ with Flutter **3.50.4 for Android** or **3.41.5 for iPhone**. Put the corresponding SDK on PATH and run the command for the app under review. On Windows replace `python3` with `py -3`.
+## Verify a clean checkout
+
+Run these offline checks from the repository root using Python 3.10 or later. On Windows use `py -3` in place of `python3`.
 
 ```sh
-python3 -IB tools/verify.py
-python3 -IB tools/check_flutter.py android-wallet
-# In a shell using Flutter 3.41.5
-python3 -IB tools/check_flutter.py ios-wallet
+python3 -IB tools/verify.py --fresh
+python3 -IB android-wallet/tools/check_android.py
+python3 -IB tools/check_ios.py
+python3 -IB android-wallet/tools/verify_android_payments.py
+python3 -IB ios-wallet/tools/verify_ios_payments.py
+python3 -IB tools/review_android.py --prepare-only
 ```
 
-See [build instructions](BUILDING.md) for simulator, unsigned Android, and isolated Bitcoin Core checks. The [snapshot notes](SNAPSHOT.md) describe the changes to packaging and the limits of verification.
+See [BUILDING.md](BUILDING.md) for the separate Flutter versions, full test suites, isolated Bitcoin Core checks and unsigned native builds. The [historical verification records](SNAPSHOT.md#android-direct-apk) apply only to earlier signed packages.
 
-## Protect your wallet
+## Privacy and review safety
 
-After successful authentication during setup, restoration or a normal unlock, each app checks its version. The Direct APK contacts coinsnug.com, which sees the IP address. Google Play builds and iPhone builds use their respective stores, which can see the app identifier and IP address. If the check permits a connection, the wallet refreshes automatically. Blockstream and mempool.space see the public Bitcoin address and device IP address. Locking ends the interactive session. Each payment still requires separate approval.
+Online use can disclose the device IP address and public account or transaction details to network services. Update and price requests also contact external providers. Read the in-app privacy policy before connecting. **Unlock offline** skips the automatic connection for that session.
 
-When the online dashboard shows the balance, Coinbase receives a public BTC rate request and the IP address. The wallet calculates USD, AUD or EUR estimates locally. Hiding the balance pauses price requests.
+Android offers optional background confirmation alerts. They start disabled. The iPhone version updates history in the foreground and removes the earlier notification feature. The two review documents above describe platform behaviour and test limitations.
 
-Confirmation alerts are off by default. If enabled, each phone can perform background version and public address checks while locked. A separate backup-excluded record holds the public address, options and progress. The watcher cannot sign or send payments. Offline unlock pauses alerts until a successful online unlock. Disable alerts to clear that record and the local notices.
-
-Tap the shield on the lock screen to read the privacy policy before unlocking. Choose **Unlock offline** there to skip the automatic connection for one session. The [Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) notes explain the private test settings for use before store listing.
-
-Both apps use Blockstream and mempool.space for Bitcoin data. Blockstream also supplies fee estimates and handles signed transaction broadcasts. The wallet reuses one address for deposits and change. This can link payments. Fixtures and sample addresses in this repository are public. Never fund one.
-
-CoinSnug will never ask for recovery words in an issue, pull request, support message or website. Use [private reporting](SECURITY.md) for security problems. Review builds and community forks carry no statement of store approval.
+Never include recovery words, wallet files, real transaction details or checkout URLs in reports. Use [private reporting](SECURITY.md) for security issues.
 
 ## Licence and contributions
 

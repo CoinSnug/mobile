@@ -161,7 +161,11 @@ void main() {
         (_confirmed, 'Confirmed', 'Sent'),
         (_income, 'Confirmed', 'Received'),
         (_confirmed.archived(), 'Status unknown', 'Outgoing'),
-        (Payment(_id, 100, 0, 950001, _time, false), 'Status unknown', 'Incoming'),
+        (
+          Payment(_id, 100, 0, 950001, _time, false),
+          'Status unknown',
+          'Incoming',
+        ),
       ]) {
         await _show(
           t,

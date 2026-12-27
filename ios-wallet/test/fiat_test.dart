@@ -275,6 +275,9 @@ void main() {
       expect(p.requests.length, 2);
       await t.pump(_second * 10);
       expect(p.requests.last.closed, isTrue);
+      expect(p.feed.loading, isFalse);
+      expect(p.feed.rates, isNull);
+      expect(p.updates, 1); // End the initial chart wait after timeout.
       p.feed
         ..pull()
         ..pull();
@@ -285,7 +288,7 @@ void main() {
         request.response.complete(_quote);
       }
       await t.pump(_second * 120);
-      expect(p.updates, 0);
+      expect(p.updates, 1); // No additional updates after closing.
       expect(p.requests.length, 3);
     },
   );

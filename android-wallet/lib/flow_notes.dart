@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:flutter/widgets.dart';
+
 import 'payment_log.dart';
 
 /// Private, optional annotations in the encrypted display snapshot.

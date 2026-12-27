@@ -12,6 +12,19 @@ fun coinSnugFlag(name: String) = coinSnugDefines.contains(
 val localReview = coinSnugFlag("COINSNUG_LOCAL_REVIEW")
 val directApk = coinSnugFlag("COINSNUG_DIRECT_APK")
 require(!(localReview && directApk)) { "Select exactly one APK channel" }
+// A sandbox is a separate, private release-mode APK on the original
+// installation channel. Never put client credentials into a normal APK or AAB.
+val sandbox = coinSnugFlag("COINSNUG_BUY_SANDBOX")
+val privateTest = coinSnugFlag("COINSNUG_PRIVATE_TEST")
+require(sandbox == privateTest && (!sandbox || (localReview xor directApk))) {
+    "Sandbox requires a private test APK on one channel"
+}
+val checkoutKeys = setOf("CS_SANDBOX_HOST", "CS_SANDBOX_TOKEN", "CS_TEST_PUBLISHABLE")
+val checkoutFields = coinSnugDefines.filter { it.isNotEmpty() }.map {
+    String(Base64.getDecoder().decode(it), Charsets.UTF_8).substringBefore('=')
+}.filter { it in checkoutKeys }
+require(checkoutFields.isEmpty() || (sandbox && checkoutFields.size == 3 &&
+    checkoutFields.toSet() == checkoutKeys)) { "Unexpected sandbox configuration" }
 val directCert = if (directApk) requireNotNull(System.getenv("CS_DIRECT_CERT_SHA256")) else ""
 if (directApk) require(Regex("[0-9a-f]{64}").matches(directCert)) { "Expected direct signer digest" }
 if (localReview || directApk) {
@@ -58,6 +71,8 @@ android {
         }
     }
     defaultConfig {
+        buildConfigField("boolean", "COINSNUG_BUY_SANDBOX", sandbox.toString())
+        manifestPlaceholders["coinSnugCheckout"] = if (sandbox) "sandbox" else "off"
         buildConfigField("boolean", "COINSNUG_LOCAL_REVIEW", localReview.toString())
         buildConfigField("boolean", "COINSNUG_DIRECT_APK", directApk.toString())
         buildConfigField("String", "CS_DIRECT_CERT_SHA256", "\"$directCert\"")
@@ -79,5 +94,6 @@ flutter { source = "../.." }
 
 dependencies {
     implementation("com.google.android.play:app-update:2.1.0")
+    implementation("androidx.browser:browser:1.9.0")
     implementation(files("libs/zxing-core-3.5.3.jar"))
 }

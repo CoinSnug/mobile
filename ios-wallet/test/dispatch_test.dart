@@ -81,11 +81,26 @@ void main() {
           findsOneWidget,
         );
         expect(h.journal, dispatched ? attempt.dispatch.raw : data.box.raw);
-        expect(find.text('Pending'), findsOneWidget);
+        expect(
+          find.textContaining(dispatched ? '2 sends pending' : 'Send pending'),
+          findsOneWidget,
+        );
+        expect(find.text('Checking payment status'), findsNothing);
+        expect(find.text('Review same transaction'), findsNothing);
+        await data.tap(t, 'Activity');
         expect(
           find.text('Checking payment status'),
           dispatched ? findsOneWidget : findsNothing,
         );
+        if (dispatched) {
+          expect(find.text('2 sends · View attempt times'), findsOneWidget);
+          expect(find.text('Review same transaction'), findsOneWidget);
+          // Recovery for the missing second send sits above the timeline.
+          await t.drag(find.byType(CustomScrollView), const Offset(0, -500));
+          await t.pumpAndSettle();
+        }
+        expect(find.text('Pending'), findsOneWidget);
+        await data.tap(t, 'Wallet');
         await data.tap(t, 'Send');
         expect(
           find.text(dispatched ? 'Available · 0 BTC' : 'Available · 0.001 BTC'),

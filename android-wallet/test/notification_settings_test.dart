@@ -51,7 +51,15 @@ class _Phone {
         return config;
       case 'setNotificationSettings':
         final choices = call.arguments as Map<Object?, Object?>;
-        expectSync(choices.keys, unorderedEquals(_defaults.keys));
+        expectSync(
+          choices.keys,
+          unorderedEquals([
+            ..._defaults.keys,
+            if (config['bitcoinOnly'] == true && choices['expand'] == true)
+              'expand',
+          ]),
+        );
+        if (choices['expand'] == true) config['bitcoinOnly'] = false;
         writes.add(choices);
         if (pending != null) return pending!.future;
         if (fail) throw PlatformException(code: 'closed');
@@ -187,29 +195,51 @@ void main() {
     );
   }
 
+  testWidgets('Older Bitcoin consent only expands by explicit choice', (
+    t,
+  ) async {
+    final phone = _Phone(t);
+    phone.config.addAll({
+      'enabled': true,
+      'ready': true,
+      'permission': 'allowed',
+      'bitcoinOnly': true,
+    });
+    await phone.start();
+    expect(phone.writes, isEmpty);
+    await phone.tap('Show amounts');
+    expect(phone.writes.last.containsKey('expand'), isFalse);
+    await phone.tap('Enable all six assets');
+    expect(phone.writes.last['expand'], isTrue);
+    expect(phone.writes.last['amounts'], isTrue);
+    expect(find.text('Enable all six assets'), findsNothing);
+    expect(find.textContaining('USDT on Ethereum'), findsOneWidget);
+    await phone.finish();
+  }, variant: android);
+
   testWidgets(
     'Alerts require opt-in, separate directions and hide amounts by default',
     (t) async {
       final phone = _Phone(t);
       await phone.start();
       phone.toggle(master, on: false, enabled: true);
-      phone.toggle('Bitcoin received', on: true, enabled: false);
-      phone.toggle('Bitcoin sent', on: true, enabled: false);
+      phone.toggle('Incoming payments', on: true, enabled: false);
+      phone.toggle('Outgoing payments', on: true, enabled: false);
       phone.toggle('Show amounts', on: false, enabled: false);
-      expect(find.text('First Bitcoin confirmation'), findsOneWidget);
+      expect(find.text('First confirmation'), findsOneWidget);
       expect(find.textContaining('mempool.space'), findsWidgets);
       expect(find.textContaining('network fees'), findsOneWidget);
       await phone.tap(master);
       expect(phone.writes.single, {..._defaults, 'enabled': true});
       phone.toggle(master, on: true, enabled: true);
-      await phone.tap('Bitcoin sent');
+      await phone.tap('Outgoing payments');
       expect(phone.writes.last['sent'], false);
       expect(phone.writes.last['received'], true);
-      await phone.tap('Bitcoin received');
+      await phone.tap('Incoming payments');
       expect(phone.writes, hasLength(2));
       expect(find.textContaining('Keep one payment type on'), findsOneWidget);
-      await phone.tap('Bitcoin sent');
-      await phone.tap('Bitcoin received');
+      await phone.tap('Outgoing payments');
+      await phone.tap('Incoming payments');
       await phone.tap('Show amounts');
       for (final depth in [3, 6, 1]) {
         await phone.tap('$depth');
@@ -236,7 +266,7 @@ void main() {
       await t.tap(find.byTooltip('Close'));
       await t.pumpAndSettle();
       await phone.tap('Notifications');
-      phone.toggle('Bitcoin received', on: false, enabled: true);
+      phone.toggle('Incoming payments', on: false, enabled: true);
       phone.toggle('Show amounts', on: true, enabled: true);
       await phone.tap(master);
       expect(phone.writes.last['enabled'], isFalse);
@@ -447,7 +477,7 @@ void main() {
     final phone = _Phone(t);
     await phone.start(compact: true);
     await phone.tap(master);
-    await phone.tap('Bitcoin sent');
+    await phone.tap('Outgoing payments');
     await phone.tap('Show amounts');
     await phone.tap('6');
     expect(phone.writes.last['confirmations'], 6);

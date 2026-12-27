@@ -1,7 +1,10 @@
 import 'package:coinsnug_btc/wallet_material.dart';
-import 'bitcoin_address.dart';
 
-/// Fixed-size byte-mode QR version 3-L for a canonical 42-byte bc1q address.
+import 'bitcoin_address.dart';
+import 'assets.dart';
+import 'wallet.dart' show nativeDestination;
+
+/// Fixed-size byte-mode QR version 3-L for a validated ASCII mainnet address.
 /// One block of 55 data and 15 parity bytes. The white border is included.
 final class AddressQR {
   static const size = 37;
@@ -9,17 +12,29 @@ final class AddressQR {
   bool dark(int x, int y) =>
       x >= 4 && y >= 4 && x < 33 && y < 33 && _grid[y - 4][x - 4] == 1;
 
-  AddressQR(String text) {
-    if (!text.startsWith('bc1q') ||
-        BitcoinAddress.parse(text)?.text != text ||
-        text.length != 42)
+  AddressQR(String text, {Asset asset = Asset.btc}) {
+    if (text.isEmpty ||
+        text.length > 53 ||
+        text.codeUnits.any((v) => v > 127)) {
       throw const FormatException();
-    final bytes = [0x42, 0xa0 | text.codeUnitAt(0) >> 4];
-    for (var i = 1; i < 42; i++) {
+    }
+    if (asset == Asset.btc) {
+      if (!text.startsWith('bc1q') ||
+          BitcoinAddress.parse(text)?.text != text ||
+          text.length != 42)
+        throw const FormatException();
+    } else if (nativeDestination(asset, text) != text) {
+      throw const FormatException();
+    }
+    final bytes = [
+      0x40 | (text.length >> 4),
+      ((text.length & 15) << 4) | (text.codeUnitAt(0) >> 4),
+    ];
+    for (var i = 1; i < text.length; i++) {
       bytes.add((text.codeUnitAt(i - 1) & 15) << 4 | text.codeUnitAt(i) >> 4);
     }
-    bytes.add((text.codeUnitAt(41) & 15) << 4);
-    for (var i = 0; i < 11; i++) {
+    bytes.add((text.codeUnitAt(text.length - 1) & 15) << 4);
+    for (var i = 0; bytes.length < 55; i++) {
       bytes.add(i.isEven ? 0xec : 0x11);
     }
     bytes.addAll(_parity(bytes));
@@ -109,7 +124,8 @@ final class AddressQR {
 class AddressPainter extends CustomPainter {
   final String text;
   final AddressQR grid;
-  AddressPainter(this.text) : grid = AddressQR(text);
+  AddressPainter(this.text, {Asset asset = Asset.btc})
+    : grid = AddressQR(text, asset: asset);
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:coinsnug_btc/payment_log.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'accounting11821_test.dart' as cases;
 import 'fixtures112.dart';
 
@@ -58,9 +59,8 @@ void main() {
           isTrue,
         );
         expect(box.reconcile(rival).raw, box.raw);
-        final recovered = PaymentLog.decode(
-          live.encode(),
-        ).update(cases.original, ids, pending: box.items);
+        final recovered = PaymentLog.decode(live.encode())
+            .update(cases.original, ids, pending: box.items);
         expect(recovered.afterPendingSends(cases.original.balance), 94716);
         expect(recovered.entries.first.txid, cases.a.txid);
         expect(recovered.entries.first.missing, isFalse);
@@ -152,9 +152,9 @@ void main() {
           .update(a, const <String>{})
           .submitted(id, 5050, 50);
       expect(log.afterPendingSends(a.balance), 94950);
-      final persisted = PaymentLog.decode(
-        log.encode(),
-      ).update(a, {id}).update(a, {id});
+      final persisted = PaymentLog.decode(log.encode())
+          .update(a, {id})
+          .update(a, {id});
       expect(persisted.afterPendingSends(a.balance), 94950);
       expect(persisted.update(b, {id}).afterPendingSends(b.balance), b.balance);
       expect(

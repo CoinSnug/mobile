@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+
 import 'package:coinsnug_btc/wallet_material.dart';
 
 enum SnugGlyph {

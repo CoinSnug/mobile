@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+
 import 'package:flutter/rendering.dart';
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
@@ -209,8 +210,9 @@ void main() {
           'Payment confirmed.',
           'Nothing sent.',
           'Status uncertain.',
-          'Bitcoin sent',
-          'Checking payment status',
+          'Payment sent',
+          'Send pending',
+          '2 sends pending',
           'Review same transaction',
           'Available ·',
           '0.002 BTC',
@@ -225,9 +227,8 @@ void main() {
         await t.runAsync(() async {
           final img = await root.toImage(pixelRatio: 1.0);
           final data = await img.toByteData(format: ui.ImageByteFormat.png);
-          File(
-            '$capture/${scenario.name}-$tag.png',
-          ).writeAsBytesSync(data!.buffer.asUint8List());
+          File('$capture/${scenario.name}-$tag.png')
+              .writeAsBytesSync(data!.buffer.asUint8List());
           img.dispose();
         });
       }
@@ -335,6 +336,11 @@ void main() {
       }
 
       await openWallet();
+      if (retry) {
+        expect(find.textContaining('Send pending'), findsOneWidget);
+        expect(find.text('Review same transaction'), findsNothing);
+        await press('Activity');
+      }
       await press(retry ? 'Review same transaction' : 'Send');
       await t.enterText(find.byType(TextField).first, vector.b);
       await t.enterText(
@@ -360,13 +366,16 @@ void main() {
         expect(find.textContaining('Nothing sent.'), findsNothing);
         if (scenario == _Case.confirmedDuringRetry) {
           expect(ledger.journal, isEmpty);
-          expect(find.text('Payment confirmed.'), findsOneWidget);
+          expect(find.text('Payment confirmed.'), findsNothing);
+          expect(find.textContaining('· Confirmed'), findsOneWidget);
+          expect(find.textContaining('Send pending'), findsNothing);
         } else {
           expect(find.textContaining('No new submission.'), findsOneWidget);
           expect(Outbox.decode(ledger.journal).items.keys, [
             ledger.expected.first.txid,
           ]);
-          expect(find.text('Checking payment status'), findsOneWidget);
+          expect(find.textContaining('Send pending'), findsOneWidget);
+          expect(find.text('Checking payment status'), findsNothing);
         }
       } else if (hasPrior) {
         final cancelled = scenario == _Case.cancelled;
@@ -385,9 +394,9 @@ void main() {
             .text('Payment confirmed.')
             .evaluate()
             .isNotEmpty;
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         expect(
-          find.text('Checking payment status'),
+          find.textContaining('Send pending'),
           cancelled ? findsNothing : findsOneWidget,
         );
         expect(
@@ -398,8 +407,7 @@ void main() {
         expect(
           keepCurrent && !oldConfirmation,
           isTrue,
-          reason:
-              'A different payment must not replace the current outcome with a generic confirmation.',
+          reason: 'A different payment must not replace the current outcome with a generic confirmation.',
         );
       } else if (expiring || writeError) {
         expect(ledger.posts, isEmpty);
@@ -427,12 +435,11 @@ void main() {
         expect(
           full && !blocked && retained == 0,
           isTrue,
-          reason:
-              'A definite pre-broadcast expiry must not create a pending payment.',
+          reason: 'A definite pre-broadcast expiry must not create a pending payment.',
         );
       } else {
         expect(ledger.posts, [ledger.expected.first.txid]);
-        expect(find.text('Bitcoin sent'), findsOneWidget);
+        expect(find.text('Payment sent'), findsOneWidget);
       }
       await t.pumpWidget(const SizedBox.shrink());
     });

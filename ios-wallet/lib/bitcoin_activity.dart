@@ -112,13 +112,14 @@ final class AddressHistory {
     required BlockMatch tip,
     required Object? firstStats,
     required Object? secondStats,
-    required Future<List<Object?>> Function(String? cursor) request,
+    required Future<List<Object?>> Function(String? first, String? second)
+    request,
   }) async {
     final scan = _Scan(address, tip, firstStats, secondStats, null);
-    Future<Map<String, _Read>> next(_Scan batch) async {
-      final pages = await request(batch.cursor);
+    Future<(_Page, _Page)> next(_Scan batch) async {
+      final pages = await request(batch.cursor, batch.otherCursor);
       _valid(pages.length == 2);
-      return batch.add(pages.first, pages.last);
+      return batch.add(pages.first, pages.last, fullScan: true);
     }
 
     final head = await next(scan);
@@ -129,14 +130,17 @@ final class AddressHistory {
     _agree(scan.remaining.count == 0);
     if (recheckPending) {
       // A replacement can preserve all aggregate statistics. Recheck the
-      // actual pending IDs and facts when the confirmed scan took more
-      // than one page, before publishing any spendable inputs.
+      // pending IDs and facts, and ensure that each explorer still shows
+      // its own verified portion of any block split at the first cursor.
       final fresh = await next(
         _Scan(address, tip, firstStats, secondStats, null),
       );
-      for (final pair in head.entries) {
-        if (pair.value.row.height == null) {
-          _agree(fresh[pair.key]?.facts == pair.value.facts);
+      for (final (before, after) in [
+        (head.$1, fresh.$1),
+        (head.$2, fresh.$2),
+      ]) {
+        for (final pair in before.items.entries) {
+          _agree(after.items[pair.key]?.facts == pair.value.facts);
         }
       }
     }
@@ -199,20 +203,66 @@ class _Scan {
     }
   }
 
-  Map<String, _Read> add(Object? firstPage, Object? secondPage) {
-    final expected = rows.isEmpty ? pending.count.clamp(0, _pendingSize) : 0;
-    _Page parse(Object? raw) =>
-        _page(raw, address, tip, remaining.count, expected, ceiling, ids);
-    final left = parse(firstPage), right = parse(secondPage);
-    // The services can order transactions differently within one block.
-    _agree(left.items.length == right.items.length);
-    for (final pair in left.items.entries) {
-      _agree(right.items[pair.key]?.facts == pair.value.facts);
-      _record(pair.value.row);
+  // Only a full scan can follow independent cursors. Each explorer must
+  // return a transaction exactly once in its own order. Keep unmatched
+  // facts only while both services are still reporting the same block.
+  final _otherIds = <String>{};
+  final _unmatched = <String, String>{};
+  String? otherCursor;
+
+  void _compare(_Read item) {
+    final id = item.row.txid;
+    final other = _unmatched.remove(id);
+    if (other == null) {
+      _unmatched[id] = item.facts;
+    } else {
+      _agree(other == item.facts);
     }
-    // A boundary inside a block must be the same on both services to page.
-    cursor = remaining.count > 0 && left.last == right.last ? left.last : null;
-    return left.items;
+  }
+
+  (_Page, _Page) add(
+    Object? firstPage,
+    Object? secondPage, {
+    bool fullScan = false,
+  }) {
+    final expected = rows.isEmpty ? pending.count.clamp(0, _pendingSize) : 0;
+    _Page parse(Object? raw, Set<String> loaded) =>
+        _page(raw, address, tip, remaining.count, expected, ceiling, loaded);
+    final left = parse(firstPage, ids);
+    final right = parse(secondPage, fullScan ? _otherIds : ids);
+    _agree(left.items.length == right.items.length);
+    if (fullScan) _otherIds.addAll(right.items.keys);
+    final confirmed = right.items.values
+        .where((v) => v.row.height != null)
+        .iterator;
+    for (final item in left.items.values) {
+      final row = item.row;
+      if (fullScan && row.height != null) {
+        // Compare in block order, including blocks that span several pages.
+        // Neither explorer may advance while a transaction is unaccounted for.
+        _agree(confirmed.moveNext());
+        final other = confirmed.current;
+        _agree(
+          row.height == other.row.height &&
+              row.blockHash == other.row.blockHash &&
+              row.timestamp == other.row.timestamp,
+        );
+        if (row.height != ceiling) _agree(_unmatched.isEmpty);
+        _compare(item);
+        _compare(other);
+      } else {
+        // Pending transactions must agree immediately, regardless of order.
+        _agree(right.items[row.txid]?.facts == item.facts);
+      }
+      _record(row);
+    }
+    if (remaining.count == 0) _agree(_unmatched.isEmpty);
+    // A single-page lookup only exposes a shared, unambiguous cursor.
+    cursor = remaining.count > 0 && (fullScan || left.last == right.last)
+        ? left.last
+        : null;
+    otherCursor = cursor == null ? null : right.last;
+    return (left, right);
   }
 
   AddressHistory finish() {
@@ -362,7 +412,7 @@ _Page _page(
       ceiling = row.height!;
       mined++;
       // Some mempool.space responses return 50 confirmed rows. Use the
-      // first 25 and the same cursor as Blockstream. Never sum the tail.
+      // first 25 and this explorer’s own cursor. Never sum the tail.
       if (mined > _pageSize) continue;
       last = row.txid;
     } else {

@@ -151,8 +151,15 @@ void _empty() {
   expect(find.byType(FirstLookup), findsNothing);
 }
 
+void _assets() {
+  expect(find.byKey(const ValueKey('asset-list')), findsOneWidget);
+  expect(find.byType(DashboardPayments), findsNothing);
+  expect(find.byType(PocketArt), findsNothing);
+  expect(find.byType(FirstLookup), findsNothing);
+}
+
 void _unconfirmed(WidgetTester t) {
-  _empty();
+  _assets();
   expect(find.text('0 BTC'), findsOneWidget);
   expect(find.textContaining('Confirmed'), findsNothing);
   expect(find.textContaining('Block '), findsNothing);
@@ -181,14 +188,14 @@ void main() {
       _unconfirmed(t);
       await t.pumpAndSettle();
       _unconfirmed(t);
-      final position = t.getRect(find.byType(PocketArt));
+      final position = t.getRect(find.byKey(const ValueKey('asset-list')));
       expect(t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).status, isEmpty);
       expect(client.writes, isEmpty);
       client.reply();
       await t.pumpAndSettle();
-      _empty();
+      _assets();
       expect(find.text('0 BTC'), findsOneWidget);
-      expect(t.getRect(find.byType(PocketArt)), position);
+      expect(t.getRect(find.byKey(const ValueKey('asset-list'))), position);
       expect(find.textContaining('Confirmed'), findsOneWidget);
       expect(client.writes, [0]);
       await t.pumpWidget(const SizedBox.shrink());
@@ -196,7 +203,7 @@ void main() {
     variant: android,
   );
   testWidgets(
-    'Silent retry retains the new dashboard until a real incoming payment replaces it',
+    'Silent retry updates the Bitcoin balance and retains the incoming payment in Activity',
     (t) async {
       final client = await _begin(t);
       client.requests.single.completeError(TimeoutException('Offline'));
@@ -209,13 +216,17 @@ void main() {
       client.reply(count: 1);
       await t.pumpAndSettle();
       expect(find.text('0.001 BTC'), findsOneWidget);
+      _assets();
+      await _tap(t, find.text('Activity'));
       expect(find.text('Received'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
+      await _tap(t, find.text('Wallet'));
       expect(client.writes, [100000]);
       _home(t).sync();
       client.requests.last.completeError(TimeoutException('Offline again'));
       await t.pumpAndSettle();
       expect(find.text('0.001 BTC'), findsOneWidget);
+      await _tap(t, find.text('Activity'));
       expect(find.text('Received'), findsOneWidget);
       expect(find.text('Confirmed'), findsOneWidget);
       expect(find.text('Status unknown'), findsNothing);
@@ -230,6 +241,8 @@ void main() {
     (t) async {
       final client = await _begin(t);
       await _tap(t, find.text('Activity'));
+      expect(find.byKey(const ValueKey('portfolio-fallback')), findsOneWidget);
+      expect(find.text('Not enough data'), findsOneWidget);
       _empty();
       await _tap(t, find.text('Wallet'));
       _unconfirmed(t);
@@ -238,7 +251,9 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('0 BTC'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
-      expect(find.byType(DashboardPayments), findsOneWidget);
+      _assets();
+      await _tap(t, find.text('Activity'));
+      expect(find.text('Pending'), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
     },
     variant: android,
@@ -250,7 +265,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('— BTC'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
-      expect(find.byType(FirstLookup), findsOneWidget);
+      _assets();
       await _tap(t, find.text('Activity'));
       expect(find.byType(FirstLookup), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
@@ -290,11 +305,18 @@ void main() {
     (t) async {
       await _begin(t, preferences: 7);
       await t.pumpAndSettle();
-      expect(find.text('Payments hidden'), findsOneWidget);
+      expect(find.text('••••'), findsNWidgets(6));
       expect(find.text('No payments yet'), findsNothing);
       expect(find.text('0 sat'), findsNothing);
+      await _tap(t, find.text('Activity'));
+      expect(find.byKey(const ValueKey('portfolio-private')), findsOneWidget);
+      expect(find.byKey(const ValueKey('portfolio-total')), findsNothing);
+      expect(find.text('Not enough data'), findsNothing);
+      expect(find.text('Show balance'), findsOneWidget);
+      expect(find.text('0 sat'), findsNothing);
+      await _tap(t, find.text('Wallet'));
       await _tap(t, find.byTooltip('Show balance'));
-      _empty();
+      _assets();
       expect(find.text('0 sat'), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
     },
@@ -315,7 +337,8 @@ void main() {
     'An outstanding local payment prevents a misleading empty dashboard',
     (t) async {
       final client = await _begin(t, journal: 'c' * 64);
-      expect(find.text('Checking payment status'), findsOneWidget);
+      expect(find.text('Checking payment status'), findsNothing);
+      expect(find.textContaining('Send pending'), findsOneWidget);
       expect(find.text('0 BTC'), findsNothing);
       expect(find.text('No payments yet'), findsNothing);
       expect(client.writes, isEmpty);

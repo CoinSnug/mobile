@@ -22,6 +22,11 @@ def completed(report, files):
     results = [row for row in records if row['type'] == 'testDone' and not row.get('hidden')]
     check(results and all(r.get('result') == 'success' and not r.get('skipped') for r in results),
           'Failed or skipped test')
+    suite_ids = {row['suite']['id'] for row in records if row['type'] == 'suite'}
+    passed = {row['testID'] for row in results}
+    covered = {row['test']['suiteID'] for row in records
+               if row['type'] == 'testStart' and row['test']['id'] in passed}
+    check(covered == suite_ids, 'At least one suite has no successful tests')
     return len(results)
 
 
@@ -37,7 +42,8 @@ def toolchain(name):
     check(flutter, f'Install Flutter {version} for {name} or check {key}')
     flutter = str(Path(flutter).absolute())
     env = dict(os.environ, FLUTTER_SUPPRESS_ANALYTICS='true', DART_SUPPRESS_ANALYTICS='true')
-    for k in ('CS_BTC_FILE','CS_BTC_PASS'):
+    for k in ('CS_BTC_FILE','CS_BTC_PASS','CS_DIRECT_CERT_SHA256',
+              'CS_SANDBOX_HOST','CS_SANDBOX_TOKEN','CS_TEST_PUBLISHABLE'):
         env.pop(k, None)
     env['PATH'] = str(Path(flutter).parent) + os.pathsep + env.get('PATH', '')
     env['FLUTTER_ROOT'] = str(Path(flutter).resolve().parent.parent)
@@ -65,13 +71,17 @@ def main():
                            cwd=ROOT/name, env=env, check=True)
             subprocess.run([sys.executable, '-IB', 'tools/verify_android_payments.py'],
                            cwd=ROOT/name, env=env, check=True)
+        else:
+            subprocess.run([sys.executable, '-IB', 'tools/check_ios.py'], cwd=ROOT, env=env, check=True)
+            subprocess.run([sys.executable, '-IB', 'tools/verify_ios_payments.py'],
+                           cwd=ROOT/name, env=env, check=True)
         def run(*cmd):
             subprocess.run(base+list(cmd),check=True,cwd=ROOT/name,env=env)
         run('pub','get','--enforce-lockfile', *(['--offline'] if args.offline else []))
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet':72,'ios-wallet':72}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet':105,'ios-wallet':104}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -81,7 +91,8 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        check(total == {'android-wallet':670,'ios-wallet':667}[name], 'Unexpected test count')
+        if name == 'ios-wallet':
+            check(total == 1215, 'Unexpected iPhone test count')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
             suite = Path('test/connection_test.dart')

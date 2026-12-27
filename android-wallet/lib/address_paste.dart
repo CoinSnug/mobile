@@ -1,4 +1,5 @@
 import 'package:coinsnug_btc/wallet_material.dart';
+
 import 'finish.dart';
 import 'payment_finish.dart' show ScanResponse;
 
@@ -11,6 +12,7 @@ class SendAddressField extends StatefulWidget {
     required this.onChanged,
     required this.onScan,
     this.onNext,
+    this.label = 'Bitcoin address',
     required this.captureFeedback,
   });
 
@@ -19,6 +21,7 @@ class SendAddressField extends StatefulWidget {
   final VoidCallback onScan;
   final VoidCallback? onNext;
   final int captureFeedback;
+  final String label;
 
   @override
   State<SendAddressField> createState() => _SendAddressFieldState();
@@ -35,7 +38,7 @@ class _SendAddressFieldState extends State<SendAddressField> {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Bitcoin address',
+    label: widget.label,
     child: DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(21),

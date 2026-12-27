@@ -1,18 +1,22 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+
 import 'flow_chart.dart';
 import 'flow_header.dart';
 import 'flow_month.dart';
 import 'flow_notes.dart';
 import 'flow_receipt.dart';
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+
 import 'artwork.dart';
 import 'finish.dart';
 import 'motion.dart';
 import 'gold_thread.dart';
 import 'payment_log.dart';
+import 'portfolio_graph.dart' show ActivityGraphPreview;
 import 'pending_sends.dart' show PendingSend;
 export 'dashboard.dart';
 

@@ -185,7 +185,7 @@ class HaloIntro extends StatelessWidget {
                   icon: SnugIcon(SnugGlyph.privacy, size: 20, color: Snug.blue),
                   heading: 'Keep your words private',
                   detail:
-                      'Anyone with these words can spend your Bitcoin. Never share them or take a screenshot. You’ll need them if you remove your iPhone passcode.',
+                      'Anyone with these words can spend all six assets. Never share them or take a screenshot. You’ll need them if you remove your iPhone passcode.',
                 ),
                 const Divider(height: 1),
                 const _Guidance(

@@ -194,7 +194,7 @@ Future<void> _sweep(WidgetTester t, _Scenario s) async {
   await s.wait(t, 'Confirm and send');
   expect(s.approvals, 1);
   expect(s.fake.connectionAttempts, 1);
-  expect(find.text('Bitcoin sent'), findsNothing);
+  expect(find.text('Payment sent'), findsNothing);
 }
 
 void main() {
@@ -256,21 +256,28 @@ void main() {
         await s.wait(t, 'Confirm and send');
         if (mode == 'retry') {
           expect(find.textContaining('Status uncertain.'), findsOneWidget);
+          expect(find.textContaining('Send pending'), findsOneWidget);
+          expect(find.text('Review same transaction'), findsNothing);
+          await data.tap(t, 'Activity');
           await data.tap(t, 'Review same transaction');
           s.afterWrite = observed;
           await data.tap(t, 'Review payment');
           expect(find.text('Submit same transaction'), findsNothing);
         }
         final confirmed = mode == 'confirmed';
-        final result = find.textContaining(
-          confirmed ? 'Payment confirmed.' : 'Payment pending.',
-        );
         await t.pump(const Duration(seconds: 4));
         await t.pumpAndSettle();
-        expect(result.hitTestable(), findsOneWidget);
+        expect(find.byKey(notice), findsNothing);
+        expect(find.text('Checking payment status'), findsNothing);
+        if (mode != 'hidden') {
+          expect(
+            find.textContaining(confirmed ? '· Confirmed' : 'Send pending'),
+            findsOneWidget,
+          );
+        }
         expect(find.textContaining('Nothing sent.'), findsNothing);
         expect(find.textContaining('Status uncertain.'), findsNothing);
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         expect(find.text('Review same transaction'), findsNothing);
         expect(s.attempts, 1);
         expect(s.approvals, 1);
@@ -289,7 +296,14 @@ void main() {
           s.afterWrite = data.observed(data.a);
           await t.pump(const Duration(seconds: 31));
           await t.pumpAndSettle();
-          expect(find.text('Payment confirmed.').hitTestable(), findsOneWidget);
+          expect(find.byKey(notice), findsNothing);
+          expect(find.textContaining('Send pending'), findsNothing);
+          expect(
+            find.textContaining(
+              mode == 'hidden' ? 'Balance hidden' : '· Confirmed',
+            ),
+            findsOneWidget,
+          );
           expect(s.journal, isEmpty);
         }
         expect(s.attempts, 1);
@@ -345,7 +359,7 @@ void main() {
         await t.pumpAndSettle();
         final message = dispatched ? 'Status uncertain.' : 'Nothing sent.';
         expect(find.textContaining(message).hitTestable(), findsOneWidget);
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         expect(s.journal.isEmpty, !dispatched);
         expect(s.attempts, dispatched ? 1 : 0);
         expect(s.approvals, 1);
@@ -428,6 +442,9 @@ void main() {
       await s.open(t);
       expect(s.journal, dispatched);
       expect(s.attempts, 1);
+      expect(find.textContaining('Send pending'), findsOneWidget);
+      expect(find.text('Review same transaction'), findsNothing);
+      await data.tap(t, 'Activity');
       await data.tap(t, 'Review same transaction');
       final fields = t.widgetList<TextField>(find.byType(TextField));
       expect(fields.take(2).map((v) => v.controller!.text), [

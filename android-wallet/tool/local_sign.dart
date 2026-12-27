@@ -1,6 +1,7 @@
 // Public fixtures only. Invoke through tools/verify_android_payments.py on regtest.
 import 'dart:convert';
 import 'dart:typed_data';
+
 import '../lib/bitcoin_address.dart';
 import '../lib/wallet.dart';
 

@@ -1,3 +1,6 @@
+import 'package:coinsnug_btc/coin_art.dart' show WalletArt;
+import 'package:coinsnug_btc/motion.dart' show Arrival, ScreenEntrance, Settle;
+import 'package:coinsnug_btc/sea_glass.dart' show SeaGlassSent;
 import 'package:coinsnug_btc/gold_thread.dart';
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
@@ -46,6 +49,34 @@ class Offline extends Live {
     events.add('post');
     if (fail) throw TimeoutException('interrupted');
   }
+}
+
+Rect expectSentDashboard(WidgetTester t) {
+  expect(find.text('Payment sent'), findsOneWidget);
+  expect(
+    t.widget<GoldThread>(find.byType(GoldThread)).clock,
+    same(kAlwaysCompleteAnimation),
+  );
+  expect(find.byType(GoldThreadMark), findsNothing);
+  expect(find.byKey(const ValueKey('gold-thread')), findsNothing);
+  expect(
+    t.widget<ScreenEntrance>(find.byType(ScreenEntrance)).kind,
+    Arrival.instant,
+  );
+  expect(
+    t
+        .widget<Settle>(
+          find.ancestor(
+            of: find.byType(NavigationBar),
+            matching: find.byType(Settle),
+          ),
+        )
+        .enabled,
+    isFalse,
+  );
+  final ribbon = find.byType(WalletArt);
+  expect(t.widget<WalletArt>(ribbon).unlocked, isFalse);
+  return t.getRect(ribbon);
 }
 
 void main() {
@@ -237,23 +268,24 @@ void main() {
         await t.pump();
         // Acknowledgement enters the dashboard before the held write
         // finishes. The finally block must not restart the same visit.
-        final clock = t.widget<GoldThread>(find.byType(GoldThread)).clock;
-        expect(find.byKey(const ValueKey('gold-thread')), findsOneWidget);
-        await t.pump(const Duration(milliseconds: 600));
-        final progress = clock.value;
-        expect(progress, greaterThan(.60));
+        final ribbon = expectSentDashboard(t);
+        final badge = find.byKey(const ValueKey('sea-glass-pill'));
+        final receipt = t.state(find.byType(SeaGlassSent));
+        final start = t.getRect(badge);
+        await t.pump(const Duration(milliseconds: 200));
+        expect(expectSentDashboard(t), ribbon);
+        expect(t.getRect(badge), isNot(start));
+        await t.pump(const Duration(milliseconds: 400));
+        expect(expectSentDashboard(t), ribbon);
         expect(service.events.last, 'post');
-        expect(find.text('Pending'), findsOneWidget);
+        expect(find.textContaining('Send pending'), findsOneWidget);
         expect(find.text('Review same transaction'), findsNothing);
         expect(Outbox.decode(journal).items.values.single.accepted, isFalse);
         commit.complete();
         await t.pump();
         await t.pump(const Duration(milliseconds: 30));
-        expect(
-          t.widget<GoldThread>(find.byType(GoldThread)).clock,
-          same(clock),
-        );
-        expect(clock.value, greaterThan(progress));
+        expect(expectSentDashboard(t), ribbon);
+        expect(t.state(find.byType(SeaGlassSent)), same(receipt));
         await t.pumpAndSettle();
       } else {
         await press('Confirm and send', until: 'Receive');
@@ -273,9 +305,17 @@ void main() {
       void checkPending() {
         expect(find.text('Status unknown'), findsNothing);
         expect(find.text('Payment status uncertain'), findsNothing);
-        expect(find.text('Pending'), findsOneWidget);
-        expect(find.text('Confirmed'), findsNWidgets(2));
         expect(find.textContaining('Send pending'), findsOneWidget);
+        final dynamic home = t.state(find.byType(Home));
+        final log = home.payments as PaymentLog;
+        expect(
+          log.entries.where((row) => row.height != null && !row.missing),
+          hasLength(2),
+        );
+        expect(
+          log.entries.where((row) => row.height == null && !row.missing),
+          hasLength(1),
+        );
         expect(find.text('Review same transaction'), findsNothing);
         expect(find.text(remaining), findsOneWidget);
         expect(service.events.where((e) => e == 'post'), hasLength(1));
@@ -309,8 +349,10 @@ void main() {
         service.afterPost = (_) async => _observed(address, id, true);
         await t.pump(const Duration(seconds: 31));
         await t.pumpAndSettle();
-        expect(find.text('Confirmed'), findsNWidgets(3));
+        await press('Activity');
+        expect(find.text('Confirmed', skipOffstage: false), findsNWidgets(3));
         expect(find.text('Pending'), findsNothing);
+        await press('Wallet');
         expect(find.text(remaining), findsOneWidget);
         expect(service.reserved, isNull);
         expect(service.events.where((e) => e == 'post'), hasLength(1));
@@ -319,7 +361,7 @@ void main() {
         return;
       }
       if (mode == 'settlement') {
-        expect(find.text('Bitcoin sent'), findsOneWidget);
+        expect(find.text('Payment sent'), findsOneWidget);
         expect(find.byKey(const ValueKey('sea-glass-pill')), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
         checkPending();
@@ -334,13 +376,13 @@ void main() {
         expect(find.textContaining('Send pending'), findsOneWidget);
         await press('Send');
         expect(find.text('Send Bitcoin'), findsOneWidget);
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         // Unindexed change is excluded. The independent receipt is free.
         expect(find.text('Available · 0.001 BTC'), findsOneWidget);
         expect(find.textContaining('Wait for your last payment'), findsNothing);
         await t.tap(find.byType(BackButton));
         await t.pumpAndSettle();
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         await t.tap(find.byTooltip('Lock'));
         await t.pumpAndSettle();
         service.afterPost = (_) async => throw StateError('offline');
@@ -357,7 +399,6 @@ void main() {
         await t.pump(const Duration(seconds: 61));
         await t.pumpAndSettle();
         expect(find.text(remaining), findsOneWidget);
-        expect(find.text('Pending'), findsOneWidget);
         expect(find.textContaining('Send pending'), findsOneWidget);
         expect(cached!.first, 200000);
         expect(
@@ -390,19 +431,24 @@ void main() {
         return;
       }
       expect(
-        find.text('Bitcoin sent'),
+        find.text('Payment sent'),
         (mode == 'send' || mode == 'max' || tier)
             ? findsOneWidget
             : findsNothing,
       );
       if (mode == 'send' || mode == 'max' || tier) {
-        expect(find.text('Pending'), findsOneWidget);
+        expect(find.textContaining('Send pending'), findsOneWidget);
+        expect(find.textContaining('Payment submitted'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('wallet-payment-result')),
+          findsNothing,
+        );
         expect(find.byKey(const ValueKey('sea-glass-pill')), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
         await t.pump(const Duration(seconds: 3));
         await t.pumpAndSettle();
-        expect(find.text('Bitcoin sent'), findsNothing);
-        expect(find.text('Pending'), findsOneWidget);
+        expect(find.text('Payment sent'), findsNothing);
+        expect(find.textContaining('Send pending'), findsOneWidget);
       }
       if (mode == 'cancel' || mode == 'changed') {
         expect(service.events.sublist(3), ['sendBTC', 'read']);
@@ -431,12 +477,14 @@ void main() {
         await press('Unlock wallet', until: 'Receive');
         expect(find.text(shown), findsOneWidget);
         expect(find.text('Awaiting confirmation'), findsNothing);
-        expect(
-          find.text(uncertain ? 'Checking payment status' : 'Pending'),
-          findsOneWidget,
-        );
-        if (!uncertain) {
-          await press('Activity');
+        expect(find.textContaining('Send pending'), findsOneWidget);
+        expect(find.text('Checking payment status'), findsNothing);
+        expect(find.text('Review same transaction'), findsNothing);
+        await press('Activity');
+        if (uncertain) {
+          expect(find.text('Checking payment status'), findsOneWidget);
+          expect(find.text('Payment status uncertain'), findsOneWidget);
+        } else {
           expect(find.text('Pending'), findsOneWidget);
           await press('Wallet');
         }
@@ -458,7 +506,9 @@ void main() {
           // Reconcile the original ID after recovery, without replaying it.
           await t.pump(const Duration(seconds: 5));
           await t.pumpAndSettle();
-          expect(find.text('Payment confirmed.'), findsOneWidget);
+          expect(find.text('Payment confirmed.'), findsNothing);
+          expect(find.textContaining('· Confirmed'), findsOneWidget);
+          expect(find.textContaining('Send pending'), findsNothing);
           expect(find.text(remaining), findsOneWidget);
           expect(find.text('Retry original transaction'), findsNothing);
           expect(service.reserved, isNull);
@@ -485,8 +535,9 @@ void main() {
             final row = Outbox.decode(journal).items.values.single;
             expect(row.firstAttemptAt, originalTime);
             expect(row.accepted, isTrue);
-            expect(find.text('Pending'), findsOneWidget);
-            expect(find.text('Payment pending'), findsOneWidget);
+            expect(find.textContaining('Send pending'), findsOneWidget);
+            expect(find.text('Payment sent'), findsOneWidget);
+            expect(find.text('Payment pending'), findsNothing);
             expect(find.text('Payment status uncertain'), findsNothing);
             expect(find.text('Review same transaction'), findsNothing);
             expect(find.text(remaining), findsOneWidget);
@@ -495,6 +546,13 @@ void main() {
             await t.pumpAndSettle();
             expect(service.events.length, reads + 1);
             expect(service.events.last, 'read');
+            await press('Activity');
+            // Activity restores the scroll position of the original retry.
+            await t.drag(find.byType(CustomScrollView), const Offset(0, 600));
+            await t.pumpAndSettle();
+            expect(find.text('Payment pending'), findsOneWidget);
+            expect(find.text('Review same transaction'), findsNothing);
+            await press('Wallet');
           }
         }
       }

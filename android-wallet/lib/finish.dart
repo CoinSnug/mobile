@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
+
 import 'inlay.dart';
 import 'snug_icons.dart';
 export 'snug_icons.dart';
@@ -731,36 +733,24 @@ class _LookupBars extends CustomPainter {
 /// Preserve the wallet's precise outcome text. An uncertain broadcast must
 /// never share the failure treatment of a payment that was not submitted.
 class WalletNotice extends StatelessWidget {
-  const WalletNotice(
-    this.message, {
-    super.key,
-    this.confirmed = false,
-    this.onDismiss,
-  });
+  const WalletNotice(this.message, {super.key, this.onDismiss});
   final String message;
-  final bool confirmed;
   final VoidCallback? onDismiss;
   @override
   Widget build(BuildContext context) {
     final pending =
         message.startsWith('Status uncertain') ||
-        message.startsWith('Payment submitted.') ||
-        message.startsWith('Payment pending.') ||
         message.startsWith('Payment status needs') ||
         message.startsWith('No new submission.');
     final failed =
         message.startsWith('Nothing sent.') ||
         message.startsWith('Payment not submitted.');
-    final ink = confirmed
-        ? const Color(0xff086854)
-        : pending
+    final ink = pending
         ? const Color(0xff84510a)
         : failed
         ? const Color(0xffa62235)
         : Snug.navy;
-    final paper = confirmed
-        ? const Color(0xffe8f6ef)
-        : pending
+    final paper = pending
         ? const Color(0xfffff4df)
         : failed
         ? const Color(0xffffeeee)
@@ -768,10 +758,7 @@ class WalletNotice extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       child: Container(
-        margin: EdgeInsets.only(
-          bottom: 12,
-          top: confirmed && onDismiss == null ? 12 : 0,
-        ),
+        margin: const EdgeInsets.only(bottom: 12),
         padding: EdgeInsets.fromLTRB(15, 15, onDismiss == null ? 15 : 4, 15),
         decoration: BoxDecoration(
           color: paper,
@@ -780,12 +767,8 @@ class WalletNotice extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (confirmed || pending)
-              SnugIcon(
-                confirmed ? SnugGlyph.check : SnugGlyph.clock,
-                size: 21,
-                color: ink,
-              )
+            if (pending)
+              SnugIcon(SnugGlyph.clock, size: 21, color: ink)
             else
               Icon(
                 failed ? Icons.cancel_outlined : Icons.info_outline_rounded,

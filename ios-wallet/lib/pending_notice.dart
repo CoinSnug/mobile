@@ -5,7 +5,7 @@ import 'finish.dart';
 import 'pending_sends.dart';
 
 /// Read-only guidance. A local time, or absence from an explorer, never
-/// authorises a spend or removes a reservation. The dashboard omits this
+/// authorises a spend or removes a reservation. Activity omits this
 /// widget while balances are hidden and when the session locks.
 class PendingNotice extends StatelessWidget {
   const PendingNotice({
@@ -93,7 +93,7 @@ class PendingNotice extends StatelessWidget {
               ),
               if (caution)
                 Text(
-                  'Do not send a second payment.',
+                  'Check the original before sending the same payment again.',
                   style: TextStyle(color: colour, fontSize: 14),
                 ),
             ],

@@ -1,9 +1,12 @@
 import 'dart:math' as math;
+
 import 'package:coinsnug_btc/wallet_material.dart';
+
 import 'coin_art.dart' show WalletArt, GoldTraceBand;
 import 'gold_trace.dart';
 import 'finish.dart';
 import 'qr.dart';
+import 'assets.dart';
 
 const _secondary = Color(0xff455679);
 const _figure = TextStyle(
@@ -77,7 +80,9 @@ class RippleAmount extends StatelessWidget {
     required this.waiting,
     required this.balance,
     this.onShowBalance,
+    this.unit = 'BTC',
   });
+  final String unit;
   final TextEditingController controller;
   final FocusNode focus;
   final ValueChanged<String> onChanged;
@@ -130,7 +135,7 @@ class RippleAmount extends StatelessWidget {
     // scrollable and are rejected by the unchanged payment validator.
     final sample = display.length > 24 ? display.substring(0, 24) : display;
     final operand = _measure(sample, digits, scaler);
-    final currency = _measure('BTC', unit, scaler);
+    final currency = _measure(this.unit, unit, scaler);
     final factor = math.min(1.0, (available - 15) / (operand + currency));
     var size = (scaler.scale(45.5) * factor).clamp(15.5, 83.0);
     final suffix = unit.copyWith(
@@ -138,7 +143,10 @@ class RippleAmount extends StatelessWidget {
       letterSpacing: -size * .024,
     );
     const none = TextScaler.noScaling;
-    final cap = math.max(48.0, available - _measure('BTC', suffix, none) - 6);
+    final cap = math.max(
+      48.0,
+      available - _measure(this.unit, suffix, none) - 6,
+    );
     TextStyle digitsAt(double value) =>
         digits.copyWith(fontSize: value, letterSpacing: -value * .045);
     // For large balances the unit reaches its minimum first. Reserve room
@@ -165,12 +173,12 @@ class RippleAmount extends StatelessWidget {
               SizedBox(
                 width: fieldWidth,
                 child: Semantics(
-                  label: 'Amount in BTC',
+                  label: 'Amount in ${this.unit}',
                   child: TextField(
                     key: const ValueKey('ripple-amount'),
                     controller: controller,
                     focusNode: focus,
-                    maxLines: null,
+                    maxLines: controller.text.length > 23 ? 1 : null,
                     onTapOutside: (_) => FocusScope.of(context).unfocus(),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
@@ -201,7 +209,7 @@ class RippleAmount extends StatelessWidget {
               const SizedBox(width: 5),
               Padding(
                 padding: EdgeInsets.only(top: size * .37),
-                child: ExcludeSemantics(child: Text('BTC', style: suffix)),
+                child: ExcludeSemantics(child: Text(this.unit, style: suffix)),
               ),
             ],
           ),
@@ -235,7 +243,11 @@ class RippleAmount extends StatelessWidget {
             const SizedBox(height: 6),
             LayoutBuilder(
               builder: (context, box) {
-                final stacked = scale.scale(15) > 19.5 || box.maxWidth < 255;
+                final stacked =
+                    scale.scale(15) > 19.5 ||
+                    box.maxWidth < 255 ||
+                    unit.length > 5 ||
+                    (unit != 'BTC' && controller.text.length > 13);
                 final inset = stacked
                     ? 0.0
                     : math.max(71.0, scale.scale(14.6) * 2.55 + 38);
@@ -300,7 +312,14 @@ class RippleAmount extends StatelessWidget {
 }
 
 class RippleReceive extends StatelessWidget {
-  const RippleReceive({super.key, required this.address});
+  const RippleReceive({
+    super.key,
+    required this.address,
+    this.asset = Asset.btc,
+    this.tokenSymbol,
+  });
+  final String? tokenSymbol;
+  final Asset asset;
   final String address;
 
   @override
@@ -331,8 +350,14 @@ class RippleReceive extends StatelessWidget {
               const SizedBox(height: 7),
               TraceReveal(
                 TracePart.network,
-                child: const _Caption(
-                  'Only send Bitcoin over the Bitcoin network.',
+                child: _Caption(
+                  tokenSymbol != null
+                      ? 'Only send $tokenSymbol on ${asset.network} mainnet.'
+                      : asset == Asset.btc
+                      ? 'Only send Bitcoin over the Bitcoin network.'
+                      : asset == Asset.usdt
+                      ? 'Only send USDT on Ethereum (ERC-20).'
+                      : 'Only send ${asset.symbol} on ${asset.network} mainnet.',
                   SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
                 ),
               ),
@@ -370,11 +395,11 @@ class RippleReceive extends StatelessWidget {
                     padding: const EdgeInsets.all(9),
                     child: Semantics(
                       image: true,
-                      label: 'Bitcoin address QR code',
+                      label: '${tokenSymbol ?? asset.title} address QR code',
                       child: RepaintBoundary(
                         child: CustomPaint(
                           size: Size.square(edge),
-                          painter: AddressPainter(address),
+                          painter: AddressPainter(address, asset: asset),
                         ),
                       ),
                     ),
@@ -405,8 +430,10 @@ class RippleReceive extends StatelessWidget {
         SizedBox(height: compact ? 39 : 52),
         TraceReveal(
           TracePart.addressLabel,
-          child: const Text(
-            'Your Bitcoin address',
+          child: Text(
+            asset == Asset.usdt
+                ? 'Your Ethereum address'
+                : 'Your ${asset.title} address',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontWeight: FontWeight.bold,

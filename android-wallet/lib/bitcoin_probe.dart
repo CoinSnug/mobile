@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'service_limits.dart';
 
 enum ProbeFailure { offline, disagreement, invalid, limited, timeout }
@@ -48,10 +49,8 @@ class BitcoinProbe {
         ..autoUncompress = false
         ..userAgent = null;
       final cancel = _cancel = Completer<BlockMatch>();
-      final match = await Future.any([
-        _compare(client),
-        cancel.future,
-      ]).timeout(const Duration(seconds: 25));
+      final match = await Future.any([_compare(client), cancel.future])
+          .timeout(const Duration(seconds: 25));
       _ensureActive(client);
       return match;
     } on ProbeFailure {
