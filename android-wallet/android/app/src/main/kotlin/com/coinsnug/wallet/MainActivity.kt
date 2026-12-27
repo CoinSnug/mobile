@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : FlutterActivity() {
     private var camera: WalletCamera? = null
     private var explorer: MethodChannel? = null
+    private var checkout: MoonPayBrowser? = null
     private var scanner: MethodChannel? = null
     private var permission: MethodChannel.Result? = null
     private var sessionChannel: MethodChannel? = null
@@ -62,6 +63,7 @@ class MainActivity : FlutterActivity() {
         confirmation?.resume()
         keyProbe?.resume()
         watch?.resume()
+        checkout?.returned()
     }
 
     override fun onUserLeaveHint() {
@@ -72,6 +74,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        checkout?.departed()
         foreground=false
         updates?.cancel()
         camera?.stop()
@@ -199,6 +202,15 @@ class MainActivity : FlutterActivity() {
                 confirmation === prompt && !prompt.keyBusy && !isFinishing && !isDestroyed
         }
         updates = store
+        checkout?.close()
+        checkout = if (BuildConfig.COINSNUG_BUY_SANDBOX) {
+            MoonPayBrowser(this, messenger) {
+                foreground && storageReady.get() && confirmation === prompt &&
+                    !prompt.keyBusy && !prompt.busy && !PlayUpdates.updateRequired &&
+                    session.permitsPayment(session.visit, android.os.SystemClock.elapsedRealtime()) &&
+                    hasWindowFocus() && !isFinishing && !isDestroyed
+            }
+        } else null
         channel = MethodChannel(
             messenger,
             "com.coinsnug.bitcoin/local",
@@ -228,7 +240,11 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (visit != null && (binding || method == "checkForUpdate")) {
-                    alerts.pause(visit)
+                    try { alerts.pause(visit) } catch (_: Exception) {
+                        if (binding && session.visit === visit) session.close()
+                        result.error("unavailable", null, null)
+                        return@setMethodCallHandler
+                    }
                 }
                 if (visit != null && method in setOf("notificationSettings", "setNotificationSettings", "openNotificationSettings")) {
                     alerts.handle(method, args, visit, result)
@@ -251,9 +267,12 @@ class MainActivity : FlutterActivity() {
                         }
                         "readFolio" -> FolioRecord.load(app, args as String)
                         "writeFolio" -> FolioRecord.save(app, args as List<*>)
-                        "pending" -> PendingSends.read(app, args as String?)
-                        "pendingRate" -> PendingSends.legacyRate(app, args as String)
-                        "replacePending" -> PendingSends.replace(app, args as List<*>)
+                        "pendingRate" -> PendingSends.legacyRate(app, requireNotNull(visit?.address), args as String)
+                        "pending", "replacePending", "readNativeHolds", "replaceNativeHold",
+                        "readBitcoinReturns", "markBitcoinReturn", "readTokens", "writeTokens",
+                        "readActivity", "writeActivity" -> WalletStorage.invoke(app, method, args) {
+                            foreground && storageReady.get() && (probe || session.visit === visit)
+                        }
                         "preferences" -> displayOptions(app)
                         "setPreferences" -> {
                             val bits = requireNotNull(AndroidSession.options(args))
@@ -263,9 +282,10 @@ class MainActivity : FlutterActivity() {
                         else -> throw IllegalArgumentException()
                     }
                 } catch (_: Exception) {
+                    if (binding && session.visit === visit) session.close()
                     when (method) {
                         "readBalance", "readFolio" -> null
-                        "writeBalance", "writeFolio", "setPreferences", "replacePending" -> false
+                        "writeBalance", "writeFolio", "setPreferences" -> false
                         else -> {
                             result.error("outbox", null, null)
                             return@setMethodCallHandler
@@ -288,6 +308,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(engine: FlutterEngine) {
         foreground = false
         closeSession()
+        checkout?.close()
+        checkout = null
         updates = null
         watch?.close()
         watch = null

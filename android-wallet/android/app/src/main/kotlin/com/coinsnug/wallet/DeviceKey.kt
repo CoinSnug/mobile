@@ -79,18 +79,16 @@ internal class DeviceKey(
 
     init {
         channel.setMethodCallHandler { call, reply ->
-            if (call.method !in setOf("cancel1120",PaperWallet.STATUS,PaperWallet.CREATE,PaperWallet.OPEN,PaperWallet.DELETE,PaperWallet.SEND)) {
-                reply.notImplemented()
-                return@setMethodCallHandler
-            }
             val arg = call.arguments
-            when (call.method) {
-                "cancel1120" -> {
+            val payment = PaperWallet.payment(call.method)
+            when {
+                call.method == "cancel1120" -> {
                     pending?.takeIf { it.challenge == arg }?.let { finish(it, "cancelled") }
                     reply.success(null)
                 }
-                PaperWallet.STATUS, PaperWallet.DELETE, PaperWallet.SEND, PaperWallet.SIGN, PaperWallet.OPEN, PaperWallet.CREATE -> {
-                    val paymentVisit = if (call.method == PaperWallet.SEND) session.visit else null
+                payment || call.method in setOf(PaperWallet.STATUS, PaperWallet.CREATE,
+                    PaperWallet.OPEN, PaperWallet.DELETE) -> {
+                    val paymentVisit = if (payment) session.visit else null
                     val saving = call.method == PaperWallet.CREATE
                     val list = if (saving) arg as? List<*> else null
                     val bytes = list?.getOrNull(1) as? ByteArray
@@ -109,8 +107,8 @@ internal class DeviceKey(
                             Build.VERSION.SDK_INT < 30 -> reply.success("unsupported")
                             pending != null || confirmation.busy -> reply.success("busy")
                             !active() || !activity.hasWindowFocus() -> reply.success("interrupted")
-                            call.method == PaperWallet.SEND && !paymentAllowed(paymentVisit) -> reply.success("blocked")
-                            call.method != PaperWallet.SEND && session.visit != null -> reply.success("busy")
+                            payment && !paymentAllowed(paymentVisit) -> reply.success("blocked")
+                            !payment && session.visit != null -> reply.success("busy")
                             token != null && !usedTokens.add(token) -> reply.success("blocked")
                             else -> {
                                 if (usedTokens.size > 128) usedTokens.remove(usedTokens.first())
@@ -118,26 +116,6 @@ internal class DeviceKey(
                             }
                         }
                     } finally { bytes?.fill(0) }
-                }
-                SavedWallet.STATUS, SavedWallet.CREATE, SavedWallet.OPEN, SavedWallet.SIGN,
-                "status1120", "create1120", "prove1120",
-                "recordStatus1121", "saveRecord1121", "openRecord1121",
-                "decryptStatus1122", "createDecrypt1122", "decrypt1122",
-                "vaultStatus1123", "saveVault1123", "openVault1123",
-                "rehearse1124", "recheck1124" -> {
-                    val valid = if (SavedWallet.operation(call.method) || call.method == "decrypt1122" || call.method == "prove1120" ||
-                        call.method == "saveRecord1121" || call.method == "openRecord1121" ||
-                        call.method == "saveVault1123" || call.method == "openVault1123" ||
-                        call.method == "rehearse1124" || call.method == "recheck1124")
-                        arg is String && arg.length == 64 && arg.all { it in '0'..'9' || it in 'a'..'f' }
-                    else arg == null
-                    when {
-                        !valid -> reply.success("failed")
-                        Build.VERSION.SDK_INT < 30 -> reply.success("unsupported")
-                        pending != null || confirmation.busy -> reply.success("busy")
-                        !active() || !activity.hasWindowFocus() -> reply.success("interrupted")
-                        else -> begin(Request(call.method, arg as? String, reply), call.method == "create1120")
-                    }
                 }
                 else -> reply.notImplemented()
             }
@@ -182,7 +160,7 @@ internal class DeviceKey(
         if (request.confirmedAt == null) {
             try { request.signal.cancel() } catch (_: RuntimeException) { /* already revoked */ }
         }
-        if (request.action == PaperWallet.SEND && seed != null && !paymentAllowed(request.paymentVisit)) {
+        if (PaperWallet.payment(request.action) && seed != null && !paymentAllowed(request.paymentVisit)) {
             request.reply.success("blocked")
             return
         }
@@ -203,7 +181,7 @@ internal class DeviceKey(
 
     private fun valid(request: Request) = !request.revoked && storageReady.get() &&
         SystemClock.elapsedRealtime() < request.deadline &&
-        (request.action != PaperWallet.SEND || paymentAllowed(request.paymentVisit))
+        (!PaperWallet.payment(request.action) || paymentAllowed(request.paymentVisit))
 
     private fun problem(request: Request): String? {
         if (!valid(request) || !active() || !activity.hasWindowFocus()) return "interrupted"
@@ -317,11 +295,21 @@ internal class DeviceKey(
                 else -> return finish(request, "unavailable")
             }
             val title = when (request.action) {
-                PaperWallet.CREATE -> "Protect your Bitcoin wallet"
+                PaperWallet.CREATE -> "Protect your CoinSnug wallet"
                 PaperWallet.DELETE -> "Delete wallet from this phone"
                 PaperWallet.SEND -> "Send Bitcoin"
+                "sendETH" -> "Send ETH on Ethereum"
+                "sendSOL" -> "Send SOL on Solana"
+                "sendBNB" -> "Send BNB on BNB Smart Chain"
+                "sendXRP" -> "Send XRP on XRP Ledger"
+                "sendUSDT" -> "Send USDT on Ethereum"
+                "transferCustom" -> "Send a custom token"
+                "setTrustLimit" -> "Change an XRP Ledger trust line"
+                "returnBTC" -> "Return Bitcoin to your wallet"
+                "cancelETH" -> "Attempt an Ethereum cancellation"
+                "cancelBNB" -> "Attempt a BNB Smart Chain cancellation"
                 PaperWallet.SIGN -> "Sign the reviewed regtest payment"
-                PaperWallet.OPEN -> "Unlock your Bitcoin wallet"
+                PaperWallet.OPEN -> "Unlock your CoinSnug wallet"
                 SavedWallet.CREATE -> "Create a CoinSnug regtest wallet"
                 SavedWallet.OPEN -> "Unlock your CoinSnug regtest wallet"
                 SavedWallet.SIGN -> "Sign this regtest payment"
@@ -338,7 +326,11 @@ internal class DeviceKey(
                 .setTitle(title)
                 .setSubtitle(when(request.action) {
                     PaperWallet.DELETE -> "This cannot be undone. You need your 24 words to restore this wallet."
-                    PaperWallet.SEND -> "Confirm the payment you just reviewed."
+                    PaperWallet.SEND, "sendETH", "sendSOL", "sendBNB", "sendXRP", "sendUSDT",
+                "transferCustom" -> "Confirm the payment and network costs you reviewed."
+                "setTrustLimit" -> "Confirm the limit and network costs you reviewed."
+                "returnBTC" -> "Approve a transfer to yourself to attempt cancellation. A Bitcoin fee applies."
+                "cancelETH", "cancelBNB" -> "Approve a zero-value transfer to yourself to attempt cancellation. A network fee applies."
                     PaperWallet.CREATE -> "Protect this wallet with your screen lock or biometrics."
                     else -> "Confirm your identity to continue."
                 })

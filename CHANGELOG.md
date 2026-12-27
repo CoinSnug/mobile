@@ -1,5 +1,16 @@
 # CoinSnug changelog
 
+## Android 12.8.9 and iPhone 12.8.10 · 27 December 2026
+
+**[Android 1.0.81 (84)](android-wallet/REVIEW.md) and [iPhone 1.0.82 (85)](ios-wallet/REVIEW.md) · Source update**
+
+- Both projects support Bitcoin, Ethereum, Solana, BNB Smart Chain and XRP Ledger. Built-in assets include USDT on Ethereum. Compatible custom tokens can be added on the four token networks.
+- Activity combines asset histories, recent payments, pending transfers and a portfolio chart. Review individual receipts for exact amounts, fees and networks.
+- Buy includes a private MoonPay sandbox preview. Standard builds leave checkout disabled. Service infrastructure, credentials and signing tools stay outside the repository.
+- Android adds multi-asset confirmation alerts with opt-in settings. The iPhone update uses foreground history only, handles sparse chart data and shortens long amounts in the list while preserving receipt details.
+
+See [the snapshot notes](SNAPSHOT.md) for verification scope. The Android package records below refer to earlier releases.
+
 ## 12.6.3 · 27 December 2026
 
 **Android Direct APK and iPhone source · 1.0.59 (build 62)**
@@ -10,7 +21,7 @@
 - A stopped payment now explains when submission never started, when the outcome is uncertain and when a matching transaction is pending. Check Activity before retrying. CoinSnug never resends automatically.
 - The inlaid emblem, unlock animation and transitions into Send and Receive now match across both apps. Reduce Motion skips these transitions.
 
-[Download for Android](https://coinsnug.com/download/android/) · [Verify the signed APK](SNAPSHOT.md#android-direct-apk) · [Android source](android-wallet/) · [iPhone source](ios-wallet/)
+[Historical verification](SNAPSHOT.md#android-direct-apk) · [12.6.3 source](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e)
 
 ## 12.5.6 · 26 December 2026
 
@@ -26,7 +37,7 @@ The website also distributed CoinSnug 1.0.52 (55) for Android. The [12.5.6 sourc
 
 **Android Direct APK · 1.0.50 (build 53)**
 
-- The signed APK from [coinsnug.com](https://coinsnug.com/download/android/) now checks the minimum supported version directly with CoinSnug. A normal unlock can start syncing without a Play Store account. An unavailable or invalid check keeps the wallet offline and offers **Check again**.
+- The signed APK introduced a check of the minimum supported version directly with CoinSnug. A normal unlock can start syncing without a Play Store account. An unavailable or invalid check keeps the wallet offline and offers **Check again**.
 - Private USB builds recognise supported ADB installation metadata on newer Android devices. The USB check is confined to private builds. Google Play bundles continue to require a Google Play response.
 - The privacy policy identifies the service used by the selected build. **Unlock offline**, separate payment approval and the receipt contrast fix remain in place.
 

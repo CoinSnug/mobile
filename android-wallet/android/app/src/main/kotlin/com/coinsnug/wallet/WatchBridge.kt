@@ -13,6 +13,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -33,8 +34,16 @@ internal class WatchBridge(
         StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
     @Volatile private var closed = false
 
+    private class Binding(val visit: AndroidSession.Visit, val accounts: Map<String, String>)
+    @Volatile private var binding: Binding? = null
+    private val guard = Any()
+    private class Lookup(val reply: MethodChannel.Result) {
+        var work: Future<*>? = null
+    }
+    private val reads = mutableMapOf<String, Lookup>()
+
     private class Prompt(val visit: AndroidSession.Visit, val options: WatchOptions,
-                         val reply: MethodChannel.Result, val deadline: Long, val code: Int) {
+                         val reply: MethodChannel.Result, val deadline: Long, val code: Int, val expand: Boolean) {
         var answered = false
     }
     private var pending: Prompt? = null
@@ -42,6 +51,7 @@ internal class WatchBridge(
 
     companion object {
         private val worker = Executors.newSingleThreadExecutor()
+        private val history = Executors.newFixedThreadPool(4)
         private val codes = AtomicInteger(1200)
     }
 
@@ -53,6 +63,57 @@ internal class WatchBridge(
     private fun permission() = WatchNotifications.permission(app, prefs.getBoolean("asked", false))
     private fun fail(reply: MethodChannel.Result) = reply.error("unavailable", null, null)
 
+    private fun bound(visit: AndroidSession.Visit) = binding?.takeIf { it.visit === visit }
+
+    private fun poll(visit: AndroidSession.Visit): Boolean {
+        val group = bound(visit) ?: return false
+        return WatchNotifications.poll(app, visit.address ?: return false, group.accounts) {
+            binding === group && active(visit, true)
+        }
+    }
+
+    // A later page request for the same chain supersedes its predecessor.
+    // Never serialize an entire portfolio behind a slow provider, or allow a
+    // previous visit's response back into the wallet that replaced it.
+    private fun history(visit: AndroidSession.Visit, args: Any?, reply: MethodChannel.Result) {
+        val group = requireNotNull(bound(visit))
+        val (network, account, cursor) = WatchAccounts.request(args, group.accounts)
+        val lookup = Lookup(reply)
+        synchronized(guard) {
+            check(active(visit, true) && binding === group)
+            reads.put(network, lookup)?.let { previous ->
+                previous.work?.cancel(true)
+                fail(previous.reply)
+            }
+            lookup.work = history.submit {
+                val valid = {
+                    binding === group && active(visit, true) &&
+                        synchronized(guard) { reads[network] === lookup }
+                }
+                val page = try { publicHistory(network, account, cursor, valid).wire() }
+                    catch (_: Exception) { null }
+                synchronized(guard) {
+                    if (reads[network] === lookup) {
+                        reads.remove(network)
+                        if (page != null && binding === group && active(visit, true)) reply.success(page)
+                        else fail(reply)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unbind() {
+        synchronized(guard) {
+            binding = null
+            for (lookup in reads.values) {
+                lookup.work?.cancel(true)
+                fail(lookup.reply)
+            }
+            reads.clear()
+        }
+    }
+
     init {
         observations.setMethodCallHandler { call, reply ->
             val visit = session.visit
@@ -63,6 +124,21 @@ internal class WatchBridge(
             }
             try {
                 when (call.method) {
+                    "watchAccounts" -> {
+                        val accounts = requireNotNull(WatchAccounts.parse(call.arguments))
+                        synchronized(guard) {
+                            check(active(visit, true))
+                            val existing = bound(visit)
+                            if (existing == null) binding = Binding(visit, accounts)
+                            else require(existing.accounts == accounts)
+                        }
+                        // Session binding grants read access for Activity only.
+                        // The separate saved opt-in is required for any alerts.
+                        poll(visit)
+                        reply.success(active(visit, true))
+                    }
+                    "pollAccounts" -> reply.success(call.arguments == null && poll(visit))
+                    "history" -> history(visit, call.arguments, reply)
                     "tip" -> {
                         val height = requireNotNull(AndroidSession.integer(call.arguments))
                         require(height in 840_000L..9_999_999L)
@@ -86,6 +162,7 @@ internal class WatchBridge(
     // first addressed pending read, even when this visit is offline.
     fun pause(visit: AndroidSession.Visit) {
         visit.clearTip()
+        if (session.visit === visit && binding?.visit !== visit) unbind()
         synchronized(WatchNotifications) {
             if (!closed && session.visit === visit) WatchNotifications.pause(app)
         }
@@ -94,12 +171,17 @@ internal class WatchBridge(
     fun online(visit: AndroidSession.Visit) {
         val address = visit.address ?: return
         worker.execute {
-            if (active(visit, true)) WatchNotifications.online(app, address) { active(visit, true) }
+            if (active(visit, true)) {
+                WatchNotifications.online(app, address) { active(visit, true) }
+                poll(visit)
+            }
         }
     }
 
     fun handle(method: String, raw: Any?, visit: AndroidSession.Visit, reply: MethodChannel.Result) {
-        val change = if (method == "setNotificationSettings") WatchOptions.parse(raw) ?: return fail(reply) else null
+        val update = if (method == "setNotificationSettings") WatchOptions.change(raw) ?: return fail(reply) else null
+        val change = update?.first
+        val expand = update?.second == true
         if (!active(visit, change?.enabled == true)) return fail(reply)
         val start = now()
         worker.execute {
@@ -122,19 +204,19 @@ internal class WatchBridge(
                         reply.success(opened)
                     }
                     change?.enabled == true && status == "unknown" && Build.VERSION.SDK_INT >= 33 ->
-                        main.post { request(visit, change, reply, start + 58_000L) }
-                    else -> finish(visit, change, reply, start + 14_000L)
+                        main.post { request(visit, change, reply, start + 58_000L, expand) }
+                    else -> finish(visit, change, reply, start + 14_000L, expand)
                 }
             } catch (_: Exception) { fail(reply) }
         }
     }
 
     private fun request(visit: AndroidSession.Visit, change: WatchOptions,
-                        reply: MethodChannel.Result, deadline: Long) {
+                        reply: MethodChannel.Result, deadline: Long, expand: Boolean) {
         if (pending != null || now() >= deadline || !active(visit, true) ||
             !activity.hasWindowFocus() || Build.VERSION.SDK_INT < 33) return fail(reply)
         val code = codes.getAndUpdate { if (it == 65534) 1200 else it + 1 }
-        pending = Prompt(visit, change, reply, deadline, code)
+        pending = Prompt(visit, change, reply, deadline, code, expand)
         if (!main.postDelayed(timeout, deadline - now())) return cancel()
         try {
             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), code)
@@ -160,24 +242,27 @@ internal class WatchBridge(
         if (!request.answered || !live() || !activity.hasWindowFocus()) return
         pending = null
         main.removeCallbacks(timeout)
-        worker.execute { finish(request.visit, request.options, request.reply, request.deadline) }
+        worker.execute { finish(request.visit, request.options, request.reply, request.deadline, request.expand) }
     }
 
     private fun finish(visit: AndroidSession.Visit, change: WatchOptions?,
-                       reply: MethodChannel.Result, deadline: Long) {
+                       reply: MethodChannel.Result, deadline: Long, expand: Boolean) {
         val valid = { now() < deadline && active(visit, change?.enabled == true) }
         try {
             check(valid())
             val address = checkNotNull(visit.address)
             val status = permission()
             val state = if (change == null) WatchNotifications.read(app, address, status)
-                else WatchNotifications.write(app, address, change, visit.recentTip(now()), status, valid)
+                else WatchNotifications.write(app, address, change, visit.recentTip(now()), status,
+                    bound(visit)?.accounts, expand, valid)
             check(valid())
+            if (change?.enabled == true) poll(visit)
             reply.success(state)
         } catch (_: Exception) { fail(reply) }
     }
 
     fun cancel() {
+        if (closed || session.visit !== binding?.visit) unbind()
         val request = pending ?: return
         pending = null
         main.removeCallbacks(timeout)

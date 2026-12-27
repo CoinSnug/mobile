@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/qr.dart';
 import 'package:coinsnug_btc/wallet.dart';
+
 import 'fixtures112.dart';
 
 const a = 'bc1qslk39wvggqa0vl8nd6jckaz54dw3vk45c5w60m';
@@ -30,41 +32,38 @@ void main() {
     expect(() => deriveAddress(words), throwsFormatException);
     expect(() => deriveAddress([1, 2]), throwsFormatException);
   });
-  test(
-    'Reject non-mainnet, examples, self, dust, bad fee, duplicate inputs and incomplete state',
-    () {
-      for (final to in [
-        a,
-        BitcoinAddress.publicExample,
-        'bcrt1q',
-        'bitcoin:$b',
-        'tb1q',
-        '$b\n',
-      ]) {
-        expect(() => Plan.make(a, coins, to, 5000, 2), throwsFormatException);
-      }
-      for (final n in [0, 545, 200000]) {
-        expect(() => Plan.make(a, coins, b, n, 2), throwsFormatException);
-      }
-      for (final n in [0, -1, 1001]) {
-        expect(() => Plan.make(a, coins, b, 5000, n), throwsFormatException);
-      }
-      expect(
-        () => Plan.make(a, [coins.first, coins.first], b, 120000, 2),
-        throwsFormatException,
-      );
-      expect(spendable(history112(address: addr)), coins);
-      expect(
-        () => spendable(history112(address: addr, pending: 51)),
-        throwsFormatException,
-      );
-      expect(
-        () => spendable(history112(address: addr, pending: 0, count: 26)),
-        throwsFormatException,
-      );
-      expect(() => AddressQR(b.toUpperCase()), throwsFormatException);
-    },
-  );
+  test('Reject non-mainnet, examples, self, dust, bad fee, duplicate inputs and incomplete state', () {
+    for (final to in [
+      a,
+      BitcoinAddress.publicExample,
+      'bcrt1q',
+      'bitcoin:$b',
+      'tb1q',
+      '$b\n',
+    ]) {
+      expect(() => Plan.make(a, coins, to, 5000, 2), throwsFormatException);
+    }
+    for (final n in [0, 545, 200000]) {
+      expect(() => Plan.make(a, coins, b, n, 2), throwsFormatException);
+    }
+    for (final n in [0, -1, 1001]) {
+      expect(() => Plan.make(a, coins, b, 5000, n), throwsFormatException);
+    }
+    expect(
+      () => Plan.make(a, [coins.first, coins.first], b, 120000, 2),
+      throwsFormatException,
+    );
+    expect(spendable(history112(address: addr)), coins);
+    expect(
+      () => spendable(history112(address: addr, pending: 51)),
+      throwsFormatException,
+    );
+    expect(
+      () => spendable(history112(address: addr, pending: 0, count: 26)),
+      throwsFormatException,
+    );
+    expect(() => AddressQR(b.toUpperCase()), throwsFormatException);
+  });
   test(
     'Sign one, two and exact sweep. Bind amount, wallet and change.',
     () async {

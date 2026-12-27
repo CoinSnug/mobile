@@ -11,32 +11,48 @@ enum FeeSpeed {
   final int blocks;
 }
 
-/// One public Esplora response. All rates are integer sat/vB, rounded up
-/// using the same rule as the original three-block estimate. Allow ties.
-/// An unusable optional estimate must never become a different speed.
+/// One public Esplora response, converted to distinct whole sat/vB presets.
+/// Missing or inverted optional targets remain unavailable.
 class NetworkFees {
-  const NetworkFees._(this.slow, this.standard, this.fast);
+  const NetworkFees._(
+    this.slow,
+    this.standard,
+    this.fast,
+    this.hasAdjustedRates,
+  );
+  static const _floor = 1, _ceiling = 1000;
   final int standard;
   final int? slow, fast;
+  final bool hasAdjustedRates;
 
   factory NetworkFees.fromJson(Object? data) {
     if (data is! Map) throw ProbeFailure.invalid;
     int? read(FeeSpeed speed) {
       final rate = data[speed.blocks.toString()];
-      if (rate is! num || !rate.isFinite || rate <= 0 || rate > 1000)
+      if (rate is! num || !rate.isFinite || rate <= 0 || rate > _ceiling)
         return null;
       return rate.ceil();
     }
 
     final base = read(FeeSpeed.standard);
     if (base == null) throw ProbeFailure.invalid;
-    final low = read(FeeSpeed.slow);
-    final high = read(FeeSpeed.fast);
-    return NetworkFees._(
-      low != null && low <= base ? low : null,
-      base,
-      high != null && high >= base ? high : null,
+    var low = read(FeeSpeed.slow);
+    var high = read(FeeSpeed.fast);
+    if (low != null && low > base) low = null;
+    if (high != null && high < base) high = null;
+    final tied = low == base || high == base;
+
+    // Keep the three-block estimate unless a tie at a signing bound
+    // leaves no room for its neighbour. Move tied targets by the minimum
+    // integer step, preserving wider market spreads. Review and Max use
+    // these same rates to price the actual inputs and recipient script.
+    final standard = base.clamp(
+      low == null ? _floor : _floor + 1,
+      high == null ? _ceiling : _ceiling - 1,
     );
+    if (low != null && low >= standard) low = standard - 1;
+    if (high != null && high <= standard) high = standard + 1;
+    return NetworkFees._(low, standard, high, tied);
   }
 
   int? operator [](FeeSpeed speed) => switch (speed) {

@@ -1,1 +1,6 @@
 #include "Generated.xcconfig"
+
+// This file is shared with Release. Only the iPhone Profile target gets the
+// sandbox channel. The Dart feature still requires both opt-in flags.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Profile][sdk=iphoneos*] = $(inherited) CS_SANDBOX_PROFILE
+DISABLE_PORT_PUBLICATION[config=Profile][sdk=iphoneos*] = YES

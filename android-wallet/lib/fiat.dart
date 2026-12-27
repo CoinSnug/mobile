@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'assets.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -47,6 +50,10 @@ final class _Rate {
     // sats / 100,000,000 × rate × 100 cents
     final a = BigInt.from(sats) * numerator;
     final b = denominator * BigInt.from(1000000);
+    return centsText(a, b, symbol);
+  }
+
+  static String centsText(BigInt a, BigInt b, String symbol) {
     if (a > BigInt.zero && a < b) return '< ${symbol}0.01';
     final cents = (a + (b >> 1)) ~/ b;
     final digits = cents.toString().padLeft(3, '0');
@@ -59,8 +66,30 @@ final class _Rate {
   }
 }
 
+/// An unrounded amount in a single currency. Denominators can include both
+/// token scales and the exact FX ratio. Keep shared decimal factors once.
+final class FiatAmount {
+  FiatAmount(this.n, this.d) : assert(d > BigInt.zero);
+  final BigInt n, d;
+  static final zero = FiatAmount(BigInt.zero, BigInt.one);
+  FiatAmount operator +(FiatAmount other) {
+    if (other.n == BigInt.zero) return this;
+    if (n == BigInt.zero) return other;
+    if (d == other.d) return FiatAmount(n + other.n, d);
+    final common = d.gcd(other.d);
+    final factor = other.d ~/ common;
+    return FiatAmount(n * factor + other.n * (d ~/ common), d * factor);
+  }
+
+  BigInt get cents {
+    final rounded = (n.abs() * BigInt.from(100) + (d >> 1)) ~/ d;
+    return n.isNegative ? -rounded : rounded;
+  }
+}
+
 final class FiatRates {
-  FiatRates._(this._rates, this._cacheAge);
+  FiatRates._(this._rates, this._assets, this._cacheAge);
+  final Map<Asset, _Rate> _assets;
   final Duration _cacheAge;
   final Map<FiatCurrency, _Rate> _rates;
   static const maxBytes = 128 * 1024;
@@ -77,10 +106,81 @@ final class FiatRates {
       throw const FormatException('Unexpected base currency');
     }
     final raw = data['rates'] as Map;
-    return FiatRates._({
-      for (final currency in FiatCurrency.values)
-        currency: _Rate.parse(raw[currency.code]),
-    }, Duration(seconds: cacheSeconds));
+    // The same public table quotes both fiat and native units per BTC.
+    // An omitted cross-rate affects that asset alone.
+    final cross = <Asset, _Rate>{};
+    for (final asset in Asset.values.skip(1)) {
+      try {
+        cross[asset] = _Rate.parse(raw[asset.symbol]);
+      } on FormatException {
+        continue;
+      }
+    }
+    return FiatRates._(
+      {
+        for (final currency in FiatCurrency.values)
+          currency: _Rate.parse(raw[currency.code]),
+      },
+      cross,
+      Duration(seconds: cacheSeconds),
+    );
+  }
+
+  // One rounding operation for the whole wallet. Missing prices are
+  // acceptable only for assets whose balance is known to be zero.
+  BigInt? portfolioCents(
+    Map<Asset, BigInt?> amounts,
+    FiatCurrency currency, {
+    FiatAmount? tokens,
+  }) {
+    var n = BigInt.zero;
+    var d = BigInt.one;
+    for (final a in Asset.values) {
+      final units = amounts[a];
+      if (units == null || units.isNegative) return null;
+      if (units == BigInt.zero) continue;
+      final cross = a == Asset.btc ? _Rate(BigInt.one, BigInt.one) : _assets[a];
+      if (cross == null) return null;
+      final factor = a.scale * cross.numerator;
+      n = n * factor + units * cross.denominator * d;
+      d *= factor;
+    }
+    final rate = _rates[currency]!;
+    final builtIn = FiatAmount(n * rate.numerator, d * rate.denominator);
+    return (builtIn + (tokens ?? FiatAmount.zero)).cents;
+  }
+
+  static String money(BigInt cents, FiatCurrency currency, {BigInt? divisor}) =>
+      cents.isNegative
+      ? '−${_Rate.centsText(cents.abs(), divisor ?? BigInt.one, currency.symbol)}'
+      : _Rate.centsText(cents, divisor ?? BigInt.one, currency.symbol);
+
+  /// Both rates come from the same snapshot. USD quotes need no
+  /// conversion when the dashboard itself uses USD.
+  static (BigInt, BigInt)? tokenConversion(
+    FiatRates? rates,
+    FiatCurrency target, {
+    required bool fromXrp,
+  }) {
+    if (!fromXrp && target == FiatCurrency.usd) return (BigInt.one, BigInt.one);
+    final source = fromXrp
+        ? rates?._assets[Asset.xrp]
+        : rates?._rates[FiatCurrency.usd];
+    final destination = rates?._rates[target];
+    if (source == null || destination == null) return null;
+    return (
+      destination.numerator * source.denominator,
+      destination.denominator * source.numerator,
+    );
+  }
+
+  String? nativeValue(Asset asset, BigInt units, FiatCurrency currency) {
+    final cross = _assets[asset];
+    if (cross == null || units.isNegative) return null;
+    final fiat = _rates[currency]!;
+    final a = units * fiat.numerator * cross.denominator * BigInt.from(100);
+    final b = asset.scale * fiat.denominator * cross.numerator;
+    return _Rate.centsText(a, b, currency.symbol);
   }
 
   String format(int satoshis, FiatCurrency currency) {

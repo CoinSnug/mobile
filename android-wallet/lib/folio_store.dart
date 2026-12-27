@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
+
 import 'folio_schedule.dart';
 
 /// One instance per open wallet. The optional schedule is independent of

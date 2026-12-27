@@ -43,9 +43,35 @@ internal object WalletRecords {
         } catch (_: IllegalArgumentException) { false }
     }
 
+    // A return marker must refer to a full, dispatched payment. Avoid a
+    // second parser that could disagree on transaction IDs or input order.
+    class JournalIndex {
+        val ids = HashSet<String>()
+        val sources = HashSet<String>()
+        val eligible = HashSet<String>()
+
+        fun allows(returns: Map<String, String>): Boolean {
+            val replacements = HashSet<String>()
+            return returns.size <= eligible.size && returns.all { (original, marker) ->
+                val sent = marker.substringBefore(':')
+                original in eligible && marker.length in 66..69 &&
+                    id.matches(sent) && sent.any { it != '0' } &&
+                    marker.substringAfter(':').matches(Regex("[1-9][0-9]{0,2}|1000")) &&
+                    sent !in sources && sent !in ids && replacements.add(sent)
+            }
+        }
+    }
+
+    fun index(raw: String): JournalIndex {
+        if (raw.isEmpty()) return JournalIndex()
+        require(raw.length in 3..524288)
+        return Snapshot(raw).apply { validate() }.index
+    }
+
     private class Snapshot(private val raw: String) {
         private var pos = 0
-        private val ids = HashSet<String>()
+        val index = JournalIndex()
+        private val ids = index.ids
         private val reserved = HashSet<String>()
 
         private fun take(text: String): Boolean {
@@ -72,7 +98,8 @@ internal object WalletRecords {
 
         fun validate() {
             require(take("["))
-            val attempt = if (take("\"prepare-v1\",") || take("\"dispatch-v1\",")) {
+            val preparing = take("\"prepare-v1\",")
+            val attempt = if (preparing || take("\"dispatch-v1\",")) {
                 require(token.matches(text()) && take(","))
                 val target = text()
                 require(id.matches(target) && take(",["))
@@ -96,6 +123,7 @@ internal object WalletRecords {
                         val key = text()
                         require(point.matches(key) && reserved.add(key))
                         val origin = key.substring(0, 64)
+                        index.sources.add(origin)
                         require(origin != tx && origin != attempt && origin.any { it != '0' })
                         require(key.substring(65).toInt() < 112000 && take(":"))
                         val amount = number()
@@ -116,6 +144,7 @@ internal object WalletRecords {
                 if (take(",")) {
                     require(knownRate && inputs > 0)
                     val recipient = text()
+                    if (!preparing || tx != attempt) index.eligible.add(tx)
                     require(owner(recipient) || otherWitness.matches(recipient) || base58.matches(recipient))
                     // Optional first-attempt UTC milliseconds, for display only.
                     // Never age out a reservation based on the device clock.

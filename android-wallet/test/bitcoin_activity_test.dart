@@ -1,6 +1,7 @@
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_probe.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'fixtures112.dart';
 
 typedef RecordData = Map<String, dynamic>;
@@ -39,81 +40,72 @@ void main() {
     );
   });
 
-  test(
-    'Repeated payments to one address count separately. Pending never increases confirmed funds.',
-    () {
-      final h = history112();
-      expect(h.balance, 200000);
-      expect(h.pendingDelta, 500);
-      expect(h.entries.map((e) => e.delta), [500, 100000, 100000]);
-      expect(h.entries.first.height, isNull);
-      expect(h.entries[1].blockHash, tip112.hash);
-      expect(h.entries[1].fee, 100);
-      expect(h.entries[1].spent, 0);
-      expect(h.entries[1].received, 100000);
-    },
-  );
+  test('Repeated payments to one address count separately. Pending never increases confirmed funds.', () {
+    final h = history112();
+    expect(h.balance, 200000);
+    expect(h.pendingDelta, 500);
+    expect(h.entries.map((e) => e.delta), [500, 100000, 100000]);
+    expect(h.entries.first.height, isNull);
+    expect(h.entries[1].blockHash, tip112.hash);
+    expect(h.entries[1].fee, 100);
+    expect(h.entries[1].spent, 0);
+    expect(h.entries[1].received, 100000);
+  });
 
-  test(
-    'Count all returning outputs, excluding others and never subtracting the fee twice',
-    () {
-      final stats = stats112(pending: 0);
-      stats['chain_stats'] = {
-        'tx_count': 2,
-        'funded_txo_sum': 139900,
-        'funded_txo_count': 3,
-        'spent_txo_sum': 100000,
-        'spent_txo_count': 1,
-      };
-      final page = page112(pending: 0);
-      final tx = page.first;
-      final older = page.last;
-      tx['vin'][0]['prevout'] = older['vout'][0];
-      tx['vin'][0]['txid'] = older['txid'];
-      tx['vout'] = [
-        {'value': 60000, 'scriptpubkey': '51'},
-        {'value': 0, 'scriptpubkey': '6a0100'},
-        {'value': 20000, 'scriptpubkey': sample112.scriptHex},
-        {'value': 19900, 'scriptpubkey': sample112.scriptHex},
-      ];
-      final h = read(stats, page);
-      expect(h.balance, 39900);
-      expect(h.entries.first.delta, -60100);
-      expect(h.entries.first.fee, 100);
-      expect(h.entries.first.received, 39900);
-      expect(h.entries.first.spent, 100000);
-    },
-  );
+  test('Count all returning outputs, excluding others and never subtracting the fee twice', () {
+    final stats = stats112(pending: 0);
+    stats['chain_stats'] = {
+      'tx_count': 2,
+      'funded_txo_sum': 139900,
+      'funded_txo_count': 3,
+      'spent_txo_sum': 100000,
+      'spent_txo_count': 1,
+    };
+    final page = page112(pending: 0);
+    final tx = page.first;
+    final older = page.last;
+    tx['vin'][0]['prevout'] = older['vout'][0];
+    tx['vin'][0]['txid'] = older['txid'];
+    tx['vout'] = [
+      {'value': 60000, 'scriptpubkey': '51'},
+      {'value': 0, 'scriptpubkey': '6a0100'},
+      {'value': 20000, 'scriptpubkey': sample112.scriptHex},
+      {'value': 19900, 'scriptpubkey': sample112.scriptHex},
+    ];
+    final h = read(stats, page);
+    expect(h.balance, 39900);
+    expect(h.entries.first.delta, -60100);
+    expect(h.entries.first.fee, 100);
+    expect(h.entries.first.received, 39900);
+    expect(h.entries.first.spent, 100000);
+  });
 
-  test(
-    'A pending spend can decrease projected funds and vanish after a full refresh',
-    () {
-      final stats = stats112(count: 1);
-      stats['mempool_stats'] = {
-        'tx_count': 1,
-        'funded_txo_sum': 0,
-        'funded_txo_count': 0,
-        'spent_txo_sum': 100000,
-        'spent_txo_count': 1,
-      };
-      final page = page112(count: 1);
-      final tx = page.first;
-      tx['vin'][0]['prevout'] = page.last['vout'][0];
-      tx['vin'][0]['txid'] = page.last['txid'];
-      tx['vout'] = [
-        {'value': 99900, 'scriptpubkey': '51'},
-      ];
-      final h = read(stats, page);
-      expect(h.balance, 100000);
-      expect(h.pendingDelta, -100000);
-      final fresh = history112(count: 1, pending: 0);
-      expect(fresh.pendingDelta, 0);
-      expect(fresh.entries.single.txid, h.entries.last.txid);
-      // The claimed spent output did not exist at this index.
-      tx['vin'][0]['vout'] = 1;
-      expect(() => read(stats, page), disagree);
-    },
-  );
+  test('A pending spend can decrease projected funds and vanish after a full refresh', () {
+    final stats = stats112(count: 1);
+    stats['mempool_stats'] = {
+      'tx_count': 1,
+      'funded_txo_sum': 0,
+      'funded_txo_count': 0,
+      'spent_txo_sum': 100000,
+      'spent_txo_count': 1,
+    };
+    final page = page112(count: 1);
+    final tx = page.first;
+    tx['vin'][0]['prevout'] = page.last['vout'][0];
+    tx['vin'][0]['txid'] = page.last['txid'];
+    tx['vout'] = [
+      {'value': 99900, 'scriptpubkey': '51'},
+    ];
+    final h = read(stats, page);
+    expect(h.balance, 100000);
+    expect(h.pendingDelta, -100000);
+    final fresh = history112(count: 1, pending: 0);
+    expect(fresh.pendingDelta, 0);
+    expect(fresh.entries.single.txid, h.entries.last.txid);
+    // The claimed spent output did not exist at this index.
+    tx['vin'][0]['vout'] = 1;
+    expect(() => read(stats, page), disagree);
+  });
 
   test('A coinbase credit is confirmed and has no input prevout or fee', () {
     final stats = stats112(count: 1, pending: 0);
@@ -171,36 +163,33 @@ void main() {
     },
   );
 
-  test(
-    'Do not paginate across a fork, a changed tip, a changed summary or a repeated row',
-    () {
-      final first = history112(count: 28);
-      final next = page112(count: 28, start: 25);
-      final stats = stats112(count: 28);
-      expect(
-        () => read(
-          stats,
-          next,
-          previous: first,
-          tip: BlockMatch(tip112.height, '0' * 20 + 'a' * 44),
-        ),
-        disagree,
-      );
-      expect(
-        () => read(
-          stats,
-          next,
-          previous: first,
-          tip: BlockMatch(tip112.height + 1, tip112.hash),
-        ),
-        disagree,
-      );
-      expect(() => history112(count: 29, previous: first), disagree);
-      next[0]['txid'] = first.cursor;
-      expect(() => read(stats, next, previous: first), invalid);
-      expect(first.entries.length, 26);
-    },
-  );
+  test('Do not paginate across a fork, a changed tip, a changed summary or a repeated row', () {
+    final first = history112(count: 28);
+    final next = page112(count: 28, start: 25);
+    final stats = stats112(count: 28);
+    expect(
+      () => read(
+        stats,
+        next,
+        previous: first,
+        tip: BlockMatch(tip112.height, '0' * 20 + 'a' * 44),
+      ),
+      disagree,
+    );
+    expect(
+      () => read(
+        stats,
+        next,
+        previous: first,
+        tip: BlockMatch(tip112.height + 1, tip112.hash),
+      ),
+      disagree,
+    );
+    expect(() => history112(count: 29, previous: first), disagree);
+    next[0]['txid'] = first.cursor;
+    expect(() => read(stats, next, previous: first), invalid);
+    expect(first.entries.length, 26);
+  });
 
   test('Pagination stops at an ambiguous page boundary', () {
     final rows = page112(count: 30, pending: 0);
@@ -283,33 +272,30 @@ void main() {
     expect(() => read(over, page112()), invalid);
   });
 
-  test(
-    'Incomplete prevouts, negative values, impossible fees and bad addresses fail',
-    () {
-      for (final update in <void Function(RecordData)>[
-        (tx) => tx['vin'][0]['prevout'] = null,
-        (tx) => tx['vin'][0]['prevout']['value'] = -1,
-        (tx) => tx['vout'][0]['value'] = 100000.0,
-        (tx) => tx['vout'][0]['value'] = 2100000000000001,
-        (tx) => tx['vout'][0]['scriptpubkey_address'] = 'other',
-        (tx) => tx['vout'][0]['scriptpubkey'] = '51',
-        (tx) => tx['vout'][0]['scriptpubkey'] = 'xyz',
-        (tx) => tx['fee'] = -1,
-        (tx) => tx['fee'] = 101,
-        (tx) => tx['txid'] = '0' * 64,
-        (tx) => tx['status']['confirmed'] = 1,
-        (tx) => tx['status'].remove('block_hash'),
-        (tx) => tx['vin'] = [tx['vin'][0], tx['vin'][0]],
-        (tx) => tx['vout'] = [
-          {'scriptpubkey': '51', 'value': 100000},
-        ],
-      ]) {
-        final data = page112();
-        update(data[1]);
-        expect(() => read(stats112(), data), invalid);
-      }
-    },
-  );
+  test('Incomplete prevouts, negative values, impossible fees and bad addresses fail', () {
+    for (final update in <void Function(RecordData)>[
+      (tx) => tx['vin'][0]['prevout'] = null,
+      (tx) => tx['vin'][0]['prevout']['value'] = -1,
+      (tx) => tx['vout'][0]['value'] = 100000.0,
+      (tx) => tx['vout'][0]['value'] = 2100000000000001,
+      (tx) => tx['vout'][0]['scriptpubkey_address'] = 'other',
+      (tx) => tx['vout'][0]['scriptpubkey'] = '51',
+      (tx) => tx['vout'][0]['scriptpubkey'] = 'xyz',
+      (tx) => tx['fee'] = -1,
+      (tx) => tx['fee'] = 101,
+      (tx) => tx['txid'] = '0' * 64,
+      (tx) => tx['status']['confirmed'] = 1,
+      (tx) => tx['status'].remove('block_hash'),
+      (tx) => tx['vin'] = [tx['vin'][0], tx['vin'][0]],
+      (tx) => tx['vout'] = [
+        {'scriptpubkey': '51', 'value': 100000},
+      ],
+    ]) {
+      final data = page112();
+      update(data[1]);
+      expect(() => read(stats112(), data), invalid);
+    }
+  });
 
   test('Reject duplicate IDs and extra rows for the same address', () {
     final duplicate = page112();

@@ -215,10 +215,12 @@ void main() {
       await open(t);
       await t.tap(find.byTooltip('Hide balance'));
       await t.pumpAndSettle();
-      expect(find.text('Payments hidden'), findsOneWidget);
+      expect(find.text('••••'), findsNWidgets(6));
+      expect(find.text('0.002 BTC'), findsNothing);
       await enter(t, 'Receive');
       await t.pump(const Duration(milliseconds: 80));
-      expect(find.text('Payments hidden'), findsOneWidget);
+      expect(find.text('••••'), findsNWidgets(6));
+      expect(find.text('0.002 BTC'), findsNothing);
       expect(find.textContaining('0.002', findRichText: true), findsNothing);
       expect(find.text('Received'), findsNothing);
       expect(find.bySemanticsLabel('Bitcoin balance'), findsNothing);

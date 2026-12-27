@@ -21,6 +21,8 @@ class FolioSheet extends StatefulWidget {
     required this.interact,
     required this.cue,
     required this.address,
+    this.accounts = const {},
+    this.watch,
     required this.email,
     required this.active,
     required this.version,
@@ -38,6 +40,8 @@ class FolioSheet extends StatefulWidget {
   final bool notificationsOnline;
   final VoidCallback Function(bool Function() isCurrent)? onNotificationPrompt;
   final String address, email, version;
+  final Map<Asset, String> accounts;
+  final TokenSession? watch;
   final Widget guide, lost;
   final bool Function(FolioPage, FolioStore) active;
   @override
@@ -153,9 +157,8 @@ class _FolioSheetState extends State<FolioSheet>
     if (copied != null) setState(() => copied = null);
     var ok = false;
     try {
-      await Clipboard.setData(
-        ClipboardData(text: widget.email),
-      ).timeout(const Duration(seconds: 4));
+      await Clipboard.setData(ClipboardData(text: widget.email))
+          .timeout(const Duration(seconds: 4));
       ok = true;
     } catch (_) {
       // Offer a retry without reading anything back from the pasteboard.
@@ -505,9 +508,14 @@ class _FolioSheetState extends State<FolioSheet>
   }
 
   List<Widget> currencies() => [
-    text('Choose the currency shown alongside your Bitcoin balance.'),
+    text(
+      'Choose the currency for dashboard estimates, custom tokens and the Activity chart.',
+    ),
     const SizedBox(height: 20),
     _Group(FiatCurrency.values.map(currencyChoice).toList(), indent: 16),
+    hint(
+      'This changes the display only. Payments and network fees stay in their original currencies.',
+    ),
     if (failed)
       Semantics(
         liveRegion: true,
@@ -579,12 +587,12 @@ class _FolioSheetState extends State<FolioSheet>
     const SizedBox(height: 17),
     label('CoinSnug'),
     const SizedBox(height: 5),
-    text('Bitcoin Wallet · ${widget.version}', centered: true),
+    text('Crypto Wallet · ${widget.version}', centered: true),
     const SizedBox(height: 3),
     text(coinSnugPublisher, centered: true),
     if (about)
       hint(
-        'CoinSnug is a self-custody Bitcoin wallet. Your 24 recovery words are the backup you need if you lose access to this phone.',
+        'CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP, USDT and custom tokens. One set of 24 words restores your accounts. Add your custom tokens again on a new device.',
       ),
     const SizedBox(height: 20),
     supportButton(),
@@ -619,12 +627,426 @@ class _FolioSheetState extends State<FolioSheet>
         onTap: widget.privacy,
       ),
       _Row(
-        'Your Bitcoin address',
+        FolioPage.address.title,
         const Icon(Icons.qr_code_rounded),
         onTap: () => widget.open(FolioPage.address),
       ),
     ]),
     hint('Never send support your recovery words or private keys.'),
+  ];
+
+  Asset selectedAsset = Asset.btc;
+  String? tokenDetail;
+  bool copyError = false;
+
+  Widget assetChoice(Asset asset) {
+    final current = asset == selectedAsset;
+    void tap() {
+      if (!active || current) return;
+      widget.cue();
+      setState(() {
+        selectedAsset = asset;
+        copyError = false;
+      });
+    }
+
+    return Semantics(
+      label: '${asset.symbol}, ${asset.networkLabel}',
+      button: true,
+      selected: current,
+      inMutuallyExclusiveGroup: true,
+      excludeSemantics: true,
+      onTap: tap,
+      child: Material(
+        color: current ? const Color(0xffe9efff) : Colors.white,
+        shape: StadiumBorder(
+          side: BorderSide(color: current ? Snug.blue : Snug.mist),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('settings-address-${asset.symbol}'),
+          onTap: tap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox.square(
+                  dimension: 24,
+                  child: CoinMark(asset: asset, selected: false),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    asset.symbol,
+                    style: _label.copyWith(
+                      fontSize: 14,
+                      color: current ? Snug.blue : Snug.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // The public accounts already belong to the active unlock. Never fall back
+  // to a different chain when one is absent or the shared EVM binding differs.
+  String? account(Asset asset) {
+    if (asset == Asset.btc) return widget.address;
+    final accounts = widget.accounts;
+    final watch = widget.watch;
+    if (watch != null &&
+        (watch.owner != widget.address ||
+            watch.addresses[asset] != accounts[asset])) {
+      return null;
+    }
+    if (asset.evm &&
+        (accounts[Asset.eth] != accounts[Asset.bnb] ||
+            accounts[Asset.eth] != accounts[Asset.usdt]))
+      return null;
+    return accounts[asset];
+  }
+
+  Future<bool> copyAccount(Asset asset, String value) async {
+    bool valid() =>
+        active &&
+        widget.pane == FolioPage.address &&
+        asset == selectedAsset &&
+        value == account(asset);
+    if (!valid() || copying) return false;
+    copying = true;
+    var ok = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: value))
+          .timeout(const Duration(seconds: 4));
+      ok = true;
+    } catch (_) {
+      // Never read the system pasteboard back.
+    } finally {
+      copying = false;
+    }
+    if (!valid()) return false;
+    setState(() => copyError = !ok);
+    return ok;
+  }
+
+  // Measure two halves so a long address wraps evenly. Keep the rendered
+  // text intact for verification and accessibility at any text size.
+  Widget identifier(String value, {bool center = false}) {
+    final style = _label.copyWith(
+      fontFamily: 'SnugFigures',
+      fontFamilyFallback: ['DMSans'],
+      height: 1.4,
+    );
+    final mid = value.length ~/ 2;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: '${value.substring(0, mid)}\n${value.substring(mid)}',
+        style: style,
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width.ceilToDouble() + 1;
+    painter.dispose();
+    return Align(
+      alignment: center ? Alignment.center : Alignment.centerLeft,
+      child: SizedBox(
+        width: width,
+        child: Text(
+          value,
+          textDirection: TextDirection.ltr,
+          style: style,
+          textAlign: center ? TextAlign.center : TextAlign.left,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> accounts() {
+    final a = selectedAsset;
+    final address = account(a);
+    AddressPainter? qr;
+    if (address != null) {
+      try {
+        qr = AddressPainter(address, asset: a);
+      } on FormatException {
+        // A malformed value must never be displayed or copied.
+      }
+    }
+    return [
+      const SizedBox(height: 10),
+      LayoutBuilder(
+        builder: (context, box) {
+          final size = MediaQuery.textScalerOf(context).scale(14);
+          final columns = box.maxWidth >= 3 * (48 + size * 3.25) + 14 ? 3 : 2;
+          return Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final asset in Asset.values)
+                SizedBox(
+                  width: (box.maxWidth - 7 * (columns - 1)) / columns,
+                  child: assetChoice(asset),
+                ),
+            ],
+          );
+        },
+      ),
+      const SizedBox(height: 14),
+      if (address != null && qr != null) ...[
+        SnugSurface(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  '${a.symbol} · ${a.networkLabel}',
+                  textAlign: TextAlign.center,
+                  style: _label.copyWith(fontSize: 18),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Semantics(
+                image: true,
+                label: '${a.symbol} address QR code on ${a.networkLabel}',
+                child: Center(
+                  child: CustomPaint(
+                    key: ValueKey('settings-qr-${a.symbol}'),
+                    painter: qr,
+                    size: const Size.square(185),
+                  ),
+                ),
+              ),
+              identifier(address, center: true),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        CopyAddressButton(
+          key: ValueKey('settings-copy-${a.symbol}'),
+          copy: () => copyAccount(a, address),
+        ),
+        if (copyError)
+          Semantics(
+            liveRegion: true,
+            child: hint('Couldn’t copy the address. Try again.'),
+          ),
+        hint(switch (a) {
+          Asset.btc =>
+            'Use the Bitcoin network. This address also receives change.',
+          Asset.eth => 'Choose Ethereum for ETH and ERC-20 tokens. BNB Smart Chain uses the same address on a separate network.',
+          Asset.usdt =>
+            'Choose Ethereum (ERC-20) for USDT. You’ll need ETH to send it.',
+          Asset.bnb => 'Choose BNB Smart Chain for BNB and BEP-20 tokens. Ethereum uses the same address on a separate network.',
+          Asset.sol => 'Use Solana for SOL. For a token, check the mint on your dashboard before receiving.',
+          Asset.xrp => 'Your XRP address needs no destination tag. Open a custom token on your dashboard to check its trust line before receiving.',
+        }),
+      ] else
+        Semantics(
+          liveRegion: true,
+          child: hint(
+            'Your ${a.symbol} address is unavailable. Lock and reopen your wallet to try again.',
+          ),
+        ),
+    ];
+  }
+
+  Widget savedToken(WatchedToken token) {
+    final network = token.network;
+    final expanded = tokenDetail == token.id;
+    final id = token.address;
+    final kind = switch (network) {
+      Asset.sol => 'Mint address',
+      Asset.xrp => 'Issuer address',
+      _ => 'Contract address',
+    };
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      child: InkWell(
+        key: ValueKey('settings-token-${token.id}'),
+        onTap: () {
+          if (!active) return;
+          widget.cue();
+          setState(() => tokenDetail = expanded ? null : token.id);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  CoinMark(asset: network, selected: false),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(token.symbol, style: _label),
+                        Text(network.network, style: _detail),
+                        if (!expanded)
+                          Text(
+                            '${id.substring(0, 6)}…${id.substring(id.length - 5)}',
+                            style: _detail,
+                          ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: Snug.blue,
+                  ),
+                ],
+              ),
+              if (expanded) ...[
+                const SizedBox(height: 13),
+                Text(kind, style: _detail),
+                identifier(id),
+                if (token.currency.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Currency code', style: _detail),
+                  Text(
+                    token.currency,
+                    textDirection: TextDirection.ltr,
+                    style: _label,
+                  ),
+                ],
+                const SizedBox(height: 8),
+                const Text(
+                  'Use this to identify the token. Never send funds to this address.',
+                  style: _detail,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> tokens() {
+    final watch = widget.watch;
+    return [
+      text(
+        'Your 24 words restore your accounts. On a new phone, add your custom tokens again using their network and details.',
+      ),
+      const SizedBox(height: 16),
+      if (watch == null || watch.owner != widget.address)
+        hint(
+          'Saved token details are unavailable. Reopen your wallet to try again.',
+        )
+      else
+        ListenableBuilder(
+          listenable: watch,
+          builder: (context, _) {
+            if (watch.loading) return hint('Loading saved tokens…');
+            if (!watch.ready) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  text('Couldn’t read the saved token list.'),
+                  action('Try again', () {
+                    if (active) unawaited(watch.load());
+                  }),
+                ],
+              );
+            }
+            if (watch.tokens.isEmpty) {
+              return SnugSurface(
+                child: Column(
+                  children: [
+                    const Icon(Icons.toll_rounded, color: Snug.blue, size: 32),
+                    const SizedBox(height: 12),
+                    const Text('No custom tokens yet', style: _label),
+                    const SizedBox(height: 6),
+                    text(
+                      'Choose Add token on your dashboard to track tokens on Ethereum, Solana, BNB Smart Chain or XRP Ledger.',
+                      centered: true,
+                    ),
+                  ],
+                ),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Group(watch.tokens.map(savedToken).toList()),
+                hint(
+                  'You can add or remove tokens on the dashboard. Removing one only changes the list on this phone.',
+                ),
+              ],
+            );
+          },
+        ),
+    ];
+  }
+
+  List<Widget> format() => [
+    const SizedBox(height: 10),
+    text('24 English words (BIP39) · No passphrase'),
+    const _Heading('Bitcoin · Native SegWit (BIP84)'),
+    SnugSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          text('Account path, if asked'),
+          const Text("m/84'/0'/0'", style: _label),
+          const SizedBox(height: 12),
+          text('First receiving address'),
+          Text(widget.address, style: _label, textDirection: TextDirection.ltr),
+          const SizedBox(height: 8),
+          text("Address path  m/84'/0'/0'/0/0"),
+        ],
+      ),
+    ),
+    const _Heading('Other account paths'),
+    _Group([
+      for (final (asset, name, path) in const [
+        (Asset.eth, 'Ethereum · ETH and USDT', "m/44'/60'/0'/0/0"),
+        (Asset.bnb, 'BNB Smart Chain', "m/44'/60'/0'/0/0"),
+        (Asset.sol, 'Solana · Ed25519', "m/44'/501'/0'/0'"),
+        (Asset.xrp, 'XRP Ledger · secp256k1', "m/44'/144'/0'/0/0"),
+      ])
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 15),
+          child: Row(
+            children: [
+              CoinMark(asset: asset, selected: false),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: _label),
+                    Text(
+                      path,
+                      style: _detail,
+                      textDirection: TextDirection.ltr,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+    ]),
+    hint(
+      'Ethereum and BNB Smart Chain use the same address. Match the network and compare each address after restoring.',
+    ),
+    hint(
+      'Use Custom tokens in Settings to review your saved contracts, mints and issuers.',
+    ),
   ];
 
   List<Widget> content() => switch (widget.pane) {
@@ -642,31 +1064,9 @@ class _FolioSheetState extends State<FolioSheet>
     FolioPage.help || FolioPage.about => help(widget.pane == FolioPage.about),
     FolioPage.guide => [const SizedBox(height: 12), widget.guide],
     FolioPage.lost => [const SizedBox(height: 12), widget.lost],
-    FolioPage.address => [
-      const SizedBox(height: 14),
-      text(
-        'You can keep using the same address to receive Bitcoin. Anyone who knows it can see its payments.',
-      ),
-      const SizedBox(height: 18),
-      SnugSurface(child: Text(widget.address, style: _label)),
-      hint(
-        'Open Receive in your wallet to copy this address or show its QR code.',
-      ),
-    ],
-    FolioPage.format => [
-      const SizedBox(height: 16),
-      text(
-        'Bitcoin mainnet · Native SegWit (BIP84)\n24 English words (BIP39) · No passphrase',
-      ),
-      const SizedBox(height: 18),
-      text('Account path, if asked'),
-      const Text("m/84'/0'/0'", style: _label),
-      const SizedBox(height: 14),
-      text('First receiving address'),
-      Text(widget.address, style: _label),
-      const SizedBox(height: 8),
-      text("Address path  m/84'/0'/0'/0/0"),
-    ],
+    FolioPage.address => accounts(),
+    FolioPage.tokens => tokens(),
+    FolioPage.format => format(),
   };
 
   @override
@@ -674,6 +1074,8 @@ class _FolioSheetState extends State<FolioSheet>
     final bottom = MediaQuery.paddingOf(context).bottom;
     final preference =
         widget.pane == FolioPage.currency ||
+        widget.pane == FolioPage.address ||
+        widget.pane == FolioPage.tokens ||
         widget.pane == FolioPage.notifications;
     final padding = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
     final card = Material(
@@ -790,9 +1192,8 @@ class _FolioSheetState extends State<FolioSheet>
                         dismissible: true,
                         onDismiss: dismiss,
                         semanticsLabel: 'Dismiss',
-                        color: const Color(
-                          0xff101932,
-                        ).withValues(alpha: .34 * (swapping ? 1 : v)),
+                        color: const Color(0xff101932)
+                            .withValues(alpha: .34 * (swapping ? 1 : v)),
                       ),
                     ),
                   ),

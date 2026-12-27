@@ -4,11 +4,34 @@ struct WalletRequest {
     enum Action: String {
         case create = "saveBTC", open = "openBTC", payment = "sendBTC", delete = "deleteBTC"
 
+        case eth = "sendETH", sol = "sendSOL", bnb = "sendBNB", xrp = "sendXRP", usdt = "sendUSDT"
+
+        case returnBTC = "returnBTC"
+        case cancelETH = "cancelETH", cancelBNB = "cancelBNB"
+        case custom = "transferCustom", trust = "setTrustLimit"
+
+        var isPayment: Bool {
+            switch self {
+            case .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC: return true
+            default: return false
+            }
+        }
+
         var reason: String {
             switch self {
-            case .create: return "Save your Bitcoin wallet on this iPhone."
+            case .create: return "Save your CoinSnug wallet on this iPhone."
             case .open: return "Unlock your CoinSnug wallet."
             case .payment: return "Approve the Bitcoin payment you just reviewed."
+            case .eth: return "Approve the ETH payment on Ethereum you just reviewed."
+            case .sol: return "Approve the SOL payment on Solana you just reviewed."
+            case .bnb: return "Approve the BNB payment on BNB Smart Chain you just reviewed."
+            case .usdt: return "Approve the USDT payment on Ethereum and the ETH network fee you just reviewed."
+            case .xrp: return "Approve the XRP payment on the XRP Ledger you just reviewed."
+            case .custom: return "Approve the custom token transfer and network costs you just reviewed."
+            case .returnBTC: return "Approve a Bitcoin transfer to your own wallet to attempt cancellation. A Bitcoin network fee applies."
+            case .cancelETH: return "Approve a zero ETH transfer to your own wallet to attempt cancellation. An Ethereum network fee applies."
+            case .cancelBNB: return "Approve a zero BNB transfer to your own wallet to attempt cancellation. A BNB network fee applies."
+            case .trust: return "Approve the XRP Ledger trust line limit and network costs you just reviewed."
             case .delete: return "Permanently remove this wallet from this iPhone."
             }
         }
@@ -25,7 +48,7 @@ struct WalletRequest {
             guard let bytes = input, bytes.count == 32, Set(bytes).count > 1, confirmation == nil else { return nil }
         case .delete:
             guard confirmation == "DELETE", input == nil else { return nil }
-        case .open, .payment:
+        case .open, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
             guard input == nil, confirmation == nil else { return nil }
         }
         self.action = action
@@ -43,11 +66,32 @@ struct WalletRequest {
             value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    // Only these two destinations are available on the explorer channel.
-    // The website never receives an address, identifier or caller-supplied URL.
+    // External links use fixed hosts. The caller can only select a network
+    // and an identifier. No arbitrary URL or query string is accepted.
     static func externalURL(_ method: String, argument: Any?) -> URL? {
         switch method {
         case "openTransaction": return explorer(argument)
+        case "openReceipt":
+            guard let pair = argument as? [String], pair.count == 2 else { return nil }
+            let id = pair[1]
+            let host: String
+            switch pair[0] {
+            case "BTC": return explorer(id)
+            case "ETH", "USDT", "BNB":
+                guard id.utf8.count == 66, id.hasPrefix("0x"), validID(String(id.dropFirst(2))) else { return nil }
+                host = pair[0] == "BNB" ? "bscscan.com" : "etherscan.io"
+            case "SOL":
+                let alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8
+                guard (64...88).contains(id.utf8.count), id.utf8.contains(where: { $0 != 49 }),
+                      id.utf8.allSatisfy({ alphabet.contains($0) }) else { return nil }
+                host = "explorer.solana.com"
+            case "XRP":
+                guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }),
+                      validID(id.lowercased()) else { return nil }
+                host = "xrpscan.com"
+            default: return nil
+            }
+            return URL(string: "https://" + host + "/tx/" + id)
         case "openWebsite" where argument == nil: return URL(string: "https://coinsnug.com")
         default: return nil
         }

@@ -72,10 +72,34 @@ final class BitcoinAddress {
     0x2a1462b3,
   ];
 
-  // BIP 173 and BIP 350. The first five symbols expand the fixed "bc" HRP.
-  static int _polymod(List<int> symbols) {
+  /// Public-only BIP 173 encoding of this wallet's existing v0 key hash.
+  /// Never accept a test address in the mainnet parser or send flow.
+  String? get sandboxP2wpkh {
+    if (!text.startsWith('bc1q') || text.length != 42) return null;
+    final data = text.substring(3, 36);
+    final check =
+        _polymod([
+          for (var i = 0; i < data.length; i++) _bech32.indexOf(data[i]),
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+        ], testnet: true) ^
+        1;
+    final sum = StringBuffer();
+    for (var shift = 25; shift >= 0; shift -= 5) {
+      sum.write(_bech32[(check >> shift) & 31]);
+    }
+    return 'tb1$data$sum';
+  }
+
+  // BIP 173 and BIP 350. Expanded human-readable prefix ("bc" or "tb").
+  static int _polymod(List<int> symbols, {bool testnet = false}) {
     var state = 1;
-    for (final symbol in [3, 3, 0, 2, 3, ...symbols]) {
+    final prefix = testnet ? const [3, 3, 0, 20, 2] : const [3, 3, 0, 2, 3];
+    for (final symbol in [...prefix, ...symbols]) {
       final top = state >> 25;
       state = ((state & 0x1ffffff) << 5) ^ symbol;
       for (var i = 0; i < 5; i++) {

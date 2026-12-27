@@ -1,11 +1,15 @@
 import 'dart:async';
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
+
 import 'fixtures112.dart';
+
 import 'package:coinsnug_btc/bitcoin_address.dart';
+
 import 'flow_test.dart' show Offline;
 import 'wallet_test.dart' as vector;
 
@@ -239,10 +243,11 @@ void main() {
                 .onPressed,
             isNotNull,
           );
-          expect(find.text('Received'), findsOneWidget);
-          expect(find.text('Confirmed'), findsOneWidget);
+          expect(find.byKey(const ValueKey('asset-list')), findsOneWidget);
           expect(find.textContaining('Last checked'), findsWidgets);
           await press('Activity');
+          expect(find.text('Received'), findsOneWidget);
+          expect(find.text('Confirmed'), findsOneWidget);
           expect(find.text('Saved activity'), findsOneWidget);
           expect(find.textContaining('Last checked'), findsWidgets);
           expectSilent();
@@ -264,8 +269,8 @@ void main() {
           expect(find.text('0.001 BTC'), findsOneWidget);
           expectSilent();
           expect(find.text('Balance unverified'), findsOneWidget);
-          expect(find.text('Received'), findsOneWidget);
-          expect(find.text('Confirmed'), findsOneWidget);
+          expect(find.byKey(const ValueKey('asset-BTC')), findsOneWidget);
+          expect(find.text('0.001'), findsOneWidget);
           expect(find.textContaining('Last checked'), findsWidgets);
           await elapse(4);
           expect(live.events.length, 2);

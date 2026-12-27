@@ -1,4 +1,4 @@
-"""CoinSnug 12.6.3 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.8.9 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,12 +36,12 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.59+62", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.81+84", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
-         "1bc79e03c9e5a5cec6c7802afe68110ff97fc61094fe815625bc4353ea93d954", "Unexpected Dart dependency lock")
+         "39c39273142ab6123f3a59f9adb88906c811c41bd2c18501d41285094ab82ef7", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.59';" in main, "App label mismatch")
+    need("const String appVersion = '1.0.81';" in main, "App label mismatch")
     for name in ("lib/live.dart", "lib/bitcoin_reader.dart", "lib/fiat.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
@@ -95,6 +95,27 @@ def check():
     need('PackageInstaller.PACKAGE_SOURCE_OTHER -> UpdatePolicy.Source.OTHER' in policy
          and 'DirectUpdates.check(app, installed)' in policy and 'if (updateRequired) return StoreStatus.REQUIRED' in policy,
          'Review channel and version checks')
+    need("  cryptography: 2.9.0" in pub and "CS_SANDBOX_TOKEN" in gradle and
+         'require(sandbox == privateTest' in gradle and 'localReview xor directApk' in gradle,
+         'Check private sandbox build isolation')
+    need('australia' not in main.lower() and 'COINSNUG_DIRECT_APK' in main,
+         'Check Android privacy policy')
+    bridge = contents(native+"MainActivity.kt")
+    for method in ('readTokens','writeTokens','readActivity','writeActivity','readNativeHolds',
+                   'replaceNativeHold','readBitcoinReturns','markBitcoinReturn','pending','replacePending'):
+        need('"'+method+'"' in bridge and '"'+method+'"' in contents(native+'WalletStorage.kt'),
+             'Missing native record support '+method)
+    for method in ('history','watchAccounts','pollAccounts','observe','tip'):
+        need('"'+method+'"' in contents(native+'WatchBridge.kt'), 'Missing observation '+method)
+    for method in ('sendBTC','sendETH','sendBNB','sendSOL','sendXRP','sendUSDT',
+                   'transferCustom','setTrustLimit','cancelETH','cancelBNB','returnBTC'):
+        need('"'+method+'"' in contents(native+'PaperWallet.kt'), 'Missing approval '+method)
+    need('PaperWallet.payment(call.method)' in contents(native+'DeviceKey.kt') and
+         'PaperWallet.payment(request.action)' in contents(native+'DeviceKey.kt') and
+         'session.permitsPayment' in contents(native+'DeviceKey.kt'), 'Missing Android payment checks')
+    need('CustomTabsIntent' in contents(native+'MoonPayBrowser.kt') and
+         'pk_test_' in contents(native+'MoonPayLink.kt') and
+         'BuildConfig.COINSNUG_BUY_SANDBOX' in bridge, 'Check private checkout')
     wrapper = ROOT / "android/gradle/wrapper/gradle-wrapper.jar"
     if wrapper.exists():
         need(hashlib.sha256(wrapper.read_bytes()).hexdigest() == WRAPPER, "Unexpected Gradle bootstrap")
@@ -102,8 +123,8 @@ def check():
     need('distributionSha256Sum='+DIST in props.splitlines()
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
-    need(len(list((ROOT / "test").glob("*_test.dart"))) == 72, "Incomplete test tree")
-    print("Android source checks passed for CoinSnug 1.0.59 (62).")
+    need(len(list((ROOT / "test").glob("*_test.dart"))) == 105, "Incomplete test tree")
+    print("Android source checks passed for CoinSnug 1.0.81 (84).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

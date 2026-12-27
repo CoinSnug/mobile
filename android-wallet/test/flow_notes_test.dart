@@ -90,28 +90,25 @@ void main() {
     }
   });
 
-  test(
-    'Reject unsafe controls, line breaks, malformed UTF-16 and bidi text controls',
-    () {
-      for (final bad in [
-        '\u0000',
-        '\t',
-        '\n',
-        '\u007f',
-        '\u0085',
-        '\u061c',
-        '\u200b',
-        '\u2060',
-        '\u2028',
-        '\u202e',
-        '\u2066',
-        '\ufeff',
-        '\ud800',
-      ]) {
-        expect(() => empty.label(_id, 'Fee$bad paid'), throwsFormatException);
-      }
-    },
-  );
+  test('Reject unsafe controls, line breaks, malformed UTF-16 and bidi text controls', () {
+    for (final bad in [
+      '\u0000',
+      '\t',
+      '\n',
+      '\u007f',
+      '\u0085',
+      '\u061c',
+      '\u200b',
+      '\u2060',
+      '\u2028',
+      '\u202e',
+      '\u2066',
+      '\ufeff',
+      '\ud800',
+    ]) {
+      expect(() => empty.label(_id, 'Fee$bad paid'), throwsFormatException);
+    }
+  });
 
   test('Malformed optional data never invalidates a valid payment log', () {
     final old = _log.encode();

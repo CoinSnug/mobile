@@ -1,8 +1,10 @@
 import 'dart:convert';
+
 import 'package:coinsnug_btc/pending_sends.dart';
 import 'package:coinsnug_btc/wallet.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'accounting11821_test.dart' as data;
 import 'wallet_test.dart' as vector;
 
@@ -16,29 +18,26 @@ void main() {
     2,
   );
 
-  test(
-    'Preparing preserves existing holds, including an uncertain earlier transfer',
-    () {
-      for (final prior in [data.box, Outbox.empty.reserve(first)]) {
-        final attempt = prior.prepare(second);
-        final staged = Outbox.decode(attempt.staged.raw);
-        expect(staged.beforeDispatch!.raw, prior.raw);
-        expect(staged.items.keys, [first.txid, second.txid]);
-        expect(
-          () => staged.reserve(second, retry: second.txid),
-          throwsFormatException,
-        );
-        expect(Outbox.decode(attempt.dispatch.raw).beforeDispatch, isNull);
-        expect(attempt.dispatch.available(data.allPages(2)), isEmpty);
-        expect(prior.prepare(second).staged.raw, isNot(attempt.staged.raw));
-        expect(prior.prepare(second).dispatch.raw, isNot(attempt.dispatch.raw));
-        final retry = attempt.dispatch.reserve(second, retry: second.txid);
-        expect(retry.raw, isNot(attempt.dispatch.raw));
-        expect(retry.available(data.allPages(2)), isEmpty);
-        expect(Outbox.decode(retry.raw).beforeDispatch, isNull);
-      }
-    },
-  );
+  test('Preparing preserves existing holds, including an uncertain earlier transfer', () {
+    for (final prior in [data.box, Outbox.empty.reserve(first)]) {
+      final attempt = prior.prepare(second);
+      final staged = Outbox.decode(attempt.staged.raw);
+      expect(staged.beforeDispatch!.raw, prior.raw);
+      expect(staged.items.keys, [first.txid, second.txid]);
+      expect(
+        () => staged.reserve(second, retry: second.txid),
+        throwsFormatException,
+      );
+      expect(Outbox.decode(attempt.dispatch.raw).beforeDispatch, isNull);
+      expect(attempt.dispatch.available(data.allPages(2)), isEmpty);
+      expect(prior.prepare(second).staged.raw, isNot(attempt.staged.raw));
+      expect(prior.prepare(second).dispatch.raw, isNot(attempt.dispatch.raw));
+      final retry = attempt.dispatch.reserve(second, retry: second.txid);
+      expect(retry.raw, isNot(attempt.dispatch.raw));
+      expect(retry.available(data.allPages(2)), isEmpty);
+      expect(Outbox.decode(retry.raw).beforeDispatch, isNull);
+    }
+  });
 
   test(
     'Malformed preparations and tags on acknowledged payments never load',
@@ -81,11 +80,26 @@ void main() {
           findsOneWidget,
         );
         expect(h.journal, dispatched ? attempt.dispatch.raw : data.box.raw);
-        expect(find.text('Pending'), findsOneWidget);
+        expect(
+          find.textContaining(dispatched ? '2 sends pending' : 'Send pending'),
+          findsOneWidget,
+        );
+        expect(find.text('Checking payment status'), findsNothing);
+        expect(find.text('Review same transaction'), findsNothing);
+        await data.tap(t, 'Activity');
         expect(
           find.text('Checking payment status'),
           dispatched ? findsOneWidget : findsNothing,
         );
+        if (dispatched) {
+          expect(find.text('2 sends · View attempt times'), findsOneWidget);
+          expect(find.text('Review same transaction'), findsOneWidget);
+          // Recovery for the missing second send sits above the timeline.
+          await t.drag(find.byType(CustomScrollView), const Offset(0, -500));
+          await t.pumpAndSettle();
+        }
+        expect(find.text('Pending'), findsOneWidget);
+        await data.tap(t, 'Wallet');
         await data.tap(t, 'Send');
         expect(
           find.text(dispatched ? 'Available · 0 BTC' : 'Available · 0.001 BTC'),

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flutter/widgets.dart';
 
 /// Only the independent decorative layers. Never captures or reads the wallet.
@@ -307,9 +308,8 @@ class ChoiceArt extends StatelessWidget {
               Offset(px, py),
               5.53 * (1 - .28 * k),
               Paint()
-                ..color = Color(
-                  i == 5 ? 0xfff1ae2f : 0xff0e1b38,
-                ).withValues(alpha: alpha),
+                ..color = Color(i == 5 ? 0xfff1ae2f : 0xff0e1b38)
+                    .withValues(alpha: alpha),
             );
           }
         }),
@@ -394,9 +394,8 @@ class ChoiceArt extends StatelessWidget {
                         Offset(p * 5.0, 0),
                         1.32,
                         Paint()
-                          ..color = const Color(
-                            0xff8298cd,
-                          ).withValues(alpha: u),
+                          ..color = const Color(0xff8298cd)
+                              .withValues(alpha: u),
                       );
                     }
                     c.restore();
@@ -420,9 +419,8 @@ class ChoiceArt extends StatelessWidget {
               c.drawRect(
                 _edgeBox.outerRect,
                 Paint()
-                  ..color = const Color(
-                    0xff08123c,
-                  ).withValues(alpha: .34 * shade),
+                  ..color = const Color(0xff08123c)
+                      .withValues(alpha: .34 * shade),
               );
               _gloss(c, light, 147, strength: .27 * math.sin(math.pi * light));
             }),
@@ -584,9 +582,8 @@ void _rings(Canvas c, double t, double spread, double alpha) {
               Color(0x67325be7),
             ],
     );
-    line.color = const Color(
-      0xffffffff,
-    ).withValues(alpha: alpha * (.82 - .06 * i));
+    line.color = const Color(0xffffffff)
+        .withValues(alpha: alpha * (.82 - .06 * i));
     c.drawCircle(Offset.zero, radius, _line(line, .74));
   }
 }
@@ -636,9 +633,8 @@ void _trails(Canvas c, double t, double x, double y, double r, double roll) {
               Color(0x26ffd973),
             ],
           )
-          ..color = const Color(
-            0xffffffff,
-          ).withValues(alpha: .88 * (1 - _smooth(t, .819, 1.276)));
+          ..color = const Color(0xffffffff)
+              .withValues(alpha: .88 * (1 - _smooth(t, .819, 1.276)));
     c.drawCircle(const Offset(201.5, 381.5), radius, _line(line, 1 - f * .6));
   }
 }

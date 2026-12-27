@@ -55,38 +55,44 @@ void main() {
     expect(log.afterPendingSends(2650000), 2486000);
   });
 
-  test('Search preserves valid saved confirmations and rejects dubious rows', () {
-    final missing = savings.archived();
-    final saved = _log([pending, invoice, missing, gift]);
-    expect(FlowMonth.search(saved, 'Confirmed', stale: true), [invoice, gift]);
-    expect(FlowMonth.search(saved, 'Received', stale: true), [invoice]);
-    expect(FlowMonth.search(saved, 'Sent', stale: true), [gift]);
-    expect(FlowMonth.search(saved, 'Pending', stale: true), isEmpty);
-    expect(FlowMonth.search(saved, 'Status unknown', stale: true), [
-      pending,
-      missing,
-    ]);
-    expect(FlowMonth.search(saved, '750000 sat', stale: true), [invoice]);
-    expect(FlowMonth.search(saved, 'Confirmed'), [invoice, gift]);
-    expect(FlowMonth.search(saved, 'Pending'), [pending]);
-    for (final row in [
-      invoice.archived(),
-      pending.archived(),
-      Payment(invoice.txid, 750000, 0, _tip + 1, invoice.timestamp, false),
-      Payment(invoice.txid, 750000, 0, 0, invoice.timestamp, false),
-      Payment(invoice.txid, 750000, 0, _tip, null, false),
-      Payment(invoice.txid, 750000, 0, _tip, 0, false),
-      Payment(invoice.txid, 750000, 0, _tip, 0x100000000, false),
-      Payment(invoice.txid, 750000, 0, null, invoice.timestamp, false),
-    ]) {
-      for (final stale in [true, false]) {
-        expect(
-          FlowMonth.statusOf(row, _tip, stale: stale),
-          PaymentStatus.unknown,
-        );
+  test(
+    'Search preserves valid saved confirmations and rejects dubious rows',
+    () {
+      final missing = savings.archived();
+      final saved = _log([pending, invoice, missing, gift]);
+      expect(FlowMonth.search(saved, 'Confirmed', stale: true), [
+        invoice,
+        gift,
+      ]);
+      expect(FlowMonth.search(saved, 'Received', stale: true), [invoice]);
+      expect(FlowMonth.search(saved, 'Sent', stale: true), [gift]);
+      expect(FlowMonth.search(saved, 'Pending', stale: true), isEmpty);
+      expect(FlowMonth.search(saved, 'Status unknown', stale: true), [
+        pending,
+        missing,
+      ]);
+      expect(FlowMonth.search(saved, '750000 sat', stale: true), [invoice]);
+      expect(FlowMonth.search(saved, 'Confirmed'), [invoice, gift]);
+      expect(FlowMonth.search(saved, 'Pending'), [pending]);
+      for (final row in [
+        invoice.archived(),
+        pending.archived(),
+        Payment(invoice.txid, 750000, 0, _tip + 1, invoice.timestamp, false),
+        Payment(invoice.txid, 750000, 0, 0, invoice.timestamp, false),
+        Payment(invoice.txid, 750000, 0, _tip, null, false),
+        Payment(invoice.txid, 750000, 0, _tip, 0, false),
+        Payment(invoice.txid, 750000, 0, _tip, 0x100000000, false),
+        Payment(invoice.txid, 750000, 0, null, invoice.timestamp, false),
+      ]) {
+        for (final stale in [true, false]) {
+          expect(
+            FlowMonth.statusOf(row, _tip, stale: stale),
+            PaymentStatus.unknown,
+          );
+        }
       }
-    }
-  });
+    },
+  );
 
   test('A pending debit enters the chart once, only when confirmed', () {
     final paid = _payment('a', -164000, DateTime(2026, 12, 22, 7, 55));
@@ -106,25 +112,22 @@ void main() {
     expect(reorg.daily.containsKey(22), isFalse);
   });
 
-  test(
-    'Months descend across years, without gaps and without dating pending items',
-    () {
-      final old = _payment('2', 700, DateTime(2025, 11, 25));
-      final l = _log([prior, invoice, old, pending, deposit]);
-      final jan = DateTime(2027, 1, 26);
-      expect(FlowMonth.choices(l, jan), [_dec, _nov, DateTime(2025, 11)]);
-      final nov = FlowMonth(l, _nov, jan);
-      expect(nov.rows, [prior]);
-      expect(nov.lastDay, 30);
-      expect(nov.net, -420000);
-      final dec = FlowMonth(l, _dec, jan);
-      expect(dec.rows, [invoice, pending, deposit]);
-      expect(dec.lastDay, 31);
-      expect(FlowMonth(l, jan, jan).rows, isEmpty);
-      expect(FlowMonth.label(_dec), 'December 2026');
-      expect(FlowMonth.abbreviation(_nov), 'Nov');
-    },
-  );
+  test('Months descend across years, without gaps and without dating pending items', () {
+    final old = _payment('2', 700, DateTime(2025, 11, 25));
+    final l = _log([prior, invoice, old, pending, deposit]);
+    final jan = DateTime(2027, 1, 26);
+    expect(FlowMonth.choices(l, jan), [_dec, _nov, DateTime(2025, 11)]);
+    final nov = FlowMonth(l, _nov, jan);
+    expect(nov.rows, [prior]);
+    expect(nov.lastDay, 30);
+    expect(nov.net, -420000);
+    final dec = FlowMonth(l, _dec, jan);
+    expect(dec.rows, [invoice, pending, deposit]);
+    expect(dec.lastDay, 31);
+    expect(FlowMonth(l, jan, jan).rows, isEmpty);
+    expect(FlowMonth.label(_dec), 'December 2026');
+    expect(FlowMonth.abbreviation(_nov), 'Nov');
+  });
 
   test('Local month boundaries and leap day follow receipt dates', () {
     final month = DateTime(2024, 2);
@@ -215,43 +218,37 @@ void main() {
     },
   );
 
-  test(
-    'Search understands amounts, direction and units with no floating point conversion',
-    () {
-      expect(FlowMonth.search(log, '0.007'), [invoice]);
-      expect(FlowMonth.search(log, '  +0.00750000 BTC  '), [invoice]);
-      expect(FlowMonth.search(log, '−0.00164 BTC'), [pending]);
-      expect(FlowMonth.search(log, '-0.00164'), [pending]);
-      expect(FlowMonth.search(log, '+0.00164 BTC'), isEmpty);
-      expect(FlowMonth.search(log, '1,900,000 sats'), [savings]);
-      expect(FlowMonth.search(log, '−420,000 sat'), [prior]);
-      expect(FlowMonth.search(log, '164000sat'), [pending]);
-      expect(FlowMonth.search(log, '.019 btc'), [savings]);
-      expect(FlowMonth.search(log, '7500 sats'), isEmpty);
-      expect(FlowMonth.search(log, '-12'), [gift]);
-      expect(FlowMonth.search(log, 'Sent pending'), [pending]);
-      expect(FlowMonth.search(log, 'received'), [invoice, savings, deposit]);
-    },
-  );
+  test('Search understands amounts, direction and units with no floating point conversion', () {
+    expect(FlowMonth.search(log, '0.007'), [invoice]);
+    expect(FlowMonth.search(log, '  +0.00750000 BTC  '), [invoice]);
+    expect(FlowMonth.search(log, '−0.00164 BTC'), [pending]);
+    expect(FlowMonth.search(log, '-0.00164'), [pending]);
+    expect(FlowMonth.search(log, '+0.00164 BTC'), isEmpty);
+    expect(FlowMonth.search(log, '1,900,000 sats'), [savings]);
+    expect(FlowMonth.search(log, '−420,000 sat'), [prior]);
+    expect(FlowMonth.search(log, '164000sat'), [pending]);
+    expect(FlowMonth.search(log, '.019 btc'), [savings]);
+    expect(FlowMonth.search(log, '7500 sats'), isEmpty);
+    expect(FlowMonth.search(log, '-12'), [gift]);
+    expect(FlowMonth.search(log, 'Sent pending'), [pending]);
+    expect(FlowMonth.search(log, 'received'), [invoice, savings, deposit]);
+  });
 
-  test(
-    'Search is wallet-wide, ordered and case-insensitive for dates, IDs and labels',
-    () {
-      final notes = {invoice.txid: 'Invoice #42', prior.txid: 'Invoice #35'};
-      expect(FlowMonth.search(log, '   '), log.entries);
-      expect(FlowMonth.search(log, ' BBBBB '), [invoice]);
-      expect(FlowMonth.search(log, prior.txid), [prior]);
-      expect(FlowMonth.search(log, 'invoice', labels: notes), [invoice, prior]);
-      expect(FlowMonth.search(log, 'invoice   #35', labels: notes), [prior]);
-      expect(FlowMonth.search(log, 'invoice'), isEmpty);
-      expect(FlowMonth.search(log, '29 nov 2026'), [prior]);
-      expect(FlowMonth.search(log, '21 December'), [invoice]);
-      expect(FlowMonth.search(log, '2026-12-12'), [gift]);
-      expect(
-        FlowMonth.search(log, 'block 950,000'),
-        log.entries.skip(1).toList(),
-      );
-      expect(FlowMonth.search(log, 'no such label'), isEmpty);
-    },
-  );
+  test('Search is wallet-wide, ordered and case-insensitive for dates, IDs and labels', () {
+    final notes = {invoice.txid: 'Invoice #42', prior.txid: 'Invoice #35'};
+    expect(FlowMonth.search(log, '   '), log.entries);
+    expect(FlowMonth.search(log, ' BBBBB '), [invoice]);
+    expect(FlowMonth.search(log, prior.txid), [prior]);
+    expect(FlowMonth.search(log, 'invoice', labels: notes), [invoice, prior]);
+    expect(FlowMonth.search(log, 'invoice   #35', labels: notes), [prior]);
+    expect(FlowMonth.search(log, 'invoice'), isEmpty);
+    expect(FlowMonth.search(log, '29 nov 2026'), [prior]);
+    expect(FlowMonth.search(log, '21 December'), [invoice]);
+    expect(FlowMonth.search(log, '2026-12-12'), [gift]);
+    expect(
+      FlowMonth.search(log, 'block 950,000'),
+      log.entries.skip(1).toList(),
+    );
+    expect(FlowMonth.search(log, 'no such label'), isEmpty);
+  });
 }

@@ -58,7 +58,7 @@ class _SeaGlassSentState extends State<SeaGlassSent>
       child: AnimatedBuilder(
         animation: _clock,
         child: const Text(
-          'Bitcoin sent',
+          'Payment sent',
           maxLines: 1,
           style: TextStyle(
             color: Snug.ink,
@@ -82,7 +82,7 @@ class _SeaGlassSentState extends State<SeaGlassSent>
             container: true,
             liveRegion: true,
             excludeSemantics: true,
-            label: 'Bitcoin sent',
+            label: 'Payment sent',
             child: Opacity(
               opacity: _smooth(ms / 200) * (1 - exit),
               child: Transform.translate(

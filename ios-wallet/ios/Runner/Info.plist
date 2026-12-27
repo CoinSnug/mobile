@@ -2,14 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>BGTaskSchedulerPermittedIdentifiers</key>
-	<array>
-		<string>com.coinsnug.wallet.bitcoin.confirmations</string>
-	</array>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>fetch</string>
-	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -66,9 +58,9 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a Bitcoin address when you tap the QR icon. Images stay on this iPhone.</string>
+	<string>Scan a wallet address when you tap the QR icon. Images stay on this iPhone.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Confirm your identity to save, unlock or delete your wallet and approve Bitcoin payments.</string>
+	<string>Confirm your identity to save, unlock or delete your wallet and approve payments.</string>
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<key>UIFileSharingEnabled</key>

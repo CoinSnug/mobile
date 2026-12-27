@@ -16,7 +16,7 @@ void main() {
     }
   });
   final pill = find.byKey(const ValueKey('sea-glass-pill'));
-  final sent = find.text('Bitcoin sent');
+  final sent = find.text('Payment sent');
   final panel = find.byType(BitcoinPanel);
   const status = 'Block 950,000 · Send pending';
   Widget screen({
@@ -86,12 +86,17 @@ void main() {
         expect(t.getRect(panel), before);
         expect(t.getRect(find.text('Send')), action);
         expect(pill, findsOneWidget);
-        expect(find.bySemanticsLabel('Bitcoin sent'), findsOneWidget);
+        expect(find.bySemanticsLabel('Payment sent'), findsOneWidget);
         expect(find.byType(SnackBar), findsNothing);
         final bounds = t.getRect(pill);
         expect(bounds.center.dx, closeTo(width / 2, .01));
         expect(bounds.center.dy, closeTo(before.bottom - 56, .01));
-        if (scale == 1) expect(bounds.size, const Size(188, 54));
+        if (scale == 1) {
+          // The shared wording is wider than the original BTC-only label.
+          // Allow subpixel font metrics while keeping the same height.
+          expect(bounds.width, closeTo(204, 1));
+          expect(bounds.height, 54);
+        }
         expect(bounds.top, greaterThan(t.getBottomLeft(find.text(status)).dy));
         expect(bounds.bottom, lessThan(before.bottom));
         expect(bounds.left, greaterThanOrEqualTo(before.left - .1));
@@ -138,13 +143,13 @@ void main() {
     t,
   ) async {
     await t.pumpWidget(screen(quiet: true));
-    final live = find.bySemanticsLabel('Bitcoin sent');
+    final live = find.bySemanticsLabel('Payment sent');
     expect(live, findsOneWidget);
     final regions = find.byWidgetPredicate(
       (w) =>
           w is Semantics &&
           w.properties.liveRegion == true &&
-          w.properties.label == 'Bitcoin sent',
+          w.properties.label == 'Payment sent',
     );
     expect(regions, findsOneWidget);
     final frame = t.getRect(pill);

@@ -24,11 +24,12 @@ class NetworkFeeRow extends StatelessWidget {
     super.key,
     required this.speed,
     required this.cost,
+    this.rate,
     required this.loading,
     required this.onPressed,
   });
   final FeeSpeed speed;
-  final int? cost;
+  final int? cost, rate;
   final bool loading;
   final VoidCallback onPressed;
 
@@ -36,7 +37,14 @@ class NetworkFeeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final value = loading
         ? const SnugLoader(size: 17, label: 'Checking network fee')
-        : QuotedValue(cost == null ? '—' : bitcoinText(cost!), strong: false);
+        : QuotedValue(
+            cost != null
+                ? bitcoinText(cost!)
+                : rate == null
+                ? '—'
+                : '$rate sat/vB',
+            strong: false,
+          );
     const label = Text(
       'Network fee',
       style: TextStyle(
@@ -139,12 +147,13 @@ class FeePicker extends StatefulWidget {
     required this.quotes,
     required this.isMax,
     required this.pending,
+    this.adjusted = false,
     required this.interact,
     required this.choose,
   });
   final FeeSpeed selected;
   final Map<FeeSpeed, FeePreview> quotes;
-  final bool isMax, pending;
+  final bool isMax, pending, adjusted;
   final VoidCallback interact;
   final ValueChanged<FeeSpeed?> choose;
   @override
@@ -191,24 +200,13 @@ class _FeePickerState extends State<FeePicker>
   }
 
   String get details {
-    final q = widget.quotes;
-    final a = q[FeeSpeed.slow]!,
-        b = q[FeeSpeed.standard]!,
-        c = q[FeeSpeed.fast]!;
-    bool equal(FeePreview x, FeePreview y) =>
-        x.rate != null && x.rate == y.rate;
-    final same = equal(a, b) && equal(b, c)
-        ? 'All three speeds have the same rate right now.'
-        : equal(a, b)
-        ? 'Slow and Standard have the same rate right now.'
-        : equal(b, c)
-        ? 'Standard and Fast have the same rate right now.'
-        : null;
-    final max = widget.isMax && q.values.any((p) => p.cost != null);
+    final costs = widget.quotes.values.map((p) => p.cost).whereType<int>();
     return [
-      if (max) 'Fees shown for Max.',
-      if (same != null) same,
-      'Confirmation times are estimates and can vary.',
+      if (widget.isMax && costs.isNotEmpty) 'Fees shown for Max.',
+      if (widget.adjusted) 'CoinSnug sets matching estimates 1 sat/vB apart.',
+      if (costs.toSet().length < costs.length)
+        'Different targets can give the same total fee when there’s no change to return.',
+      'Confirmation times can vary.',
     ].join(' ');
   }
 

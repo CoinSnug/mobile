@@ -398,9 +398,8 @@ class _ThreadPainter extends CustomPainter {
         }
         line.strokeWidth = i == 0 ? 1.9 : .78;
         if (i > 0) {
-          line.color = const Color(
-            0xff315bf5,
-          ).withValues(alpha: opacity * (.1 + .55 * (1 - i / 20)));
+          line.color = const Color(0xff315bf5)
+              .withValues(alpha: opacity * (.1 + .55 * (1 - i / 20)));
         } else {
           line.color = Colors.white.withValues(alpha: opacity);
           line.shader = ui.Gradient.linear(

@@ -1,4 +1,6 @@
 import 'package:coinsnug_btc/wallet_material.dart';
+
+import 'assets.dart';
 import 'coin_art.dart';
 import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';
@@ -16,6 +18,7 @@ class BitcoinPanel extends StatelessWidget {
     required this.status,
     required this.pending,
     required this.onToggle,
+    this.asset = Asset.btc,
     this.fiatValue,
     this.fiatCode = 'USD',
     this.sentVisit,
@@ -23,6 +26,7 @@ class BitcoinPanel extends StatelessWidget {
   });
   final bool unlocked, concealed, pending, showWave;
   final String? value, fiatValue;
+  final Asset asset;
   final String fiatCode;
   final int? sentVisit;
   final String status;
@@ -42,7 +46,11 @@ class BitcoinPanel extends StatelessWidget {
     final fiatSize = scale.scale(18).clamp(18.0, 36.0);
     final waveInset = fiat == null ? 0.0 : 3 + (fiatSize - 18) / 2;
     final receiptGap = fiat == null ? 0.0 : 3.0;
-    final amount = BalanceFigure(value: value, concealed: concealed);
+    final amount = BalanceFigure(
+      asset: asset,
+      value: value,
+      concealed: concealed,
+    );
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -66,15 +74,18 @@ class BitcoinPanel extends StatelessWidget {
                   Flexible(
                     child: Transform.translate(
                       offset: Offset(0, -tuck / 2),
-                      child: const Text(
-                        'Bitcoin balance',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: -.28,
-                          height: 1,
-                          color: Color(0xff3c4a68),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${asset.title} balance',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: -.28,
+                            height: 1,
+                            color: Color(0xff3c4a68),
+                          ),
                         ),
                       ),
                     ),
@@ -126,7 +137,10 @@ class BitcoinPanel extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (!concealed && status.isNotEmpty) ...[
+                    // A public RPC balance alone cannot confirm a transfer.
+                    if (!concealed &&
+                        status.isNotEmpty &&
+                        (pending || (asset == Asset.btc && value != null))) ...[
                       if (pending)
                         const SnugIcon(
                           SnugGlyph.clock,
@@ -174,7 +188,7 @@ class BitcoinPanel extends StatelessWidget {
               // centred 56 pt above the shortcuts, clear of the status.
               SizedBox(
                 height: 94 - waveInset,
-                child: sentVisit == null
+                child: sentVisit == null || concealed
                     ? null
                     : Padding(
                         padding: EdgeInsets.only(
@@ -259,14 +273,16 @@ class _FiatBalance extends StatelessWidget {
 class BalanceFigure extends StatelessWidget {
   const BalanceFigure({
     super.key,
+    this.asset = Asset.btc,
     required this.value,
     required this.concealed,
   });
+  final Asset asset;
   final String? value;
   final bool concealed;
   @override
   Widget build(BuildContext context) {
-    final label = concealed ? '••••••' : value ?? '— BTC';
+    final label = concealed ? '••••••' : value ?? '— ${asset.symbol}';
     final split = label.lastIndexOf(' ');
     final number = !concealed && value != null && split > 0;
     return FittedBox(

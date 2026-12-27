@@ -4,6 +4,7 @@ part of 'folio_settings.dart';
 /// a failed read. No address, key or transaction data crosses this interface.
 typedef _AlertState = ({
   bool enabled,
+  bool bitcoinOnly,
   bool sent,
   bool received,
   bool amounts,
@@ -31,6 +32,7 @@ _AlertState _readAlerts(Object? raw) {
           const ['unknown', 'allowed', 'denied'].contains(permission) &&
           (sent || received)) {
     return (
+      bitcoinOnly: raw["bitcoinOnly"] == true,
       enabled: enabled,
       sent: sent,
       received: received,
@@ -229,8 +231,8 @@ class _NotificationSettingsState extends State<_NotificationSettings> {
         const SizedBox(height: 4),
         Text(
           state.confirmations == 1
-              ? 'First Bitcoin confirmation'
-              : '${state.confirmations} Bitcoin confirmations',
+              ? 'First confirmation'
+              : 'After ${state.confirmations} confirmations',
           style: _detail,
           textAlign: TextAlign.center,
         ),
@@ -318,10 +320,19 @@ class _NotificationSettingsState extends State<_NotificationSettings> {
           ),
         ]),
         _note(
-          'Your wallet stays locked. Alert checks share your public Bitcoin '
-          'address and IP with Blockstream and mempool.space. '
-          'They never access your keys.',
+          s.bitcoinOnly
+              ? 'Bitcoin alerts are on. Add ETH, SOL, BNB, XRP and Ethereum USDT to check their public addresses while locked.'
+              : 'Alerts cover BTC, ETH, SOL, BNB, XRP and USDT on Ethereum. Custom tokens don’t trigger alerts. Checks can run while your wallet is locked.',
         ),
+        _note(
+          'Checks share your public addresses and IP with the relevant providers, including Blockstream, mempool.space, Routescan, dRPC, Binplorer and the network services listed in Privacy. Keys stay on this device.',
+        ),
+        if (s.bitcoinOnly && editable)
+          TextButton(
+            onPressed: busy ? null : () => _change('expand', true),
+            child: const Text('Enable all six assets'),
+          ),
+
         if (denied)
           _note(
             'Allow notifications for CoinSnug in Android Settings.',
@@ -353,14 +364,14 @@ class _NotificationSettingsState extends State<_NotificationSettings> {
           opacity: editable ? 1 : .58,
           child: _Group([
             _toggle(
-              'Bitcoin received',
+              'Incoming payments',
               const SnugIcon(SnugGlyph.receive),
               'received',
               s.received,
               editable,
             ),
             _toggle(
-              'Bitcoin sent',
+              'Outgoing payments',
               const SnugIcon(SnugGlyph.send),
               'sent',
               s.sent,
@@ -377,7 +388,10 @@ class _NotificationSettingsState extends State<_NotificationSettings> {
           ], indent: 15),
         ),
         _note(
-          'Amounts can appear on your Lock Screen and paired devices. Sent amounts include network fees.',
+          'Amounts can appear on your Lock Screen and paired devices. Native amounts include network fees. USDT fees are paid in ETH.',
+        ),
+        _note(
+          'Depth counts Bitcoin blocks, finalized network blocks or slots, and validated XRP ledgers. Earlier payments are skipped at setup.',
         ),
         const SizedBox(height: 18),
         _Group([

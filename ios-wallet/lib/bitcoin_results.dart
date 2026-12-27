@@ -13,6 +13,7 @@ import 'finish.dart';
 import 'motion.dart';
 import 'gold_thread.dart';
 import 'payment_log.dart';
+import 'portfolio_graph.dart' show ActivityGraphPreview;
 import 'pending_sends.dart' show PendingSend;
 export 'dashboard.dart';
 

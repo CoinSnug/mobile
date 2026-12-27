@@ -1,4 +1,5 @@
 part of 'wallet.dart';
+
 /* English BIP39 list from embit
 MIT License
 

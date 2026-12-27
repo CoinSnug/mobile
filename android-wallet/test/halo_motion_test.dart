@@ -74,7 +74,7 @@ void main() {
           await t.tap(button);
         case 'Inactivity':
           await press(t, find.text('Settings'));
-          await press(t, find.text('Your Bitcoin address'));
+          await press(t, find.text('Wallet addresses'));
           expect(find.text(vector.a), findsOneWidget);
           await t.pump(const Duration(seconds: 118));
           expect(find.text(vector.a), findsOneWidget);

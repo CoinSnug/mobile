@@ -95,3 +95,11 @@ wallet.dat
 *.jpg
 *.jpeg
 *.webp
+
+# Private sandbox and deployment tools
+.wrangler/
+wrangler.*
+moonpay/
+client.json
+*.tokens
+.dev.vars*

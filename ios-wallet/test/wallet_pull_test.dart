@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:coinsnug_btc/artwork.dart';
+import 'package:coinsnug_btc/asset_rows.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/main.dart';
@@ -88,6 +88,16 @@ Future<void> _pull(
   await t.pump(const Duration(milliseconds: 300));
 }
 
+Future<void> _history(WidgetTester t, int count) async {
+  await t.tap(find.text('Activity'));
+  await t.pumpAndSettle();
+  expect(find.text('Received', skipOffstage: false), findsNWidgets(count));
+  expect(find.text('Confirmed', skipOffstage: false), findsNWidgets(count));
+  expect(find.text('Status unknown'), findsNothing);
+  await t.tap(find.text('Wallet'));
+  await t.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
     'Cold unlock shows the saved confirmations before the first read',
@@ -104,7 +114,7 @@ void main() {
       expect(network.requests.single.isCompleted, isFalse);
       expect(find.text('Last known balance'), findsOneWidget);
       expect(find.text('0.003 BTC'), findsOneWidget);
-      expect(find.text('Confirmed'), findsNWidgets(3));
+      await _history(t, 3);
       expect(find.text('Status unknown'), findsNothing);
       expect(
         find.textContaining('Last checked 24 Dec 2020, 14:05'),
@@ -114,7 +124,7 @@ void main() {
       network.requests.single.complete(network.history(3));
       await t.pumpAndSettle();
       expect(find.text('Block 950,000 · Confirmed'), findsOneWidget);
-      expect(find.text('Confirmed'), findsNWidgets(3));
+      await _history(t, 3);
       expect(find.textContaining('Last checked 24 Dec 2020'), findsNothing);
       await t.pumpWidget(const SizedBox.shrink());
     },
@@ -132,8 +142,7 @@ void main() {
       expect(find.text('Block 950,000 · Confirmed'), findsNothing);
       expect(find.text('Balance unverified'), findsOneWidget);
       expect(find.textContaining('Last checked'), findsWidgets);
-      expect(find.text('Received'), findsOneWidget);
-      expect(find.text('Confirmed'), findsOneWidget);
+      await _history(t, 1);
       expect(find.text('Status unknown'), findsNothing);
       network.requests.single.complete(network.history(2));
       await t.pumpAndSettle();
@@ -149,13 +158,13 @@ void main() {
       final network = _SlowReads(0);
       await _unlock(t, network);
       const empty = '0 BTC';
-      expect(find.text('No payments yet'), findsOneWidget);
+      expect(find.byKey(const ValueKey('asset-list')), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
       expect(find.text('Buy'), findsNothing);
       expect(find.text('Coming soon'), findsNothing);
       final receive = t.getRect(find.widgetWithText(TextButton, 'Receive'));
-      final art = t.getRect(find.byType(PocketArt));
-      // A6 leaves 65 points between the Silk buttons and the empty pocket.
-      expect(art.top - receive.bottom, closeTo(65, .1));
+      final art = t.getRect(find.byKey(const ValueKey('asset-list')));
+      expect(art.top - receive.bottom, closeTo(16, .1));
       final scroll = Scrollable.of(t.element(find.text(empty))).position;
       expect(scroll.maxScrollExtent, 0);
       await _pull(t, empty, distance: 40);
@@ -170,11 +179,10 @@ void main() {
       await t.pumpAndSettle();
       expect(network.events, ['read', 'read']);
       expect(find.text('0.001 BTC'), findsOneWidget);
-      expect(find.text('Received'), findsOneWidget);
-      expect(find.text('No payments yet'), findsNothing);
-      final heading = t.getRect(find.byType(PaymentsHeading));
-      expect(heading.top - receive.bottom, closeTo(19, .1));
-      expect(find.text('View all').hitTestable(), findsOneWidget);
+      expect(find.text('Received'), findsNothing);
+      expect(find.text('0.001'), findsOneWidget);
+      expect(t.getRect(find.byKey(const ValueKey('asset-list'))), art);
+      await _history(t, 1);
       expect(find.text('Buy'), findsNothing);
       await t.pumpWidget(const SizedBox.shrink());
     },
@@ -188,8 +196,8 @@ void main() {
       const known = '0.001 BTC';
       void retained({bool stale = false}) {
         expect(find.text(known), findsOneWidget);
-        expect(find.text('Received'), findsOneWidget);
-        expect(find.text('Confirmed'), findsOneWidget);
+        expect(find.byType(AssetRows), findsOneWidget);
+        expect(find.text('0.001'), findsOneWidget);
         expect(find.text('0 BTC'), findsNothing);
         expect(
           find.text(stale ? 'Balance unverified' : 'Block 950,000 · Confirmed'),
@@ -219,7 +227,7 @@ void main() {
       await t.pumpAndSettle();
       expect(network.events, ['read', 'read', 'read']);
       expect(find.text('0.002 BTC'), findsOneWidget);
-      expect(find.text('Received'), findsNWidgets(2));
+      await _history(t, 2);
       expect(find.textContaining('Last updated'), findsNothing);
       // A successful manual refresh cancels the previously queued retry.
       await t.pump(const Duration(seconds: 6));
@@ -249,8 +257,8 @@ void main() {
         await t.pump();
         await nextRead(delay);
         expect(find.text(known), findsOneWidget);
-        expect(find.text('Received'), findsOneWidget);
-        expect(find.text('Confirmed'), findsOneWidget);
+        expect(find.byType(AssetRows), findsOneWidget);
+        expect(find.text('0.001'), findsOneWidget);
         expect(find.textContaining('Last checked'), findsWidgets);
         expect(find.text('Balance unverified'), findsOneWidget);
         expect(find.textContaining('reconnect'), findsNothing);

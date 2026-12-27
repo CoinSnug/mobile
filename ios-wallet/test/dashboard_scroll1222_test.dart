@@ -100,7 +100,11 @@ void main() {
           } else {
             expect(b.top, greaterThan(a.bottom));
           }
-          final next = find.text(count == 0 ? 'No payments yet' : 'Payments');
+          final next = find.byKey(const ValueKey('asset-list'));
+          expect(find.text('Received'), findsNothing);
+          for (final code in ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'USDT']) {
+            expect(find.byKey(ValueKey('asset-$code')), findsOneWidget);
+          }
           expect(next, findsOneWidget);
           expect(t.getTopLeft(next).dy, greaterThan(b.bottom));
           expect(t.takeException(), isNull);
@@ -140,84 +144,74 @@ void main() {
     );
   }
 
-  testWidgets(
-    'The last payment stays visible below the old clip during a pull',
-    (t) async {
-      final wallet = _Wallet(2);
-      await wallet.open(t);
-      final nav = t.getRect(tabs);
-      final last = find.text('Received').last;
-      final start = t.getCenter(last).dy;
-      final finger = await t.startGesture(const Offset(206, 240));
-      await _move(t, finger, 31, 16);
-      final moved = t.getCenter(last).dy;
-      expect(moved, greaterThan(start + 75));
-      expect(moved, lessThan(nav.top));
-      expect(last.hitTestable(), findsOneWidget);
-      expect(t.getRect(tabs), nav);
-      expect(wallet.service.events, ['read']);
-      await finger.up();
-      await t.pumpAndSettle();
-      expect(wallet.service.events, ['read', 'read']);
-      expect(t.getCenter(last).dy, closeTo(start, .01));
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-    variant: ios,
-  );
+  testWidgets('Asset rows move with the dashboard during a pull', (t) async {
+    final wallet = _Wallet(2);
+    await wallet.open(t);
+    final nav = t.getRect(tabs);
+    final last = find.byKey(const ValueKey('asset-ETH'));
+    final start = t.getCenter(last).dy;
+    final finger = await t.startGesture(const Offset(206, 240));
+    await _move(t, finger, 31, 16);
+    final moved = t.getCenter(last).dy;
+    expect(moved, greaterThan(start + 75));
+    expect(moved, lessThan(nav.top));
+    expect(last.hitTestable(), findsOneWidget);
+    expect(t.getRect(tabs), nav);
+    expect(wallet.service.events, ['read']);
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(wallet.service.events, ['read', 'read']);
+    expect(t.getCenter(last).dy, closeTo(start, .01));
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 
-  testWidgets(
-    'A pull in the blank area below a single payment refreshes once',
-    (t) async {
-      final wallet = _Wallet(1);
-      await wallet.open(t);
-      final nav = t.getRect(tabs);
-      final start = Offset(207, nav.top - 206);
-      expect(
-        start.dy,
-        greaterThan(t.getBottomLeft(find.text('Received')).dy + 55),
-      );
-      final finger = await t.startGesture(start);
-      await _move(t, finger, 6, 12);
-      expect(position(t).pixels, lessThan(0));
-      expect(wallet.service.events, ['read']);
-      await _move(t, finger, 13, 16);
-      await finger.up();
-      await t.pumpAndSettle();
-      expect(wallet.service.events, ['read', 'read']);
-      expect(t.getRect(tabs), nav);
-      await t.tap(find.text('Activity'));
-      await t.pumpAndSettle();
-      expect(t.widget<NavigationBar>(tabs).selectedIndex, 1);
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-    variant: ios,
-  );
+  testWidgets('A pull over the asset list refreshes balances once', (t) async {
+    final wallet = _Wallet(1);
+    await wallet.open(t);
+    final nav = t.getRect(tabs);
+    final start = t.getCenter(find.byKey(const ValueKey('asset-BTC')));
+    expect(start.dy, lessThan(nav.top));
+    final finger = await t.startGesture(start);
+    await _move(t, finger, 6, 12);
+    expect(position(t).pixels, lessThan(0));
+    expect(wallet.service.events, ['read']);
+    await _move(t, finger, 25, 16);
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(wallet.service.events, ['read', 'read']);
+    expect(t.getRect(tabs), nav);
+    await t.tap(find.text('Activity'));
+    await t.pumpAndSettle();
+    expect(t.widget<NavigationBar>(tabs).selectedIndex, 1);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 
-  testWidgets(
-    'A bottom swipe scrolls extended payments on a small phone at 200% text',
-    (t) async {
-      final wallet = _Wallet(6);
-      await wallet.open(t);
-      t.view.physicalSize = const Size(750, 1334);
-      t.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-      await t.pumpAndSettle();
-      final nav = t.getRect(tabs);
-      final scroll = position(t);
-      expect(scroll.maxScrollExtent, greaterThan(0));
-      final finger = await t.startGesture(Offset(180, nav.top - 10));
-      await _move(t, finger, 14, -16);
-      expect(scroll.pixels, greaterThan(10));
-      await finger.up();
-      await t.pumpAndSettle();
-      await t.dragFrom(Offset(180, nav.top - 10), const Offset(0, -1050));
-      await t.pumpAndSettle();
-      expect(scroll.pixels, closeTo(scroll.maxScrollExtent, .01));
-      expect(find.text('Received').last.hitTestable(), findsOneWidget);
-      expect(t.getRect(tabs), nav);
-      expect(wallet.service.events, ['read']);
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-    variant: ios,
-  );
+  testWidgets('A bottom swipe reaches USDT on a small phone at 200% text', (
+    t,
+  ) async {
+    final wallet = _Wallet(6);
+    await wallet.open(t);
+    t.view.physicalSize = const Size(750, 1334);
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpAndSettle();
+    final nav = t.getRect(tabs);
+    final scroll = position(t);
+    expect(scroll.maxScrollExtent, greaterThan(0));
+    final finger = await t.startGesture(Offset(180, nav.top - 10));
+    await _move(t, finger, 14, -16);
+    expect(scroll.pixels, greaterThan(10));
+    await finger.up();
+    await t.pumpAndSettle();
+    await t.dragFrom(Offset(180, nav.top - 10), const Offset(0, -1050));
+    await t.pumpAndSettle();
+    expect(scroll.pixels, closeTo(scroll.maxScrollExtent, .01));
+    expect(
+      find.byKey(const ValueKey('asset-USDT')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(t.getRect(tabs), nav);
+    expect(wallet.service.events, ['read']);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 }

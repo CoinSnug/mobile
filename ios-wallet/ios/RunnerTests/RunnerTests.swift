@@ -1,7 +1,270 @@
+import Foundation
 import XCTest
 @testable import Runner
 
+#if DEBUG && os(iOS)
+import UIKit
+import SafariServices
+
+// Synthetic wire-format fixtures only. These are not signed checkout sessions.
+final class SandboxCheckoutURLTests: XCTestCase {
+    private let origin = "https://buy-sandbox.moonpay.com/"
+    private let address = "0x" + String(repeating: "0", count: 35) + "10000"
+    private let mac = Data(repeating: 251, count: 32).base64EncodedString()
+        .addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+
+    private func sample(_ currency: String = "aud", _ amount: String = "100",
+                        asset: String = "eth", destination: String? = nil) -> String {
+        origin + "?apiKey=pk_test_fixture-1&currencyCode=\(asset)&baseCurrencyCode=\(currency)" +
+            "&baseCurrencyAmount=\(amount)&walletAddress=\(destination ?? address)" +
+            "&lockAmount=true&showWalletAddressForm=true&allowedIpAddress=" + mac + "&signature=" + mac
+    }
+
+    func testAssetDestinationsAndSignedCaseStayBoundToTheOriginalOrder() throws {
+        let examples = [
+            ("btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"),
+            ("eth", "0x5AEDA56215b167893e80B4fE645BA6d5Bab767DE"),
+            ("sol", "44ZsKstjBY52Zz1iB9Q9HqVPbpK4d6BqAJgqshz1bXPs"),
+            ("xrp", "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh")
+        ]
+        for (asset, recipient) in examples {
+            let raw = sample("usd", "10000", asset: asset, destination: recipient)
+            let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(raw))
+            XCTAssertEqual(visit.entry.absoluteString,
+                           raw.replacingOccurrences(of: origin, with: "https://buy.moonpay.com/"))
+            let changedCase = raw.replacingOccurrences(of: recipient, with: recipient.uppercased())
+            XCTAssertNil(SandboxCheckoutURL.Visit(changedCase))
+            for (other, different) in examples where other != asset {
+                XCTAssertNil(SandboxCheckoutURL.Visit(sample(asset: other, destination: recipient)))
+                let changed = sample("usd", "10000", asset: other, destination: different)
+                XCTAssertNotEqual(visit.entry, try XCTUnwrap(SandboxCheckoutURL.Visit(changed)).entry)
+            }
+        }
+        let mixed = examples[1].1
+        let order = try XCTUnwrap(SandboxCheckoutURL.Visit(sample(destination: mixed)))
+        let lower = sample(destination: mixed.lowercased())
+        XCTAssertNotNil(SandboxCheckoutURL.Visit(lower))
+        XCTAssertNotEqual(order.entry, SandboxCheckoutURL.Visit(lower)?.entry)
+    }
+
+    func testUnsupportedAndMalformedCheckoutDestinationsAreRefused() {
+        let invalid = [
+            ("btc", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"),
+            ("btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsq"),
+            ("btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"),
+            ("btc", "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7"),
+            ("eth", "0x" + String(repeating: "0", count: 36) + "FFFF"),
+            ("sol", String(repeating: "1", count: 32)),
+            ("sol", String(repeating: "z", count: 44)),
+            ("sol", "144ZsKstjBY52Zz1iB9Q9HqVPbpK4d6BqAJgqshz1bXPs"),
+            ("sol", "44ZsKstjBY52Zz1iB9Q9HqVPbpK4d6BqAJgqshz1bXP0"),
+            ("xrp", "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTx"),
+            ("xrp", "rrrrrrrrrrrrrrrrrrrrrhoLvTp"),
+            ("xrp", "rrrrrrrrrrrrrrrrrrrrBZbvji"),
+            ("xrp", "rrrrrrrrrrrrrrrrrNAMEtxvNvQ"),
+            ("xrp", "rrrrrrrrrrrrrrrrrrrn5RM1rHd"),
+            ("bnb", address), ("usdt", address), ("ETH", address), ("eth_sepolia", address)
+        ]
+        for (asset, destination) in invalid {
+            XCTAssertNil(SandboxCheckoutURL.Visit(sample(asset: asset, destination: destination)))
+        }
+    }
+
+    func testCanonicalSandboxCheckoutPreservesSignedBytes() {
+        for currency in ["usd", "aud", "eur"] {
+            for amount in ["30", "100", "1000", "1001", "9999", "10000"] {
+                let raw = sample(currency, amount)
+                XCTAssertEqual(SandboxCheckoutURL.parse(raw)?.absoluteString, raw)
+                let expected = raw.replacingOccurrences(of: origin, with: "https://buy.moonpay.com/")
+                XCTAssertEqual(SandboxCheckoutURL.Visit(raw)?.entry.absoluteString, expected)
+            }
+            XCTAssertNil(SandboxCheckoutURL.Visit(sample(currency, "10001")))
+        }
+    }
+
+    func testTestKeyEntryPreservesOriginalWorkerQuery() throws {
+        let raw = sample()
+        let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(raw))
+        let expected = raw.replacingOccurrences(of: origin, with: "https://buy.moonpay.com/")
+        XCTAssertEqual(visit.entry.absoluteString, expected)
+        let original = try XCTUnwrap(URLComponents(string: raw)?.percentEncodedQuery)
+        let launched = try XCTUnwrap(URLComponents(url: visit.entry, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(launched.percentEncodedQuery, original)
+        XCTAssertNil(launched.fragment)
+        XCTAssertNil(SandboxCheckoutURL.Visit(expected))
+        XCTAssertNil(SandboxCheckoutURL.Visit(raw.replacingOccurrences(of: "pk_test_", with: "pk_live_")))
+    }
+
+    func testOnlyWorkerOrdersCanStartSafari() throws {
+        let raw = sample()
+        let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(raw))
+        let shared = visit.entry.absoluteString
+        XCTAssertNil(SandboxCheckoutURL.Visit(nil))
+        for value in [
+            "https://buy.moonpay.com/", "https://buy.moonpay.com/?apiKey=pk_test_other",
+            "https://user@buy-sandbox.moonpay.com/test", "http://buy-sandbox.moonpay.com/",
+            "https://buy-sandbox.moonpay.com:443/", "https://buy-sandbox.moonpay.com.evil.example/",
+            "https://other.moonpay.com/", "https://buy-sandbox.moonpay.com@evil.example/",
+            "data:text/plain,hello", "file:///test", "javascript:void(0)",
+            origin + "?%61piKey=pk_live_other", origin + "?walletAddress=" + address,
+            shared + "#?apiKey=pk_test_other", raw + "#walletAddress%3D" + address,
+            origin + "step?value=pk%5Flive_other", raw + "&apiKey=pk_live_test", raw + "&redirectURL=test", raw + "&signature=" + mac,
+            shared.replacingOccurrences(of: "pk_test_", with: "pk_live_"),
+            shared.replacingOccurrences(of: "Amount=100", with: "Amount=101"),
+            shared.replacingOccurrences(of: "buy.moonpay.com", with: "buy.moonpay.com.evil.example"),
+            shared.replacingOccurrences(of: "https://", with: "https://user@"),
+            shared.replacingOccurrences(of: "https://", with: "http://"),
+            raw.replacingOccurrences(of: origin, with: "https://accounts.google.com/"),
+            raw.replacingOccurrences(of: origin, with: "https://appleid.apple.com/"),
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
+            "https://appleid.apple.com/auth/authorize?client_id=fixture",
+            "coinsnug://callback?code=fixture", origin + "oauth/callback?code=fixture",
+            raw + "&redirectURL=https%3A%2F%2Fappleid.apple.com", raw + "#code=fixture"
+        ] {
+            XCTAssertNil(SandboxCheckoutURL.Visit(value))
+        }
+    }
+
+    func testUntrustedURLsAndUnexpectedParametersAreRefused() {
+        let good = sample()
+        XCTAssertNil(SandboxCheckoutURL.parse(nil))
+        XCTAssertNil(SandboxCheckoutURL.parse([good]))
+        for suffix in ["#", "#ignore", "&", "&apiKey=pk_test_other", "&signature=" + mac,
+                       "&redirectURL=https%3A%2F%2Fexample.com", "\n"] {
+            XCTAssertNil(SandboxCheckoutURL.parse(good + suffix))
+        }
+        for prefix in ["https://buy.moonpay.com/", "http://buy-sandbox.moonpay.com/",
+                       "https://buy-sandbox.moonpay.com:443/", "https://user@buy-sandbox.moonpay.com/",
+                       "https://buy-sandbox.moonpay.com.example.com/", "https://buy-sandbox.moonpay.com@x.org/",
+                       "file://buy-sandbox.moonpay.com/"] {
+            XCTAssertNil(SandboxCheckoutURL.parse(good.replacingOccurrences(of: origin, with: prefix)))
+        }
+        for (field, invalid) in [
+            (origin, origin + "purchase/"), (origin, origin + "../"),
+            ("apiKey", "%61piKey"), ("pk_test_", "pk_live_"), ("pk_test_fixture-1", "pk_test_"),
+            ("currencyCode=eth", "currencyCode=btc"), ("walletAddress", "currencyCode"),
+            (address, "0x" + String(repeating: "0", count: 36) + "ffff"),
+            (address, "0x" + String(repeating: "G", count: 40)), (address, "0x1234"),
+            ("lockAmount=true", "lockAmount=false"), ("showWalletAddressForm=true", ""),
+            ("allowedIpAddress=" + mac, "allowedIpAddress=127.0.0.1"), ("&signature=" + mac, ""),
+            (mac, "YWJj"), ("%3D", "="), ("%3D", "%253D"), ("%2B", "+")
+        ] {
+            let bad = good.replacingOccurrences(of: field, with: invalid)
+            XCTAssertNotEqual(bad, good)
+            XCTAssertNil(SandboxCheckoutURL.parse(bad))
+        }
+        XCTAssertNil(SandboxCheckoutURL.parse(sample("gbp")))
+        for amount in ["29", "10001", "100000", "010000", "10,000", "030", "+30", "-30", "30.0", "3e1", "30%20"] {
+            XCTAssertNil(SandboxCheckoutURL.parse(sample("usd", amount)))
+        }
+    }
+}
+#endif
+
+#if DEBUG && os(iOS)
+extension SandboxCheckoutURLTests {
+    // Simulate Safari's delegate callbacks without presenting a browser,
+    // contacting a provider, or requiring any test accounts.
+    @MainActor
+    func testSafariOwnsSignInAndClosingNeverReportsPayment() async throws {
+        let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(sample("eur", "10000")))
+        var results = [SandboxBrowser.Outcome]()
+        let page = SandboxBrowser(visit: visit) { results.append($0) }
+        let controller = page.controller
+        XCTAssertTrue(controller.delegate === page)
+        XCTAssertTrue(controller.isModalInPresentation)
+        XCTAssertEqual(controller.dismissButtonStyle, .close)
+        XCTAssertEqual(controller.modalPresentationStyle, .overFullScreen)
+        XCTAssertFalse(controller.configuration.barCollapsingEnabled)
+        XCTAssertFalse(controller.configuration.entersReaderIfAvailable)
+        page.safariViewController(controller, didCompleteInitialLoad: true)
+        XCTAssertTrue(results.isEmpty)
+        page.safariViewControllerDidFinish(controller)
+        page.interrupt()
+        page.safariViewControllerDidFinish(controller)
+        XCTAssertEqual(results, [.closed])
+        XCTAssertNil(controller.delegate)
+    }
+
+    @MainActor
+    func testOnlyTheCurrentSafariControllerCanEndCheckout() async throws {
+        let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(sample()))
+        var results = [SandboxBrowser.Outcome]()
+        let old = SandboxBrowser(visit: visit) { _ in }
+        let page = SandboxBrowser(visit: visit) { results.append($0) }
+        page.safariViewController(old.controller, didCompleteInitialLoad: false)
+        page.safariViewControllerDidFinish(old.controller)
+        XCTAssertTrue(results.isEmpty)
+        page.safariViewController(page.controller, didCompleteInitialLoad: false)
+        page.safariViewControllerDidFinish(page.controller)
+        XCTAssertEqual(results, [.load])
+        XCTAssertNil(page.controller.delegate)
+    }
+
+    @MainActor
+    func testPrivacyInterruptionWinsOverLateBrowserCallbacks() async throws {
+        let visit = try XCTUnwrap(SandboxCheckoutURL.Visit(sample()))
+        var results = [SandboxBrowser.Outcome]()
+        let page = SandboxBrowser(visit: visit) { results.append($0) }
+        page.interrupt()
+        page.interrupt()
+        page.safariViewController(page.controller, didCompleteInitialLoad: false)
+        page.safariViewControllerDidFinish(page.controller)
+        XCTAssertEqual(results, [.interrupted])
+        XCTAssertNil(page.controller.delegate)
+    }
+}
+#endif
+
+// Only an absent key on the simulator is inconclusive. An unrecognised
+// value is different from an absent key and must fail on every target.
+private enum ProtectionCheck: Equatable {
+    case verified, omittedBySimulator, invalid
+
+    init(_ raw: Any?, expected: FileProtectionType, simulator: Bool) {
+        guard let raw else {
+            self = simulator ? .omittedBySimulator : .invalid
+            return
+        }
+        let value = (raw as? FileProtectionType)?.rawValue ?? (raw as? String)
+        self = value == expected.rawValue ? .verified : .invalid
+    }
+}
+
+func assertFileProtection(_ expected: FileProtectionType, at url: URL,
+                          file: StaticString = #filePath, line: UInt = #line) throws {
+    let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+    #if targetEnvironment(simulator)
+    let simulator = true
+    #else
+    let simulator = false
+    #endif
+    switch ProtectionCheck(attrs[.protectionKey], expected: expected, simulator: simulator) {
+    case .verified:
+        break
+    case .omittedBySimulator:
+        print("Simulator omitted the file protection attribute. Verify \(expected.rawValue) on a physical iPhone.")
+    case .invalid:
+        XCTFail("Missing or incorrect file protection. Expected \(expected.rawValue).", file: file, line: line)
+    }
+}
+
 final class RunnerTests: XCTestCase {
+    func testOnlySimulatorCanOmitFileProtection() {
+        let token = FileProtectionType.complete
+        let weaker = FileProtectionType.completeUntilFirstUserAuthentication
+        XCTAssertEqual(ProtectionCheck(nil, expected: token, simulator: true), .omittedBySimulator)
+        XCTAssertEqual(ProtectionCheck(nil, expected: token, simulator: false), .invalid)
+        for simulator in [true, false] {
+            XCTAssertEqual(ProtectionCheck(token, expected: token, simulator: simulator), .verified)
+            XCTAssertEqual(ProtectionCheck(token.rawValue as NSString, expected: token, simulator: simulator), .verified)
+            XCTAssertEqual(ProtectionCheck(weaker.rawValue, expected: weaker, simulator: simulator), .verified)
+            XCTAssertEqual(ProtectionCheck(weaker, expected: token, simulator: simulator), .invalid)
+            XCTAssertEqual(ProtectionCheck(token.rawValue, expected: weaker, simulator: simulator), .invalid)
+            XCTAssertEqual(ProtectionCheck(NSNull(), expected: token, simulator: simulator), .invalid)
+        }
+    }
+
     let id = String(repeating: "a", count: 64)
     func testExactTransactionLinks() {
         XCTAssertEqual(WalletRequest.explorer(id)?.absoluteString, "https://mempool.space/tx/" + id)
@@ -9,6 +272,23 @@ final class RunnerTests: XCTestCase {
                     String(id.dropFirst()), String(repeating: "0", count: 64)] {
             XCTAssertNil(WalletRequest.explorer(bad))
             XCTAssertNil(WalletRequest("openBTC", token: bad))
+        }
+    }
+
+    func testReceiptLinksAreNetworkBound() {
+        for (asset, hash, host) in [("BTC", id, "mempool.space"), ("ETH", "0x" + id, "etherscan.io"),
+                                    ("USDT", "0x" + id, "etherscan.io"), ("BNB", "0x" + id, "bscscan.com"),
+                                    ("SOL", String(repeating: "z", count: 87), "explorer.solana.com"),
+                                    ("XRP", id.uppercased(), "xrpscan.com")] {
+            XCTAssertEqual(WalletRequest.externalURL("openReceipt", argument: [asset, hash])?.absoluteString,
+                           "https://" + host + "/tx/" + hash)
+            for bad in [hash + "?x", "/" + hash, "https://example.org", hash + "\n", ""] {
+                XCTAssertNil(WalletRequest.externalURL("openReceipt", argument: [asset, bad]))
+            }
+        }
+        for bad in [["ETH", id], ["BTC", "0x" + id], ["SOL", String(repeating: "0", count: 87)],
+                    ["XRP", id], ["XYZ", id], ["BTC", id, "query"], []] {
+            XCTAssertNil(WalletRequest.externalURL("openReceipt", argument: bad))
         }
     }
 
@@ -152,275 +432,244 @@ final class StorePolicyTests: XCTestCase {
     }
 }
 
-final class WatchReaderTests: XCTestCase {
-    // Public BIP 84 example, synthetic chain data and no network or vault.
+final class ActivityAccountsTests: XCTestCase {
     private let address = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
-    private let own = "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2"
-    private let other = "0014" + String(repeating: "1", count: 40)
-    private let genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
-    private let tip = "00000000" + String(repeating: "a", count: 56)
-    private let prior = "00000000" + String(repeating: "b", count: 56)
-    private typealias Object = [String: Any]
+    private let accounts = [
+        "ETH": "0xF9297b542BDb5DA50C364f9AE4Cbe1F3933bA40F",
+        "BNB": "0xF9297b542BDb5DA50C364f9AE4Cbe1F3933bA40F",
+        "SOL": "5Pobwp6d9ihN9Nz38f87gVCEBFMgipFiSM2VtUhVit6w",
+        "XRP": "r3u247nGDQcr1JX9fS8s5WY4tVNKK384Zu"
+    ]
 
-    private func json(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
-    private func id(_ n: Int) -> String { String(format: "%064x", n) }
-
-    private func record(_ n: Int, sent: Bool = false, confirmed: Bool = true,
-                        amount: Int = 1000, unrelated: Bool = false) -> Object {
-        let input: Object = ["txid": id(sent ? 1 : n + 1000), "vout": 0, "is_coinbase": false,
-                             "prevout": ["value": sent ? 1000 : amount + 10, "scriptpubkey": sent ? own : other]]
-        let change: Object = ["value": 300, "scriptpubkey": own, "scriptpubkey_address": address]
-        let payment: Object = ["value": sent ? 690 : amount, "scriptpubkey": sent || unrelated ? other : own]
-        let status: Object = ["confirmed": confirmed, "block_height": sent ? 900000 : 899999,
-                              "block_hash": sent ? tip : prior, "block_time": 1749000000]
-        return ["txid": id(n), "fee": 10, "status": status, "vin": [input], "vout": sent ? [payment, change] : [payment]]
-    }
-
-    private func summary(_ count: Int, spent: Bool = false) throws -> Data {
-        try json(["address": address, "chain_stats": ["tx_count": count, "funded_txo_count": count,
-                 "funded_txo_sum": spent ? 1300 : count * 1000, "spent_txo_count": spent ? 1 : 0,
-                 "spent_txo_sum": spent ? 1000 : 0]])
-    }
-
-    private func fresh(_ count: Int, spent: Bool = false) throws -> WatchScan {
-        var scan = try XCTUnwrap(WatchScan(address: address))
-        for value in [genesis, "900000", tip] {
-            XCTAssertFalse(scan.path.contains(address))
-            XCTAssertNil(try scan.accept(Data(value.utf8), Data((value + "\r\n").utf8)))
-        }
-        XCTAssertEqual(scan.path, "address/" + address)
-        let data = try summary(count, spent: spent)
-        XCTAssertNil(try scan.accept(data, data))
-        return scan
-    }
-
-    func testWatchAddressAndIdentityChecks() throws {
-        XCTAssertTrue(WatchReader.validAddress(address))
+    func testMainnetOwnerRequiresCanonicalAddressAndChecksum() {
+        XCTAssertTrue(ActivityAccounts.validOwner(address))
         for invalid in [address.uppercased(), address + "/txs", String(address.dropLast()) + "q",
                         "tb" + address.dropFirst(2), "", " " + address] {
-            XCTAssertFalse(WatchReader.validAddress(invalid))
-        }
-        var scan = try XCTUnwrap(WatchScan(address: address))
-        XCTAssertThrowsError(try scan.accept(Data(genesis.utf8), Data(tip.utf8)))
-        XCTAssertThrowsError(try scan.accept(Data(repeating: 0, count: 67), Data()))
-        var empty = try fresh(0)
-        let observed = try XCTUnwrap(empty.accept(Data(tip.utf8), Data(tip.utf8)))
-        XCTAssertEqual(observed, WatchSnapshot(height: 900000, hash: tip, transactions: [], total: 0))
-    }
-
-    func testWatchSendNetsChangeAndFeeAndRechecksTip() throws {
-        var scan = try fresh(2, spent: true)
-        let page = try json([record(2, sent: true), record(1)])
-        XCTAssertNil(try scan.accept(page, page))
-        var fork = scan
-        XCTAssertThrowsError(try fork.accept(Data(prior.utf8), Data(prior.utf8)))
-        let observed = try XCTUnwrap(scan.accept(Data(tip.utf8), Data(tip.utf8)))
-        XCTAssertEqual(observed.transactions, [
-            WatchTransaction(txid: id(2), height: 900000, hash: tip, net: -700),
-            WatchTransaction(txid: id(1), height: 899999, hash: prior, net: 1000)
-        ])
-    }
-
-    func testWatchRejectsPartialPendingConflictingAndUnrelatedData() throws {
-        let good = try json([record(1)])
-        var scan = try fresh(1)
-        XCTAssertThrowsError(try scan.accept(good, json([record(1, amount: 999)])))
-        for invalid in [[], [record(1, confirmed: false)], [record(1, unrelated: true)], [record(1, amount: 999)],
-                        [record(1), record(1)]] as [[Object]] {
-            var attempt = try fresh(invalid.count == 2 ? 2 : 1)
-            let page = try json(invalid)
-            XCTAssertThrowsError(try attempt.accept(page, page))
+            XCTAssertFalse(ActivityAccounts.validOwner(invalid))
         }
     }
 
-    func testWatchBoundedPagesExposeTotalAndRecheckSummary() throws {
-        let all = (1...51).map { record($0) }
-        var scan = try fresh(51)
-        XCTAssertEqual(scan.path, "address/" + address + "/txs/chain")
-        XCTAssertNil(try scan.accept(json(Array(all.prefix(25))), json(Array(all.prefix(50)))))
-        XCTAssertEqual(scan.path, "address/" + address + "/txs/chain/" + id(25))
-        XCTAssertNil(try scan.accept(json(Array(all[25..<50])), json(Array(all[25...]))))
-        var changed = scan
-        XCTAssertThrowsError(try changed.accept(summary(52), summary(52)))
-        XCTAssertNil(try scan.accept(summary(51), summary(51)))
-        let observed = try XCTUnwrap(scan.accept(Data(tip.utf8), Data(tip.utf8)))
-        XCTAssertEqual(observed.total, 51)
-        XCTAssertEqual(observed.transactions.count, 50)
-        XCTAssertEqual(Set(observed.transactions.map { $0.txid }).count, 50)
-    }
-}
-
-final class WatchProgressTests: XCTestCase {
-    private let settings = WatchOptions(enabled: true)
-    private let base = 900000
-    private let address = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
-
-    private func id(_ n: Int) -> String { String(format: "%064x", n) }
-    private func tx(_ n: Int, _ block: Int, _ value: Int64) -> WatchTransaction {
-        WatchTransaction(txid: id(n), height: base + block, hash: id(base + block), net: value)
-    }
-    private func snapshot(_ extra: Int, _ rows: [WatchTransaction], total: Int? = nil) -> WatchSnapshot {
-        WatchSnapshot(height: base + extra, hash: id(base + extra),
-                      transactions: rows, total: total ?? rows.count)
-    }
-
-    func testWatchDefaultsAndStrictTypes() {
-        let choices: [String: Any] = ["enabled": false, "sent": true, "received": true,
-                                       "amounts": false, "confirmations": 1]
-        XCTAssertEqual(WatchOptions.parse(choices), WatchOptions())
-        for (k, v) in [("enabled", 1 as Any), ("sent", "false" as Any), ("confirmations", true as Any),
-                       ("confirmations", 2 as Any), ("confirmations", 1.0 as Any), ("address", address as Any)] {
-            var bad = choices
-            bad[k] = v
-            XCTAssertNil(WatchOptions.parse(bad))
-        }
-        var bad = choices
-        bad["sent"] = false
-        bad["received"] = false
-        XCTAssertNil(WatchOptions.parse(bad))
-    }
-
-    func testWatchOnlyAcceptsConfirmedPublicRows() throws {
-        let good: [Any] = [id(1), base, id(base), -12345]
-        let raw: [Any] = [base, id(base), 1, [good]]
-        XCTAssertEqual(WatchSnapshot.foreground(raw), snapshot(0, [tx(1, 0, -12345)]))
-        for invalid in [[id(1), NSNull(), NSNull(), -12345], [id(1), base + 1, id(base), 1],
-                        [id(1), base, id(99), 1], [id(1), base, id(base), true],
-                        [id(1), base, id(base), Int64.max]] as [[Any]] {
-            XCTAssertNil(WatchSnapshot.foreground([base, id(base), 1, [invalid]] as [Any]))
-        }
-        XCTAssertNil(WatchSnapshot.foreground([base, id(base), 2, [good, good]] as [Any]))
-    }
-
-    func testInitialHistoryIsSilentThenOnePerConfirmedDirection() throws {
-        var progress = WatchProgress()
-        let old = tx(1, -3, 1)
-        XCTAssertEqual(progress.observe(snapshot(0, [old]), options: settings), [])
-        let first = snapshot(1, [tx(2, 1, 987654), tx(3, 1, -500), tx(4, 1, 0), old])
-        let notices = try XCTUnwrap(progress.observe(first, options: settings))
-        XCTAssertEqual(Set(notices.map { $0.title }), ["Bitcoin received", "Payment confirmed"])
-        XCTAssertTrue(notices.allSatisfy { !$0.body.contains("BTC") && !$0.body.contains("987654") })
-        XCTAssertEqual(progress.observe(first, options: settings), [])
-        var restored = try JSONDecoder().decode(WatchProgress.self, from: JSONEncoder().encode(progress))
-        XCTAssertEqual(restored.observe(snapshot(2, [tx(2, 2, 987654), old]), options: settings), [])
-        XCTAssertEqual(restored.observe(snapshot(-1, [old]), options: settings), [])
-        XCTAssertEqual(restored.observe(first, options: settings), [])
-    }
-
-    func testReplacementBlockOnlyAlertsOnNewIDsAfterOptIn() {
-        var progress = WatchProgress()
-        progress.configure(from: WatchOptions(), to: settings, at: base)
-        let old = tx(1, 0, 100)
-        XCTAssertEqual(progress.observe(snapshot(1, [tx(2, 1, 3), old]), options: settings)?.count, 1)
-        let replacement = WatchTransaction(txid: id(3), height: base + 1, hash: id(700), net: -2)
-        let replaced = snapshot(2, [replacement, old])
-        XCTAssertEqual(progress.observe(replaced, options: settings)?.map { $0.title }, ["Payment confirmed"])
-        XCTAssertEqual(progress.observe(replaced, options: settings), [])
-    }
-
-    func testDelayCrossesThresholdOnlyOncePerTransaction() throws {
-        for depth in [1, 3, 6] {
-            var progress = WatchProgress()
-            let options = WatchOptions(enabled: true, confirmations: depth)
-            progress.configure(from: WatchOptions(), to: options, at: base)
-            let rows = [tx(1, 1, 22), tx(2, 0, 55)]
-            for additional in 1...7 {
-                let out = try XCTUnwrap(progress.observe(snapshot(additional, rows), options: options))
-                XCTAssertEqual(out.count, additional == depth ? 1 : 0)
+    func testAccountsAndHistoryRequireTheBoundAddressAndAnOpaqueCursor() throws {
+        XCTAssertEqual(ActivityAccounts.parse(accounts), accounts)
+        var bad = accounts
+        bad["USDT"] = bad["ETH"]
+        XCTAssertNil(ActivityAccounts.parse(bad))
+        bad = accounts
+        bad["BNB"] = "0x" + String(repeating: "a", count: 40)
+        XCTAssertNil(ActivityAccounts.parse(bad))
+        bad = accounts
+        bad["SOL"] = nil
+        XCTAssertNil(ActivityAccounts.parse(bad))
+        bad["SOL"] = "bad"
+        XCTAssertNil(ActivityAccounts.parse(bad))
+        for (key, address) in accounts {
+            let parsed = try XCTUnwrap(ActivityAccounts.history([key, address, NSNull()] as [Any], accounts: accounts))
+            XCTAssertEqual(parsed.network, key)
+            XCTAssertEqual(parsed.address, address)
+            XCTAssertNil(parsed.cursor)
+            XCTAssertEqual(ActivityAccounts.history([key, address, "opaque"], accounts: accounts)?.cursor, "opaque")
+            for raw in [[key, address], [key, address, 1], [key, address, ""], [key, address, false],
+                        [key, address, String(repeating: "é", count: 4097)], ["USDT", address, NSNull()],
+                        [key, "different", "page"]] as [[Any]] {
+                XCTAssertNil(ActivityAccounts.history(raw, accounts: accounts))
             }
         }
     }
 
-    func testDisabledDirectionDoesNotReplayOrConsumeEnabledSide() throws {
-        var progress = WatchProgress()
-        let incoming = WatchOptions(enabled: true, sent: false)
-        progress.configure(from: WatchOptions(), to: incoming, at: base)
-        let rows = [tx(3, 1, -100), tx(2, 1, 42)]
-        XCTAssertEqual(progress.observe(snapshot(1, rows), options: incoming)?.map { $0.title }, ["Bitcoin received"])
-        progress.configure(from: incoming, to: settings, at: nil)
-        XCTAssertFalse(progress.ready(settings))
-        let first = [tx(4, 2, 500)] + rows
-        XCTAssertEqual(progress.observe(snapshot(2, first), options: settings)?.map { $0.title }, ["Bitcoin received"])
-        XCTAssertTrue(progress.ready(settings))
-        let second = [tx(5, 3, -100)] + first
-        XCTAssertEqual(progress.observe(snapshot(3, second), options: settings)?.map { $0.title }, ["Payment confirmed"])
-    }
-
-    func testWindowGapsWaitForCatchUpAndLargeBatchesGroup() throws {
-        var progress = WatchProgress()
-        progress.configure(from: WatchOptions(), to: settings, at: base)
-        let before = progress
-        let rows = (1...51).map { tx($0, 1, 122) }
-        XCTAssertNil(progress.observe(snapshot(2, Array(rows.prefix(50)), total: 51), options: settings))
-        XCTAssertEqual(progress, before)
-        let full = snapshot(2, rows)
-        let notices = try XCTUnwrap(progress.observe(full, options: settings))
-        XCTAssertEqual(notices.count, 1)
-        XCTAssertTrue(notices[0].body.contains("51 transactions"))
-        XCTAssertEqual(progress.observe(full, options: settings), [])
-    }
-
-    func testAmountsUseSatoshisAndOnlyAppearWhenRequested() {
-        let rows = [tx(1, 1, 1), tx(2, 1, -100000000), tx(3, 1, 100100000)]
-        let shown = WatchNotice.make(rows, amounts: true)
-        XCTAssertEqual(shown.map { $0.body }, ["0.00000001 BTC received.", "1 BTC sent, including fees.",
-                                               "1.001 BTC received."])
-        XCTAssertTrue(WatchNotice.make(rows, amounts: false).allSatisfy { !$0.body.contains("BTC") })
-    }
-
-    func testPublicRecordDoesNotStoreTransactionAmountsOrSecretFields() throws {
-        var state = WatchSubscription(owner: UUID(), address: address, options: settings)
-        state.progress.configure(from: WatchOptions(), to: settings, at: base)
-        _ = state.progress.observe(snapshot(1, [tx(1, 1, 1777123)]), options: settings)
-        XCTAssertTrue(state.valid)
-        let bytes = try JSONEncoder().encode(state)
-        let text = String(decoding: bytes, as: UTF8.self)
-        for forbidden in ["1777123", "privateKey", "secret", "balance", "words", "recipient", "journal", "session"] {
-            XCTAssertFalse(text.contains(forbidden))
-        }
-        XCTAssertEqual(try JSONDecoder().decode(WatchSubscription.self, from: bytes), state)
-    }
-
     #if os(iOS)
-    private func assertWatchProtection(at url: URL) throws {
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        let raw = attributes[.protectionKey]
-        #if targetEnvironment(simulator)
-        // A simulator can omit this attribute. A reported value must still match.
-        if raw == nil {
-            print("Simulator omitted the watch file protection attribute. Verify it on a physical iPhone.")
-            return
-        }
-        #endif
-        // Foundation can expose NSFileProtectionKey as a typed value or an NSString.
-        let reported = (raw as? FileProtectionType)?.rawValue ?? (raw as? String)
-        XCTAssertEqual(reported, FileProtectionType.completeUntilFirstUserAuthentication.rawValue,
-                       "Missing, unreadable or incorrect watch file protection")
-    }
-
-    func testSeparateFileIsProtectedAndCanBeClearedTwice() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = WatchFile(root: root)
-        try file.clear()
-        XCTAssertNil(try file.load())
-        let url = root.appendingPathComponent("watch.json")
-        var subscription = WatchSubscription(owner: UUID(), address: address, options: settings)
-        try file.write(subscription)
-        XCTAssertEqual(try file.load(), subscription)
-        XCTAssertTrue(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-        try assertWatchProtection(at: url)
-
-        // An atomic replacement creates a new file. Check that write as well.
-        subscription.options.confirmations = 3
-        try file.write(subscription)
-        XCTAssertEqual(try file.load(), subscription)
-        XCTAssertTrue(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-        try assertWatchProtection(at: url)
-        try file.clear()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-        try file.clear()
-        XCTAssertNil(try file.load())
+    func testRetiredAlertsAreCleanedOnlyOnUpgradeAndLeaveWalletIntact() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: base) }
+        let wallet = base.appendingPathComponent("CoinSnug-v1", isDirectory: true)
+        let record = wallet.appendingPathComponent("untouched")
+        try files.createDirectory(at: wallet, withIntermediateDirectories: true)
+        let marker = Data("synthetic".utf8)
+        try marker.write(to: record)
+        var cancellations = 0
+        RetiredAlerts.clean(in: base) { cancellations += 1 }
+        XCTAssertEqual(cancellations, 0)
+        let old = base.appendingPathComponent("ConfirmationAlerts-v1", isDirectory: true)
+        try files.createDirectory(at: old, withIntermediateDirectories: false)
+        try marker.write(to: old.appendingPathComponent("watch.json"))
+        RetiredAlerts.clean(in: base) { cancellations += 1 }
+        RetiredAlerts.clean(in: base) { cancellations += 1 }
+        XCTAssertEqual(cancellations, 1)
+        XCTAssertFalse(files.fileExists(atPath: old.path))
+        XCTAssertEqual(try Data(contentsOf: record), marker)
     }
     #endif
+}
+
+// Public synthetic identifiers only. WalletState validates and preserves the
+// evidence needed by Dart. It never treats a timestamp as a settlement.
+final class NativeRecoveryJournalTests: XCTestCase {
+    private let owner = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+    private let solanaBlockhash = String(repeating: "2", count: 44)
+    private let signature = String(repeating: "3", count: 87)
+    private let xrpID = String(repeating: "C", count: 64)
+
+    private func tx(_ n: Int) -> String {
+        let hex = String(n, radix: 16)
+        return "0x" + String(repeating: "0", count: 64 - hex.count) + hex
+    }
+
+    private func load(_ saved: [String: String]) throws -> WalletState {
+        let record: [String: Any] = ["address": owner, "journal": "", "nativeHolds": saved]
+        let data = try PropertyListSerialization.data(fromPropertyList: record, format: .binary, options: 0)
+        return try PropertyListDecoder().decode(WalletState.self, from: data)
+    }
+
+    private func reopen(_ state: WalletState) throws -> WalletState {
+        try PropertyListDecoder().decode(WalletState.self, from: PropertyListEncoder().encode(state))
+    }
+
+    private func write(_ state: inout WalletState, _ asset: String, _ old: String, _ new: String) throws -> Bool {
+        let outcome = try state.invoke("replaceNativeHold", [owner, asset, old, new])
+        return try XCTUnwrap(outcome as? Bool)
+    }
+
+    func testOldRowsGainCancellationOnlyByExactCompareAndSwap() throws {
+        let a = tx(1) + ":0:-:0:400:21000:1800000000"
+        let b = tx(2) + ":500:-:1:90:21000:1800000001"
+        let original = a + "|" + b
+        let submitted = a + "~R:" + tx(4) + ":2|" + b
+        let bumped = a + "~R:" + tx(5) + ":3|" + b
+        var state = try reopen(load(["ETH": original, "SOL": signature, "XRP": xrpID + ":0"]))
+        XCTAssertEqual(try state.invoke("pending", nil) as? String, "pending")
+        XCTAssertTrue(try write(&state, "ETH", original, submitted))
+        XCTAssertFalse(try write(&state, "ETH", original, bumped))
+        state = try reopen(state)
+        XCTAssertEqual(try state.invoke("readNativeHolds", owner) as? [String: String],
+                       ["ETH": submitted, "SOL": signature, "XRP": xrpID + ":0"])
+        let edits = [submitted, original, bumped + "~R:" + tx(6) + ":8",
+                     bumped.replacingOccurrences(of: ":400:", with: ":399:"),
+                     submitted.replacingOccurrences(of: ":2|", with: ":3|"),
+                     a + "~R:" + tx(5) + ":2|" + b, a + "~R:" + tx(5) + ":1|" + b,
+                     b + "|" + a + "~R:" + tx(5) + ":3"]
+        for changed in edits {
+            XCTAssertThrowsError(try write(&state, "ETH", submitted, changed))
+        }
+        XCTAssertTrue(try write(&state, "ETH", submitted, bumped))
+        XCTAssertTrue(try write(&state, "ETH", bumped, b))
+        XCTAssertEqual(try state.invoke("readNativeHolds", owner) as? [String: String],
+                       ["ETH": b, "SOL": signature, "XRP": xrpID + ":0"])
+    }
+
+    func testPreflightUndoKeepsThePaymentAndCannotAppendOrSettle() throws {
+        let original = tx(1) + ":0:-:0:400:21000:1800000000"
+        let first = original + "~R:" + tx(2) + ":2"
+        let higher = original + "~R:" + tx(3) + ":4"
+        let other = tx(4) + ":9:-:1:200:21000:1800000001"
+        let current = higher + "|" + other
+        let previous = first + "|" + other
+        let bare = original + "|" + other
+        var state = try load(["ETH": current])
+        func undo(_ old: String, _ next: String, _ mode: String = "undo-preflight") throws -> Bool {
+            let outcome = try state.invoke("replaceNativeHold", [owner, "ETH", old, next, mode])
+            return try XCTUnwrap(outcome as? Bool)
+        }
+        XCTAssertThrowsError(try undo(current, previous, "unknown"))
+        let forbidden = [current, "", other, higher, current + "|" + tx(5) + ":1:-:2:9:3:1",
+                         previous.replacingOccurrences(of: ":400:", with: ":300:"),
+                         previous.replacingOccurrences(of: ":2|", with: ":4|"),
+                         previous.replacingOccurrences(of: ":2|", with: ":5|"),
+                         previous.replacingOccurrences(of: tx(2), with: tx(3)),
+                         previous + "~R:" + tx(6) + ":3"]
+        for value in forbidden { XCTAssertThrowsError(try undo(current, value)) }
+        XCTAssertTrue(try undo(current, previous))
+        XCTAssertFalse(try undo(current, bare))
+        XCTAssertTrue(try undo(previous, bare))
+        XCTAssertThrowsError(try undo(bare, previous))
+        XCTAssertThrowsError(try undo(bare, ""))
+        state = try reopen(state)
+        XCTAssertTrue(state.hasPending)
+        XCTAssertEqual(try state.invoke("readNativeHolds", owner) as? [String: String], ["ETH": bare])
+    }
+
+    func testReplacementIDsShareEthereumNamespaceAcrossAssets() throws {
+        let address = "0x1111111111111111111111111111111111111111"
+        let erc = tx(1) + ":10:700:0:12:100000:20:T:" + address + "::ABC:6:" + address + ":-:0"
+        let token = tx(2) + ":0:20:1:500:70000:1800000001"
+        let submitted = erc + "~R:" + tx(3) + ":5"
+        var state = try load(["ETH": erc, "USDT": token])
+        XCTAssertFalse(try write(&state, "ETH", erc, erc + "~R:" + tx(2) + ":2"))
+        XCTAssertTrue(try write(&state, "ETH", erc, submitted))
+        XCTAssertFalse(try write(&state, "USDT", token, token + "~R:" + tx(3) + ":5"))
+        XCTAssertThrowsError(try load(["ETH": submitted, "USDT": token + "~R:" + tx(1) + ":9"]))
+        XCTAssertThrowsError(try load(["ETH": submitted, "USDT": token + "~R:" + tx(3) + ":9"]))
+        XCTAssertThrowsError(try load(["ETH": submitted, "USDT": token.replacingOccurrences(of: tx(2), with: tx(3))]))
+        XCTAssertTrue(try write(&state, "USDT", token, token + "~R:" + tx(4) + ":300000000000"))
+        let bnb = tx(3) + ":0:-:0:100:21000:1800000002"
+        XCTAssertTrue(try write(&state, "BNB", "", bnb))
+        XCTAssertTrue(try write(&state, "BNB", bnb, bnb + "~R:" + tx(4) + ":10000000000"))
+        XCTAssertTrue(try reopen(state).hasPending)
+    }
+
+    func testInvalidRecoveryMetadataNeverLoadsOrChangesAnOldReservation() throws {
+        let eth = tx(1) + ":0:-:0:400:21000:1800000000"
+        let sol = signature + ":50:-:-:10:1:1800000001"
+        let xrp = xrpID + ":99:-:2:5:1:1800000002"
+        let r = "~R:" + tx(2) + ":"
+        let cases: [(String, String, [String])] = [
+            ("ETH", tx(1), [r + "1"]), ("ETH", tx(1) + ":0", [r + "1"]),
+            ("ETH", eth, ["~", "~~", r, r + "0", r + "01", r + "1:2", r + "300000000001",
+                          "~R:" + tx(1) + ":5", "~R:" + tx(20).uppercased() + ":3", r + "2" + r + "4",
+                          "~X:7", "~S:11:" + solanaBlockhash, r + String(repeating: "1", count: 900)]),
+            ("BNB", eth, [r + "10000000001"]),
+            ("SOL", sol, ["~S:0:" + solanaBlockhash, "~S:9223372036854775808:" + solanaBlockhash,
+                          "~S:1:", "~S:1:0" + solanaBlockhash.dropFirst(), "~S:1:" + solanaBlockhash + "a",
+                          "~S:1:" + solanaBlockhash + ":3", r + "2", "~X:5"]),
+            ("XRP", xrp, ["~X:00", "~X:0", "~X:1:2", "~X:4294967296", "~X:1~X:2", r + "5"])
+        ]
+        for (asset, core, suffixes) in cases {
+            var state = try load([asset: core])
+            for suffix in suffixes {
+                XCTAssertThrowsError(try load([asset: core + suffix]))
+                XCTAssertThrowsError(try write(&state, asset, core, core + suffix))
+            }
+            XCTAssertEqual(try state.invoke("readNativeHolds", owner) as? [String: String], [asset: core])
+        }
+        var blank = try load([:])
+        XCTAssertThrowsError(try write(&blank, "ETH", "", eth + r + "1"))
+    }
+
+    func testExpiryBoundsSurviveOutOfOrderSolanaSettlementAndRestore() throws {
+        let suffix = "~S:12345678:" + solanaBlockhash
+        let first = signature + ":200:-:-:15:5:123" + suffix
+        let next = signature + ":175:-:-:15:5:123" + suffix
+        let mint = "So11111111111111111111111111111111111111112"
+        let to = "Vote111111111111111111111111111111111111111"
+        let token = String(repeating: "A", count: 86) + ":38:150:-:42:5:123:T:" + mint + "::WSOL:9:" + to + ":-:20" + suffix
+        let xrp = xrpID + ":99:-:2:5:1:1800000002~X:4294967295"
+        let both = first + "|" + token
+        var state = try load([:])
+        XCTAssertTrue(try write(&state, "XRP", "", xrp))
+        XCTAssertTrue(try write(&state, "SOL", "", first))
+        XCTAssertTrue(try write(&state, "SOL", first, both))
+        state = try reopen(state)
+        XCTAssertThrowsError(try write(&state, "SOL", both, next.replacingOccurrences(of: suffix, with: "")))
+        XCTAssertThrowsError(try write(&state, "SOL", both, next.replacingOccurrences(of: ":12345678:", with: ":12345679:")))
+        XCTAssertThrowsError(try write(&state, "XRP", xrp, xrp.replacingOccurrences(of: "~X:4294967295", with: "~X:5")))
+        XCTAssertTrue(try write(&state, "SOL", both, next))
+        state = try reopen(state)
+        XCTAssertEqual(try state.invoke("readNativeHolds", owner) as? [String: String], ["SOL": next, "XRP": xrp])
+        XCTAssertTrue(try write(&state, "SOL", next, ""))
+        XCTAssertTrue(try write(&state, "XRP", xrp, ""))
+        XCTAssertFalse(try reopen(state).hasPending)
+    }
+
+    func testFullSizeUSDTQueueCanRecordAndSettleOneReplacement() throws {
+        let limit = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+        var rows = (1...64).map { n in
+            "\(tx(n)):\(limit):\(limit):\(Int64.max - Int64(n)):\(limit):\(limit):4294967295"
+        }
+        let old = rows.joined(separator: "|")
+        var state = try load(["USDT": old])
+        rows[0] += "~R:" + tx(100) + ":300000000000"
+        let updated = rows.joined(separator: "|")
+        XCTAssertTrue(try write(&state, "USDT", old, updated))
+        state = try reopen(state)
+        XCTAssertTrue(try write(&state, "USDT", updated, rows.dropFirst().joined(separator: "|")))
+    }
 }

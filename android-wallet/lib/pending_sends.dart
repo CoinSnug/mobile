@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' show Random;
+
 import 'bitcoin_activity.dart';
 import 'bitcoin_address.dart';
 import 'wallet.dart';
@@ -50,7 +51,15 @@ final class PendingSend {
   PendingSend acknowledge() => accepted
       ? this
       : PendingSend._(
-          id, rate, inputs, total, fee, change, true, recipient, _firstAttemptMs,
+          id,
+          rate,
+          inputs,
+          total,
+          fee,
+          change,
+          true,
+          recipient,
+          _firstAttemptMs,
         );
 
   List<Object?> data() => [
@@ -74,7 +83,8 @@ final class PendingSend {
       throw const FormatException();
     final to = recipient;
     final ms = _firstAttemptMs;
-    if (ms != null && (to == null || ms < 1231006505000 || ms > 253402300799999)) {
+    if (ms != null &&
+        (to == null || ms < 1231006505000 || ms > 253402300799999)) {
       throw const FormatException();
     }
     if (to != null &&
@@ -265,7 +275,9 @@ final class Outbox {
   Outbox reserve(Plan p, {String? retry}) => _reserve(p, retry: retry);
 
   Outbox _reserve(Plan p, {String? retry, DateTime? firstAttemptAt}) {
-    if (beforeDispatch != null) throw const FormatException();
+    if (beforeDispatch != null || p.source == p.recipient) {
+      throw const FormatException();
+    }
     final entry = PendingSend.plan(p, firstAttemptAt: firstAttemptAt);
     if (retry != null) {
       final prior = items[retry];
@@ -301,7 +313,27 @@ final class Outbox {
       }
       return Outbox._pack([entry]);
     }
+    _distinctPayment(p);
     return Outbox._pack([...items.values, entry]);
+  }
+
+  // Input reservations alone do not prevent paying an invoice twice from
+  // two different sets of coins after a reply is lost. Keep identical-ID
+  // review available, including for journals written by older versions.
+  Plan _distinctPayment(Plan candidate) {
+    if (!items.containsKey(candidate.txid) &&
+        items.values.any(
+          (row) =>
+              !row.accepted &&
+              row.recipient == candidate.recipient &&
+              row.total - row.fee == candidate.amount,
+        )) {
+      throw const FormatException(
+        'A payment to this address for the same amount is unverified. '
+        'Check the original transaction in Activity.',
+      );
+    }
+    return candidate;
   }
 
   // Only reconstruct an explicitly requested retry, never a new payment.
@@ -324,6 +356,45 @@ final class Outbox {
         plan.fee != row.fee ||
         plan.coins.length != row.inputs.length) {
       throw const FormatException('Check this payment in Activity.');
+    }
+    return plan;
+  }
+
+  // Never turn absence into a balance credit. This proposes a conflicting
+  // spend only. The original reservation stays in place until reconcile()
+  // can verify which transaction confirmed.
+  Plan returnPlan(AddressHistory h, String id, int marketRate) {
+    final row = items[id];
+    bool usesChange(String key) => key.startsWith('$id:');
+    if (beforeDispatch != null ||
+        row == null ||
+        row.legacy ||
+        row.recipient == null ||
+        !historyComplete(h) ||
+        items.values.any((e) => e.inputs.keys.any(usesChange)) ||
+        h.entries.any((e) => e.txid == id || e.outgoing.keys.any(usesChange))) {
+      throw const FormatException(
+        'This payment is not eligible for a Bitcoin return.',
+      );
+    }
+    final payment = originalPayment(h, id);
+    if (payment == null) throw const FormatException();
+    // A retry may use trusted unconfirmed change. A return can only use
+    // confirmed, mature and unspent outputs, in the exact original order.
+    final confirmed = spendable(h).toSet();
+    final saved = row.inputs.entries.toList();
+    for (var i = 0; i < payment.coins.length; i++) {
+      final coin = payment.coins[i];
+      if (!confirmed.contains(coin) ||
+          saved[i].key != '${coin.txid}:${coin.vout}' ||
+          saved[i].value != coin.sats) {
+        throw const FormatException('Check the original Bitcoin inputs.');
+      }
+    }
+    final plan = Plan.returnToSelf(payment, marketRate);
+    if (items.containsKey(plan.txid) ||
+        h.entries.any((e) => e.txid == plan.txid)) {
+      throw const FormatException('Check the Bitcoin return in Activity.');
     }
     return plan;
   }
@@ -417,17 +488,20 @@ final class Outbox {
     int rate,
   ) {
     final standard = Plan.make(owner, coins, to, amount, rate);
-    if (!standard.coins.any((c) => items.containsKey(c.txid))) return standard;
+    if (!standard.coins.any((c) => items.containsKey(c.txid))) {
+      return _distinctPayment(standard);
+    }
     final independent = coins.where((c) => !items.containsKey(c.txid)).toList();
+    var chosen = standard;
     if (independent.isNotEmpty) {
       try {
         final alt = Plan.make(owner, independent, to, amount, rate);
-        if (alt.fee <= standard.fee) return alt;
+        if (alt.fee <= standard.fee) chosen = alt;
       } on FormatException {
         // These inputs alone cannot cover this payment.
       }
     }
-    return standard;
+    return _distinctPayment(chosen);
   }
 
   // Only live provider data can create spendable outputs. Saved state can

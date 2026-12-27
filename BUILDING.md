@@ -1,6 +1,6 @@
 # Build and review
 
-Use a separate machine or clean VM with no wallet data, signing keys, developer tokens or active store accounts. Read the scripts before running them. Dependency installation can contact package repositories. Both apps are configured for Bitcoin mainnet when opened.
+Use a separate machine or clean VM with no wallet data, signing keys, developer tokens or active store accounts. Read the scripts before running them. Dependency installation can contact package repositories. Both apps can use mainnet services for multiple assets. Use only disposable test wallets.
 
 ## Verify the source
 
@@ -15,21 +15,33 @@ From the repository root, before any builds, run the following.
 
 ```sh
 python3 -IB tools/verify.py --fresh
+python3 -IB android-wallet/tools/check_android.py
+python3 -IB tools/check_ios.py
+python3 -IB android-wallet/tools/verify_android_payments.py
+python3 -IB ios-wallet/tools/verify_ios_payments.py
+python3 -IB tools/review_android.py --prepare-only
+
 # Flutter 3.50.4 on PATH
 python3 -IB tools/check_flutter.py android-wallet
 # In a shell with Flutter 3.41.5 on PATH
 python3 -IB tools/check_flutter.py ios-wallet
 ```
 
+The six Python commands above the Flutter section work offline without a mobile SDK. They cover file integrity, project checks, synthetic Bitcoin payment matching and unsigned Android staging. They do not compile either app or run Flutter or Bitcoin Core.
+
 The verifier checks file bytes against `SHA256SUMS`. Supply `--expected` followed by the digest from a trusted, independent source to pin the manifest. A checksum inside the same download cannot authenticate its publisher. Use `--fresh` only on an untouched checkout. The default check allows extra build files. On a clean initial import `--staged` also checks Git's index and the Android launcher's executable bit.
 
-The Flutter check enforces the lockfile, runs analysis and groups of up to 16 test files, builds an asset bundle, and checks the source and assets again. It requires a complete report from each group and exactly 670 Android or 667 iPhone tests across 72 suites per platform. It also checks the bundled entry artwork byte for byte. For lower memory use add `--jobs 1`. Add `--offline` with a populated package cache. The asset bundle cannot be installed on a phone.
+The Flutter check enforces the lockfile, runs analysis and groups of up to 16 test files, builds an asset bundle, and checks the source and assets again. It requires a complete report from each group and successful, unskipped results in all 105 Android or 104 iPhone suites. It also checks the iPhone reference total of 1,215 tests. It also checks the bundled entry artwork byte for byte. For lower memory use add `--jobs 1`. Add `--offline` with a populated package cache. The asset bundle cannot be installed on a phone.
 
 For a single CI job, set `COINSNUG_ANDROID_FLUTTER` and `COINSNUG_IOS_FLUTTER` to the respective absolute Flutter executable paths, including `flutter.bat` on Windows. Run `python3 -IB tools/check_flutter.py both`. Each platform falls back to PATH when its override is unset. The checker validates both revisions before running the first suite. The Android run also verifies source and SDK pins with `tools/check_android.py --sdk` inside the Android directory and runs the synthetic payment checks. It reruns the 20 connection cases twice, once for private USB and once for the Direct APK. Each test process sets only its own channel flag. For the commands below, use a separate shell with the matching Flutter and Dart binaries on PATH.
 
+## Checkout scope
+
+The default public builds leave the Buy sandbox off. The [Android review notes](android-wallet/REVIEW.md#reproduce-the-checks) include a separate Flutter test command for the private build flags, using synthetic fixtures. A connected checkout requires a private service and configured test build. Keep credentials and signing configuration out of this checkout. Dismissing a browser window never confirms a payment.
+
 ## Verify the Direct APK
 
-Download [CoinSnug 1.0.59 (62)](https://coinsnug.com/download/android/) outside this checkout. Use Android SDK Build Tools and the [release checksum](releases/android/CoinSnug-1.0.59-Direct.apk.sha256). In a POSIX shell, start at the repository root.
+These historical checks apply only if you already have the 1.0.59 (62) package. Keep it outside this checkout. Use Android SDK Build Tools and the [release checksum](releases/android/CoinSnug-1.0.59-Direct.apk.sha256). In a POSIX shell, start at the repository root.
 
 ```sh
 checksum="$PWD/releases/android/CoinSnug-1.0.59-Direct.apk.sha256"
@@ -49,7 +61,7 @@ Compare the file digest and the single signer’s **certificate** SHA-256 with t
 
 ## Android release channels
 
-The [Gradle configuration](android-wallet/android/app/build.gradle.kts) and Flutter app read the same build flag. The [12.6.3 Direct build](android-wallet/) uses Flutter 3.50.4, the locked dependencies and the following release arguments.
+The [Gradle configuration](android-wallet/android/app/build.gradle.kts) and Flutter app read the same build flag. The [historical 12.6.3 Direct build](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e/android-wallet/) used Flutter 3.50.4, the locked dependencies and the following release arguments.
 
 ```text
 flutter --no-version-check build apk --release --target-platform=android-arm64,android-x64 --no-pub --dart-define=COINSNUG_DIRECT_APK=true

@@ -8,6 +8,7 @@ class BitcoinResults extends StatefulWidget {
     this.stale = false,
     this.offline = false,
     this.owner,
+    this.recovery,
     this.approved = const <String, PendingSend>{},
     this.initiallyEmpty = false,
     this.retryable = const <String>{},
@@ -25,6 +26,7 @@ class BitcoinResults extends StatefulWidget {
   final bool offline;
   final String? owner;
   final Map<String, PendingSend> approved;
+  final Widget? recovery;
   final bool initiallyEmpty;
   final Set<String> retryable;
   final ValueChanged<String>? reviewOriginal;
@@ -95,9 +97,8 @@ class BitcoinResultsState extends State<BitcoinResults>
     super.didChangeDependencies();
     if (_initialized) return;
     _initialized = true;
-    final old = PageStorage.maybeOf(
-      context,
-    )?.readState(context, identifier: _storage);
+    final old = PageStorage.maybeOf(context)
+        ?.readState(context, identifier: _storage);
     if (old is (DateTime?, String, bool?, String?)) {
       _selected = old.$1;
       _filter = old.$2;
@@ -251,7 +252,8 @@ class BitcoinResultsState extends State<BitcoinResults>
     'Received' => row.delta > 0,
     'Sent' => row.delta < 0,
     'Pending' =>
-      FlowMonth.statusOf(row, history.tip, stale: false) == PaymentStatus.pending,
+      FlowMonth.statusOf(row, history.tip, stale: false) ==
+          PaymentStatus.pending,
     'Saved' => widget.notes.saved.contains(row.txid),
     _ => true,
   };
@@ -468,7 +470,14 @@ class BitcoinResultsState extends State<BitcoinResults>
     if (history.entries.isEmpty || (history.tip == 0 && _data.daily.isEmpty)) {
       return Padding(
         padding: EdgeInsets.fromLTRB(margin, 8, margin, 0),
-        child: _simpleHeading(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _simpleHeading(),
+            const ActivityGraphPreview(),
+            const SizedBox(height: 14),
+          ],
+        ),
       );
     }
     final index = _months.indexOf(_month);
@@ -579,9 +588,8 @@ class BitcoinResultsState extends State<BitcoinResults>
                 onNotification: (note) {
                   if (note.depth == 0 && !note.metrics.outOfRange) {
                     final storage = Scrollable.of(note.context).storageContext;
-                    PageStorage.maybeOf(
-                      storage,
-                    )?.writeState(storage, note.metrics.pixels);
+                    PageStorage.maybeOf(storage)
+                        ?.writeState(storage, note.metrics.pixels);
                   }
                   return false;
                 },
@@ -591,6 +599,13 @@ class BitcoinResultsState extends State<BitcoinResults>
                   scrollCacheExtent: const ScrollCacheExtent.pixels(900),
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
+                    if (widget.recovery != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: margin),
+                          child: widget.recovery,
+                        ),
+                      ),
                     _Timeline(
                       rows,
                       delegate: SliverChildBuilderDelegate(

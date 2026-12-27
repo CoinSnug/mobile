@@ -319,7 +319,7 @@ void main() {
       await submit();
       expect(ledger.posts, [ledger.expected.first.txid]);
       expect(ledger.snapshots.single, isNotEmpty);
-      expect(find.text('Pending'), findsOneWidget);
+      expect(find.textContaining('Send pending'), findsOneWidget);
       expect(
         find.text(useChange ? '0.00094716 BTC' : '0.00194716 BTC'),
         findsOneWidget,
@@ -376,10 +376,10 @@ void main() {
       expect(ledger.snapshots.last, isNotEmpty);
       expect(ledger.snapshots.last, isNot(prior));
       final balance = useChange ? '0 BTC' : '0.00094716 BTC';
-      expect(find.text('Pending'), findsNWidgets(2));
+      expect(find.textContaining('2 sends pending'), findsOneWidget);
       expect(find.text(balance), findsOneWidget);
       await openWallet();
-      expect(find.text('Pending'), findsNWidgets(2));
+      expect(find.textContaining('2 sends pending'), findsOneWidget);
       expect(find.text(balance), findsOneWidget);
       await press('Activity');
       expect(find.text('Pending'), findsNWidgets(2));
@@ -399,7 +399,7 @@ void main() {
       await t.pump(const Duration(seconds: 31));
       await t.pumpAndSettle();
       expect(ledger.journal, isNotEmpty);
-      expect(find.text('Pending'), findsOneWidget);
+      expect(find.textContaining('Send pending'), findsOneWidget);
       expect(find.text(balance), findsOneWidget);
       await press('Send');
       expect(
@@ -414,7 +414,7 @@ void main() {
       await t.pump(const Duration(seconds: 31));
       await t.pumpAndSettle();
       expect(ledger.journal, isEmpty);
-      expect(find.text('Pending'), findsNothing);
+      expect(find.textContaining('Send pending'), findsNothing);
       expect(find.text(balance), findsOneWidget);
       expect(ledger.posts, hasLength(2));
       expect(approvals, 2);

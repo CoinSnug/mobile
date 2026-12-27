@@ -1,15 +1,22 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
+
+import 'asset_rows.dart' show CoinMark;
+import 'assets.dart' show Asset;
 import 'coin_art.dart' show WalletArt;
+import 'native_rpc.dart' show WatchedToken;
+import 'qr.dart' show AddressPainter;
+import 'token_session.dart' show TokenSession;
 import 'fiat.dart' show FiatCurrency;
 import 'finish.dart';
 import 'folio_store.dart';
 import 'folio_schedule.dart';
 import 'inlay.dart' show inlayMark;
 import 'motion.dart' show Pace;
-import 'payment_finish.dart' show SilkPaymentButton;
+import 'payment_finish.dart' show CopyAddressButton, SilkPaymentButton;
 
 part 'folio_sheets.dart';
 part 'notification_settings.dart';
@@ -46,7 +53,8 @@ enum FolioPage {
   currency('Fiat currency'),
   notifications('Notifications'),
   timer('Auto-lock'),
-  address('Your Bitcoin address'),
+  address('Wallet addresses'),
+  tokens('Custom tokens'),
   help('Help and support'),
   about('About CoinSnug');
 
@@ -94,8 +102,18 @@ class FolioSettings extends StatelessWidget {
       );
     }
 
-    final settings = _Group([
-      toggle('Hide balance on unlock', const SnugIcon(SnugGlyph.hidden), 1),
+    final assets = _Group([
+      _Row(
+        FolioPage.address.title,
+        const Icon(Icons.qr_code_rounded),
+        preview: const _NetworkMarks(),
+        onTap: () => open(FolioPage.address),
+      ),
+      _Row(
+        FolioPage.tokens.title,
+        const Icon(Icons.toll_rounded),
+        onTap: () => open(FolioPage.tokens),
+      ),
       _Row(
         'Bitcoin unit',
         const Icon(Icons.currency_bitcoin_rounded),
@@ -116,6 +134,9 @@ class FolioSettings extends StatelessWidget {
           ),
         ),
       ),
+    ]);
+    final settings = _Group([
+      toggle('Hide balance on unlock', const SnugIcon(SnugGlyph.hidden), 1),
       Semantics(
         button: true,
         child: _Row(
@@ -144,7 +165,9 @@ class FolioSettings extends StatelessWidget {
           ),
         ),
         _BackupBanner(store, () => open(FolioPage.backup)),
-        const _Heading('Preferences', first: true),
+        const _Heading('Assets and networks', first: true),
+        assets,
+        const _Heading('Preferences'),
         settings,
         const _Heading('Security and privacy'),
         _Group([
@@ -153,11 +176,6 @@ class FolioSettings extends StatelessWidget {
             const SnugIcon(SnugGlyph.clock),
             value: timer,
             onTap: () => open(FolioPage.timer),
-          ),
-          _Row(
-            'Your Bitcoin address',
-            const Icon(Icons.qr_code_rounded),
-            onTap: () => open(FolioPage.address),
           ),
           _Row(
             'Privacy and support',
@@ -191,8 +209,7 @@ class FolioSettings extends StatelessWidget {
         ),
         const SizedBox(height: 7),
         Semantics(
-          hint:
-              'Removing this wallet from your phone requires confirmation. You need your recovery words to restore access.',
+          hint: 'Removing this wallet from your phone requires confirmation. You need your recovery words to restore access.',
           child: PressScale(
             child: TextButton.icon(
               onPressed: remove,
@@ -207,7 +224,7 @@ class FolioSettings extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         Text(
-          'CoinSnug · Bitcoin Wallet · $version',
+          'CoinSnug · Crypto Wallet · $version',
           style: _detail.copyWith(fontSize: 13),
           textAlign: TextAlign.center,
         ),
@@ -516,8 +533,52 @@ class _RoundControl extends StatelessWidget {
   );
 }
 
+// This preview shows supported networks, never the user's holdings.
+class _NetworkMarks extends StatelessWidget {
+  const _NetworkMarks();
+  @override
+  Widget build(BuildContext context) {
+    const networks = [Asset.btc, Asset.eth, Asset.sol, Asset.bnb, Asset.xrp];
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 94,
+        height: 26,
+        child: Stack(
+          children: [
+            for (final (index, asset) in networks.indexed)
+              Positioned(
+                left: 17.0 * index,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(1.5),
+                    child: SizedBox.square(
+                      dimension: 23,
+                      child: CoinMark(asset: asset, selected: false),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _Row extends StatelessWidget {
-  const _Row(this.label, this.icon, {this.onTap, this.value, this.accessory});
+  const _Row(
+    this.label,
+    this.icon, {
+    this.onTap,
+    this.value,
+    this.accessory,
+    this.preview,
+  });
+  final Widget? preview;
   final Widget icon;
   final String label;
   final String? value;
@@ -578,6 +639,8 @@ class _Row extends StatelessWidget {
                   child: Text(value!, textAlign: TextAlign.end, style: _detail),
                 ),
               ],
+              if (preview != null && space.maxWidth >= 340 && scale <= 17)
+                preview!,
               if (accessory == null) ...[
                 const SizedBox(width: 5),
                 const SnugIcon(

@@ -184,7 +184,7 @@ void main() {
           ),
           findsNothing,
         );
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         expect(find.text('Confirm and send'), findsNothing);
         expect(find.text(vector.b), findsOneWidget);
         expect(find.text('0.00005'), findsOneWidget);
@@ -252,7 +252,10 @@ void main() {
       final funded = state == _State.pending || state == _State.refreshing;
       expect(enabled('Max'), funded);
       expect(find.text('Payment verification failed.'), findsNothing);
-      expect(network.feeReads, funded ? 1 : 0);
+      // The network rate is public even if there are no spendable coins.
+      final priced = ![_State.startup, _State.offline].contains(state);
+      expect(network.feeReads, priced ? 1 : 0);
+      if (priced && !funded) expect(find.text('3 sat/vB'), findsOneWidget);
       if (state == _State.refreshing) {
         await t.ensureVisible(find.text('Max'));
         await t.pump();

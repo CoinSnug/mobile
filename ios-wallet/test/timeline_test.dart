@@ -189,7 +189,7 @@ void main() {
           expect(middle, isNot(orderedEquals(start)));
           expect(middle, isNot(orderedEquals(end)));
         }
-        expect(find.text('Bitcoin sent'), findsNothing);
+        expect(find.text('Payment sent'), findsNothing);
         expect(
           PaymentLog(_tip, [a, b], false).afterPendingSends(200000),
           187432,

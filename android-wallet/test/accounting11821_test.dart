@@ -13,6 +13,7 @@ import 'package:coinsnug_btc/wallet.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'fixtures112.dart';
 import 'wallet_test.dart' as vector;
 
@@ -189,36 +190,29 @@ Future<void> tap(WidgetTester t, String label) async {
 }
 
 void main() {
-  test(
-    'Unseen after acknowledgement with no conflict: keep one debit and reserve the previously used coin',
-    () {
-      final state = Outbox.decode(box.raw).reconcile(original);
-      expect(state.items.keys, [a.txid]);
-      expect(state.available(original), isEmpty);
-      final log = PaymentLog.decode(
-        cache.encode(),
-      ).update(original, state.items.keys.toSet());
-      expect(log.afterPendingSends(original.balance), 94716);
-    },
-  );
-  test(
-    'Same transaction progresses from mempool to confirmed: exact debit once and cleared reservation',
-    () {
-      final seen = observed(a, confirmed: false);
-      final pending = box.reconcile(seen);
-      final log = cache.update(seen, pending.items.keys.toSet());
-      expect(log.afterPendingSends(seen.balance), 94716);
-      final mined = observed(a);
-      final next = pending.reconcile(mined);
-      expect(next.raw, isEmpty);
-      expect(
-        log
-            .update(mined, next.items.keys.toSet())
-            .afterPendingSends(mined.balance),
-        94716,
-      );
-    },
-  );
+  test('Unseen after acknowledgement with no conflict: keep one debit and reserve the previously used coin', () {
+    final state = Outbox.decode(box.raw).reconcile(original);
+    expect(state.items.keys, [a.txid]);
+    expect(state.available(original), isEmpty);
+    final log = PaymentLog.decode(cache.encode())
+        .update(original, state.items.keys.toSet());
+    expect(log.afterPendingSends(original.balance), 94716);
+  });
+  test('Same transaction progresses from mempool to confirmed: exact debit once and cleared reservation', () {
+    final seen = observed(a, confirmed: false);
+    final pending = box.reconcile(seen);
+    final log = cache.update(seen, pending.items.keys.toSet());
+    expect(log.afterPendingSends(seen.balance), 94716);
+    final mined = observed(a);
+    final next = pending.reconcile(mined);
+    expect(next.raw, isEmpty);
+    expect(
+      log
+          .update(mined, next.items.keys.toSet())
+          .afterPendingSends(mined.balance),
+      94716,
+    );
+  });
   test('Another confirmed spend consumes the same output: no phantom debit', () {
     expect(a.txid, isNot(b.txid));
     expect(a.coins.single, b.coins.single);
@@ -236,8 +230,7 @@ void main() {
     expect(
       dashboard,
       92716,
-      reason:
-          'A cannot remain a pending debit when B spent the original coin and confirmed.',
+      reason: 'A cannot remain a pending debit when B spent the original coin and confirmed.',
     );
   });
   test(
@@ -371,8 +364,7 @@ void main() {
       expect(
         paused || blocked,
         isFalse,
-        reason:
-            'Complete independently validated data should remain obtainable, never bypass spend checks.',
+        reason: 'Complete independently validated data should remain obtainable, never bypass spend checks.',
       );
     },
   );

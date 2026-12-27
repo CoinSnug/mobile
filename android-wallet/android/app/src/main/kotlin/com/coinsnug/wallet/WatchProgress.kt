@@ -24,6 +24,16 @@ internal data class WatchOptions(
     val valid get() = (sent || received) && confirmations in listOf(1, 3, 6)
 
     companion object {
+        // The only upgrade from an existing BTC-only watch is a deliberate
+        // "Enable all six assets" action. A normal settings edit never expands it.
+        fun change(raw: Any?): Pair<WatchOptions, Boolean>? {
+            if (raw !is Map<*, *>) return null
+            val expand = raw.containsKey("expand")
+            val settings = parse(if (expand) raw.filterKeys { it != "expand" } else raw) ?: return null
+            if (expand && (!settings.enabled || raw["expand"] != true)) return null
+            return settings to expand
+        }
+
         fun parse(raw: Any?): WatchOptions? {
             val map = raw as? Map<*, *> ?: return null
             if (map.size != 5) return null

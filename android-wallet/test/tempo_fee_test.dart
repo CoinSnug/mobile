@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:coinsnug_btc/bitcoin_address.dart';
+import 'package:coinsnug_btc/fee_picker.dart' show FeePicker;
 import 'package:coinsnug_btc/main.dart' as app;
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
@@ -57,6 +58,11 @@ class _Phone extends MotionFixture {
     await unlock(t);
     await t.pumpAndSettle();
     expect(prices.events, ['read']);
+    if (retry != null) {
+      expect(find.textContaining('Send pending'), findsOneWidget);
+      expect(find.text('Review same transaction'), findsNothing);
+      await _hit(t, find.text('Activity'));
+    }
     await _hit(
       t,
       find.text(retry == null ? 'Send' : 'Review same transaction'),
@@ -121,6 +127,10 @@ void main() {
     (t) async {
       final f = _Phone();
       await f.open(t);
+      expect(find.text('4 sat/vB'), findsOneWidget);
+      await _hit(t, _customise);
+      expect(find.textContaining('matching estimates'), findsNothing);
+      await _hit(t, find.byTooltip('Close'));
       await _enter(t);
       // 142 vB with change, 180 vB for the two-input sweep.
       expect(find.text('0.00000568 BTC'), findsOneWidget);
@@ -361,21 +371,146 @@ void main() {
   );
 
   testWidgets(
-    'Equal estimates never add a premium and the selected target stays bound on refresh',
+    'Equal estimates give three distinct transaction fees and recheck the chosen target',
     (t) async {
       final f = _Phone();
       f.prices.rates = {'6': 2, '3': 2, '1': 2};
       await f.open(t);
       await _enter(t);
-      for (final label in _tiers) {
+      for (final (label, cost) in [
+        ('Slow', '0.00000142 BTC'),
+        ('Standard', '0.00000284 BTC'),
+        ('Fast', '0.00000426 BTC'),
+      ]) {
         await _choose(t, label);
-        expect(find.text('0.00000284 BTC'), findsOneWidget);
+        expect(find.text(cost), findsOneWidget);
+        expect(_value(t), '0.0005');
       }
       f.prices.rates['1'] = 8;
       await _hit(t, find.text('Review payment'));
       expect(find.text('Confirm and send'), findsNothing);
       expect(find.textContaining('Network fee updated'), findsOneWidget);
       expect(find.text('0.00001136 BTC'), findsOneWidget);
+      await _hit(t, find.text('Review payment'));
+      final p = _plan(t);
+      expect([p.rate, p.amount, p.fee], [8, 50000, 1136]);
+      await f.finish(t);
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'At the rate floor the picker, Max and review agree on each distinct rate',
+    (t) async {
+      final f = _Phone();
+      f.prices.rates = {'6': 1, '3': 1, '1': 1};
+      await f.open(t);
+      expect(find.text('2 sat/vB'), findsOneWidget);
+      await _hit(t, _customise);
+      expect(find.textContaining('matching estimates'), findsOneWidget);
+      for (final rate in ['1 sat/vB', '2 sat/vB', '3 sat/vB']) {
+        expect(find.text(rate).hitTestable(), findsOneWidget);
+      }
+      await _hit(t, find.text('Slow'));
+      await t.enterText(_address, vector.b);
+      await t.pumpAndSettle();
+      await _hit(t, find.text('Max'));
+      expect(_value(t), '0.0019982');
+      await _choose(t, 'Standard');
+      expect(_value(t), '0.0019964');
+      await _choose(t, 'Fast');
+      expect(_value(t), '0.0019946');
+      await _hit(t, find.text('Review payment'));
+      final p = _plan(t);
+      expect([p.rate, p.amount, p.fee, p.change], [3, 199460, 540, 0]);
+      await f.finish(t);
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'A missing quote at review clears a tied fee table and blocks sending until rechecked',
+    (t) async {
+      final f = _Phone();
+      f.prices.rates = {'6': 1, '3': 1, '1': 1};
+      await f.open(t);
+      await _enter(t);
+      await _choose(t, 'Fast');
+      expect(find.text('0.00000426 BTC'), findsOneWidget);
+      f.prices.rates.clear();
+      await _hit(t, find.text('Review payment'));
+      final review = find.widgetWithText(FilledButton, 'Review payment');
+      expect(t.widget<FilledButton>(review).onPressed, isNull);
+      expect(find.text('Confirm and send'), findsNothing);
+      expect(find.text('0.00000426 BTC'), findsNothing);
+      expect(_value(t), '0.0005');
+      f.prices.rates = {'6': 2, '3': 3, '1': 3};
+      await t.pump(const Duration(seconds: 6));
+      await t.pumpAndSettle();
+      expect(find.text('0.00000568 BTC'), findsOneWidget);
+      await _hit(t, find.text('Review payment'));
+      final p = _plan(t);
+      expect([p.rate, p.amount, p.fee], [4, 50000, 568]);
+      await f.finish(t);
+    },
+    variant: android,
+  );
+
+  testWidgets('Ties near the rate ceiling never bypass the total fee cap', (
+    t,
+  ) async {
+    final f = _Phone();
+    f.prices.rates = {'6': 1, '3': 1000, '1': 1000};
+    await f.open(t);
+    await _enter(t);
+    final review = find.widgetWithText(FilledButton, 'Review payment');
+    expect(t.widget<FilledButton>(review).onPressed, isNull);
+    await _hit(t, _customise);
+    expect(find.text('999 sat/vB'), findsOneWidget);
+    expect(find.text('1000 sat/vB'), findsOneWidget);
+    await _hit(t, find.text('Fast'));
+    expect(t.widget<FilledButton>(review).onPressed, isNull);
+    expect(_value(t), '0.0005');
+    await _choose(t, 'Slow');
+    expect(t.widget<FilledButton>(review).onPressed, isNotNull);
+    await _hit(t, find.text('Review payment'));
+    final p = _plan(t);
+    expect([p.rate, p.amount, p.fee], [1, 50000, 142]);
+    await f.finish(t);
+  }, variant: android);
+
+  testWidgets(
+    'Presets keep different target rates when a no-change fee is identical',
+    (t) async {
+      final f = _Phone();
+      f.prices.rates = {'6': 2, '3': 2, '1': 2};
+      await f.open(t);
+      // Spending 99,600 of a 100,000-sat input leaves too little change
+      // at any of these rates. All three real transactions cost 400 sats.
+      await _enter(t, amount: '0.000996');
+      await _hit(t, _customise);
+      for (final rate in ['1 sat/vB', '2 sat/vB', '3 sat/vB']) {
+        expect(find.text(rate), findsOneWidget);
+      }
+      expect(find.textContaining('same total fee'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(FeePicker),
+          matching: find.text('0.000004 BTC'),
+        ),
+        findsNWidgets(3),
+      );
+      await _hit(t, find.text('Fast'));
+      // A fresh quote can change the target even if the no-change fee
+      // stays the same. The user still has to recheck the payment.
+      f.prices.rates = {'3': 1, '1': 1};
+      await _hit(t, find.text('Review payment'));
+      expect(find.text('Confirm and send'), findsNothing);
+      expect(find.textContaining('Network fee updated'), findsOneWidget);
+      expect(find.text('0.000004 BTC'), findsOneWidget);
+      await _hit(t, find.text('Review payment'));
+      final p = _plan(t);
+      expect([p.rate, p.amount, p.fee, p.change], [2, 99600, 400, 0]);
       await f.finish(t);
     },
     variant: android,

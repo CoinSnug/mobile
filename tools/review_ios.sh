@@ -7,7 +7,8 @@ if [[ "$(uname -s)" != Darwin ]]; then
   exit 2
 fi
 export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true
-python3 -IB tools/verify.py
+unset CS_BTC_PASS CS_BTC_FILE CS_DIRECT_CERT_SHA256 CS_SANDBOX_HOST CS_SANDBOX_TOKEN CS_TEST_PUBLISHABLE
+python3 -IB tools/check_ios.py
 cd ios-wallet
 python3 -IB tools/verify_ios_payments.py
 flutter --no-version-check --version --machine | python3 -IB -c '
@@ -55,7 +56,7 @@ if [[ -z "$device" ]]; then
   echo 'Add an iPhone simulator with iOS 15 or later in Xcode, then run bash tools/review_ios.sh again.' >&2
   exit 1
 fi
-echo "CoinSnug 12.6.3 • Building and testing the iPhone simulator ($sim_arch)."
+echo "CoinSnug 12.8.10 • Building and testing the iPhone simulator ($sim_arch)."
 flutter --no-version-check build ios --simulator --debug --config-only --no-pub
 xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
   -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \

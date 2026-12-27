@@ -28,8 +28,10 @@ internal class AndroidSession {
             }
             val current = owner ?: return false
             return when (method) {
-                "readBalance", "readFolio" -> argument == current
-                "writeBalance", "writeFolio", "replacePending" ->
+                "readBalance", "readFolio", "readBitcoinReturns", "readNativeHolds",
+                "readTokens", "readActivity" -> argument == current
+                "writeActivity", "writeTokens" -> (argument as? Map<*, *>)?.get("owner") == current
+                "writeBalance", "writeFolio", "replacePending", "replaceNativeHold", "markBitcoinReturn" ->
                     (argument as? List<*>)?.firstOrNull() == current
                 "preferences", "checkForUpdate", "allowUnlisted", "openUpdate" -> argument == null
                 "notificationSettings", "openNotificationSettings" -> argument == null
@@ -75,7 +77,27 @@ internal class AndroidSession {
         fun link(method: String, value: Any?): String? = when {
             method == "openWebsite" && value == null -> "https://coinsnug.com"
             method == "openTransaction" && validID(value) -> "https://mempool.space/tx/$value"
+            method == "openReceipt" && value is List<*> && value.size == 2 ->
+                receipt(value[0], value[1] as? String)
             else -> null
+        }
+
+        private val solId = Regex("[1-9A-HJ-NP-Za-km-z]{64,88}")
+        private val xrpId = Regex("[0-9A-F]{64}")
+
+        private fun receipt(asset: Any?, id: String?): String? {
+            if (id == null) return null
+            val host = when (asset) {
+                "BTC" -> if (validID(id)) "mempool.space" else return null
+                "ETH", "BNB", "USDT" -> {
+                    if (id.length != 66 || !id.startsWith("0x") || !validID(id.drop(2))) return null
+                    if (asset == "BNB") "bscscan.com" else "etherscan.io"
+                }
+                "SOL" -> if (solId.matches(id) && id.any { it != '1' }) "explorer.solana.com" else return null
+                "XRP" -> if (xrpId.matches(id) && id.any { it != '0' }) "xrpscan.com" else return null
+                else -> return null
+            }
+            return "https://$host/tx/$id"
         }
     }
 }
