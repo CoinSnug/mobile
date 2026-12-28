@@ -1,21 +1,25 @@
-# Source snapshot · 27 December 2026
+# Source snapshot · 28 December 2026
 
 | Platform | Project | Version | Build | Original app identifier |
 | --- | --- | --- | --- | --- |
-| Android | 12.8.9 | 1.0.81 | 84 | `com.coinsnug.wallet.bitcoin` |
-| iPhone | 12.8.10 | 1.0.82 | 85 | `com.coinsnug.wallet.bitcoin` |
+| Android | 12.8.27 | 1.0.99 | 102 | `com.coinsnug.wallet.bitcoin` |
+| iPhone | 12.8.27 | 1.0.99 | 102 | `com.coinsnug.wallet.bitcoin` |
 
 ## Multi-asset source
 
-The [Android](android-wallet/) project contains 300 files, including 105 Flutter test suites. The [iPhone](ios-wallet/) project contains 271 files, including 104 Flutter test suites. These counts describe the supplied source. See the [changelog](CHANGELOG.md) for platform differences and [build instructions](BUILDING.md) to run the tests.
+The [Android](android-wallet/) project has 335 files, including 117 Flutter test suites. The [iPhone](ios-wallet/) project has 306 files, including 116 Flutter test suites. These counts describe the supplied source. See the [changelog](CHANGELOG.md) for platform differences and [build instructions](BUILDING.md) to run the tests.
 
 [SHA256SUMS](SHA256SUMS) lists every tracked file except itself. The app code, native projects, dependency locks, assets and tests retain their supplied bytes. The platform review notes have been adapted to this layout. Both projects share [the regtest helper](tools/regtest.py). The Android Gradle wrapper JAR is supplied separately for local builds. The public iPhone source checker lives in [tools/check_ios.py](tools/check_ios.py).
 
 This source snapshot excludes private deployment scripts, launchers, hosted checkout code, sandbox configuration, machine settings, wallet data, signing material and installable packages. It carries no claim of store acceptance, binary reproducibility or independent audit.
 
+## Previous mobile sources
+
+The [Android 12.8.9 and iPhone 12.8.10 snapshot](https://github.com/CoinSnug/mobile/tree/827c6f7fade4b0a7e13f035556505c008460a18b) records the previous public source and its own checksums.
+
 ## Mobile source 12.6.3
 
-The [previous source tree](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e) contains version 1.0.59 (62) for both platforms, with 217 Android files and 204 iPhone files. Its [manifest](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e/SHA256SUMS) belongs to that tree. The records below identify historical packages only.
+The [12.6.3 source tree](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e) contains version 1.0.59 (62) for both platforms, with 217 Android files and 204 iPhone files. Its [manifest](https://github.com/CoinSnug/mobile/tree/7fb4c2297d96c7ec0ee5fb1e3d145ce09cc95d0e/SHA256SUMS) belongs to that tree. The records below identify historical packages only.
 
 ## Android Direct APK
 

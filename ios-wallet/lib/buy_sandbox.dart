@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
 import 'asset_rows.dart';
 import 'assets.dart';
+import 'buy_tidal.dart';
 import 'fiat.dart';
 import 'finish.dart';
 import 'moonpay_sandbox.dart';
@@ -17,15 +19,18 @@ class BuySandbox extends StatefulWidget {
     required this.online,
     required this.active,
     required this.addressFor,
-    this.checkout,
+    required this.onCheckoutReturn,
+    this.checkoutFactory,
   });
 
   final FiatCurrency initialCurrency;
   final bool online;
   final bool Function() active;
   final String? Function(Asset) addressFor;
+  // Null means Safari closed normally, never that an order succeeded.
+  final ValueChanged<String?> onCheckoutReturn;
   @visibleForTesting
-  final SandboxCheckout? checkout;
+  final SandboxCheckout Function()? checkoutFactory;
 
   @override
   State<BuySandbox> createState() => BuySandboxState();
@@ -35,8 +40,8 @@ class BuySandboxState extends State<BuySandbox> {
   late FiatCurrency _fiat = widget.initialCurrency;
   final _text = TextEditingController(text: '100');
   late final _checkout =
-      widget.checkout ?? SandboxCheckout(SandboxConfig.build);
-  Asset _asset = Asset.eth;
+      widget.checkoutFactory?.call() ?? SandboxCheckout(SandboxConfig.build);
+  Asset _asset = Asset.btc;
   bool _choosing = false;
   bool _review = false;
   String? _reviewAddress;
@@ -46,6 +51,7 @@ class BuySandboxState extends State<BuySandbox> {
       _reviewAddress != null && widget.addressFor(_asset) == _reviewAddress;
 
   bool _working = false;
+  bool _presenting = false;
   String? _notice;
 
   final _focus = FocusNode();
@@ -184,6 +190,7 @@ class BuySandboxState extends State<BuySandbox> {
 
   Future<void> _open() async {
     final active = widget.active;
+    final onReturn = widget.onCheckoutReturn;
     final order = _order;
     if (!_review ||
         _choosing ||
@@ -209,6 +216,7 @@ class BuySandboxState extends State<BuySandbox> {
       _notice = null;
     });
     String? message;
+    var returned = false;
     try {
       final url = await _checkout.session(order);
       if (!mounted || !active() || !widget.online) return;
@@ -217,10 +225,19 @@ class BuySandboxState extends State<BuySandbox> {
           !_checkout.config.accepts(url, order)) {
         throw SandboxFailure.response;
       }
+      // Safari can start dismissing before its result reaches Dart.
+      // Remove review and its controls from the underlying frame first.
+      setState(() => _presenting = true);
+      _top();
       await _checkout.present(url, order);
-      message =
-          'Checkout closed. Check your order in MoonPay before starting another purchase.';
+      returned = true;
     } on SandboxFailure catch (error) {
+      // Only these two errors are reported by an opened Safari controller.
+      // A rejected launch leaves the review available for correction.
+      returned =
+          _presenting &&
+          (error == SandboxFailure.interrupted ||
+              error == SandboxFailure.pageLoad);
       message = switch (error) {
         SandboxFailure.config || SandboxFailure.access =>
           'Checkout isn’t connected. Check your MoonPay settings.',
@@ -247,10 +264,20 @@ class BuySandboxState extends State<BuySandbox> {
       message = 'Couldn’t open MoonPay. Try again later.';
     } finally {
       if (mounted) {
+        final current = active();
         setState(() {
           _working = false;
-          if (active()) _notice = message;
+          _presenting = false;
+          if (returned) {
+            _review = false;
+            _reviewAddress = null;
+            _order = null;
+            _info = false;
+          } else if (current) {
+            _notice = message;
+          }
         });
+        if (returned && current) onReturn(message);
       }
     }
   }
@@ -261,13 +288,17 @@ class BuySandboxState extends State<BuySandbox> {
     height: 1.4,
     letterSpacing: -.1,
   );
-  static const _white = TextStyle(
-    fontFamily: 'DMSans',
+  static const _blue = Color(0xff1649e8);
+  static const _edge = Color(0xffdae4f6);
+  static const _payLabel = TextStyle(
     fontSize: 15,
+    height: 1.2,
     fontWeight: FontWeight.bold,
-    color: Colors.white,
-    height: 1.3,
+    color: Snug.muted,
   );
+
+  bool get _bitcoinReview => _review && _asset == Asset.btc;
+  bool get _largeText => MediaQuery.textScalerOf(context).scale(14) > 18;
 
   Widget _heading() => Wrap(
     alignment: WrapAlignment.spaceBetween,
@@ -276,9 +307,33 @@ class BuySandboxState extends State<BuySandbox> {
     children: [
       Semantics(
         header: true,
-        child: Text(
-          _review ? 'Review purchase' : 'Buy crypto',
-          style: Snug.title,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Flexible(
+              child: Text(
+                _review ? 'Review purchase' : 'Buy crypto',
+                style: Snug.title.copyWith(
+                  fontFamily: 'Manrope',
+                  fontSize: _review ? 28.5 : 31,
+                  letterSpacing: -1.22,
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 1, bottom: 6),
+              child: SizedBox.square(
+                dimension: 5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Snug.gold,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       Semantics(
@@ -342,23 +397,10 @@ class BuySandboxState extends State<BuySandbox> {
     ],
   );
 
-  Widget _glassAction(Widget child, VoidCallback? action) => TextButton(
-    style: TextButton.styleFrom(
-      backgroundColor: const Color(0x21ffffff),
-      foregroundColor: Colors.white,
-      minimumSize: const Size(44, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-      shape: const StadiumBorder(side: BorderSide(color: Color(0x40ffffff))),
-      textStyle: _white,
-    ),
-    onPressed: action,
-    child: child,
-  );
-
   Widget _currencyMenu() => MenuAnchor(
     controller: _currencies,
     consumeOutsideTap: true,
-    alignmentOffset: const Offset(-174, 4),
+    alignmentOffset: const Offset(0, 4),
     style: MenuStyle(
       alignment: Alignment.bottomRight,
       elevation: const WidgetStatePropertyAll(8),
@@ -401,8 +443,26 @@ class BuySandboxState extends State<BuySandbox> {
     builder: (context, controller, _) => Semantics(
       label: 'Payment currency',
       expanded: controller.isOpen,
-      child: _glassAction(
-        Row(
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          backgroundColor: Colors.white,
+          foregroundColor: Snug.ink,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          shape: const StadiumBorder(),
+          side: const BorderSide(color: _edge),
+          textStyle: Snug.action.copyWith(fontSize: 15),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: () {
+          if (controller.isOpen) {
+            controller.close();
+          } else {
+            _focus.unfocus();
+            controller.open();
+          }
+        },
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             _CurrencyMark(_fiat),
@@ -412,14 +472,6 @@ class BuySandboxState extends State<BuySandbox> {
             const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
           ],
         ),
-        () {
-          if (controller.isOpen) {
-            controller.close();
-          } else {
-            _focus.unfocus();
-            controller.open();
-          }
-        },
       ),
     ),
   );
@@ -427,16 +479,20 @@ class BuySandboxState extends State<BuySandbox> {
   Widget _input() => LayoutBuilder(
     builder: (context, bounds) {
       final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-      final size = math.min(
-        58.0 * scale,
-        bounds.maxWidth / (_fiat == FiatCurrency.aud ? 4.8 : 4.35),
-      );
+      // Reserve the currency symbol and all digits before sizing the editable
+      // field. The field scrolls for invalid pastes rather than changing them.
+      final digitCount = _text.text.replaceAll(',', '').length.clamp(3, 5);
+      final needed =
+          digitCount * .64 +
+          (_fiat == FiatCurrency.aud ? 1.08 : .62) +
+          (_text.text.contains(',') ? .28 : 0);
+      final size = math.min(72.0 * scale, (bounds.maxWidth - 7) / needed);
       final style = Snug.title.copyWith(
         fontFamily: 'SnugFigures',
         fontSize: size,
         height: 1.16,
-        letterSpacing: -size * .023,
-        color: Colors.white,
+        letterSpacing: -size * .035,
+        color: Snug.ink,
       );
       const field = InputDecoration(
         isDense: true,
@@ -446,7 +502,7 @@ class BuySandboxState extends State<BuySandbox> {
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
         hintText: '0',
-        hintStyle: TextStyle(color: Color(0x99ffffff)),
+        hintStyle: TextStyle(color: Snug.muted),
       );
       return MediaQuery.withNoTextScaling(
         child: GestureDetector(
@@ -454,9 +510,9 @@ class BuySandboxState extends State<BuySandbox> {
           excludeFromSemantics: true,
           onTap: _focus.requestFocus,
           child: SizedBox(
-            height: math.max(76, size * 1.25),
+            height: math.max(76, size * 1.16),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 ExcludeSemantics(
                   child: Text(
@@ -464,7 +520,7 @@ class BuySandboxState extends State<BuySandbox> {
                     style: style.copyWith(
                       fontFamily: 'DMSans',
                       fontSize: size * .64,
-                      color: const Color(0xffdbe5ff),
+                      color: const Color(0xff44608e),
                       letterSpacing: -size * .025,
                     ),
                   ),
@@ -543,22 +599,24 @@ class BuySandboxState extends State<BuySandbox> {
                     child: TextButton(
                       style: TextButton.styleFrom(
                         backgroundColor: _amount == option.key
-                            ? Colors.white
-                            : const Color(0x23ffffff),
-                        foregroundColor: _amount == option.key
-                            ? Snug.navy
+                            ? const Color(0xffedf4ff)
                             : Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(15),
+                        foregroundColor: _amount == option.key
+                            ? _blue
+                            : const Color(0xff193566),
+                        shape: const StadiumBorder(),
+                        side: BorderSide(
+                          color: _amount == option.key
+                              ? const Color(0xff779cff)
+                              : _edge,
                         ),
-                        side: const BorderSide(color: Color(0x35ffffff)),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 2,
                           vertical: 10,
                         ),
                         minimumSize: const Size(0, 44),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: Snug.action.copyWith(fontSize: 15),
+                        textStyle: Snug.action.copyWith(fontSize: 15.5),
                       ),
                       onPressed: () => _select(option.key),
                       child: Text(
@@ -577,105 +635,122 @@ class BuySandboxState extends State<BuySandbox> {
     );
   }
 
-  Widget _amountCard() {
+  Widget _amountEntry() {
     final valid = _amount != null;
-    final compact = MediaQuery.textScalerOf(context).scale(14) > 20;
-    final title = Text(
-      'You pay',
-      style: _white.copyWith(color: const Color(0xffecf1ff)),
-    );
-    final choice = _review
-        ? _glassAction(
-            const Text('Edit amount'),
-            _working ? null : () => _changeStep(false),
-          )
-        : _currencyMenu();
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x302547bc),
-            blurRadius: 26,
-            spreadRadius: -7,
-            offset: Offset(0, 12),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('You pay', style: _payLabel, textAlign: TextAlign.center),
+        if (_largeText) ...[
+          Center(child: _input()),
+          Center(child: _currencyMenu()),
+        ] else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(child: _input()),
+              const SizedBox(width: 12),
+              _currencyMenu(),
+            ],
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: CustomPaint(
-          painter: const _BlueSilk(),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                _review ? 8 : 13,
-                18,
-                _review ? 16 : 18,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 3,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 3),
-                        child: title,
-                      ),
-                      choice,
-                    ],
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: !valid,
+          child: Text(
+            valid
+                ? '${_fiat.symbol}30 – ${_fiat.symbol}10,000'
+                : 'Enter a whole amount from 30 to 10,000',
+            style: valid
+                ? _caption
+                : _caption.copyWith(
+                    color: const Color(0xff9b3e0c),
+                    fontWeight: FontWeight.bold,
                   ),
-                  if (_review) ...[
-                    const SizedBox(height: 6),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '${_fiat.symbol}${_digits(_amount!)} ${_fiat.code}',
-                        style: Snug.title.copyWith(
-                          color: Colors.white,
-                          fontSize: 40,
-                          letterSpacing: -1.35,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ] else ...[
-                    const SizedBox(height: 4),
-                    _input(),
-                    Semantics(
-                      liveRegion: !valid,
-                      child: Text(
-                        valid
-                            ? '${_fiat.symbol}30 – ${_fiat.symbol}10,000'
-                            : 'Enter a whole amount from 30 to 10,000',
-                        style: _caption.copyWith(
-                          color: valid
-                              ? const Color(0xffe1e9ff)
-                              : const Color(0xffffdf97),
-                          fontWeight: valid
-                              ? FontWeight.normal
-                              : FontWeight.bold,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                    SizedBox(height: compact ? 14 : 23),
-                    _presets(),
-                  ],
-                ],
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 10),
+        _presets(),
+      ],
+    );
+  }
+
+  Widget _reviewAmount() {
+    final amountSize = _bitcoinReview ? 46.0 : 55.0;
+    final total = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: _fiat.symbol,
+              style: _payLabel.copyWith(
+                fontSize: amountSize * .62,
+                letterSpacing: -1.5,
               ),
             ),
-          ),
+            TextSpan(
+              text: _digits(_amount!),
+              style: Snug.title.copyWith(
+                fontFamily: 'SnugFigures',
+                fontSize: amountSize,
+                height: 1.12,
+                letterSpacing: -1.6,
+              ),
+            ),
+            TextSpan(
+              text: ' ${_fiat.code}',
+              style: _payLabel.copyWith(fontSize: 17),
+            ),
+          ],
         ),
       ),
     );
+    final edit = TextButton.icon(
+      key: const ValueKey('buy-edit'),
+      onPressed: _working ? null : () => _changeStep(false),
+      icon: const Icon(Icons.edit_outlined, size: 16),
+      label: const Text('Edit', semanticsLabel: 'Edit amount'),
+      style: TextButton.styleFrom(
+        foregroundColor: _blue,
+        textStyle: Snug.action.copyWith(fontSize: 14),
+        minimumSize: const Size(52, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+    );
+    return Column(
+      children: [
+        const Text('You pay', style: _payLabel),
+        if (_largeText) ...[
+          total,
+          edit,
+        ] else
+          Row(
+            children: [
+              const SizedBox(width: 70),
+              Expanded(child: Center(child: total)),
+              SizedBox(width: 70, child: edit),
+            ],
+          ),
+      ],
+    );
   }
+
+  // The wave spans the gutters. The controls keep the page margins.
+  Widget _wave() => LayoutBuilder(
+    builder: (context, bounds) {
+      final width = math.min(
+        MediaQuery.sizeOf(context).width,
+        bounds.maxWidth + 40,
+      );
+      return OverflowBox(
+        fit: OverflowBoxFit.deferToChild,
+        minWidth: width,
+        maxWidth: width,
+        child: TidalBuyWave(asset: _asset, review: _review),
+      );
+    },
+  );
 
   Widget _picker() => Settle(
     key: const ValueKey('buy-picker'),
@@ -781,10 +856,12 @@ class BuySandboxState extends State<BuySandbox> {
     String trailing, {
     bool choose = false,
   }) => Padding(
-    padding: EdgeInsets.symmetric(vertical: _review ? 10 : 15),
+    padding: EdgeInsets.symmetric(
+      vertical: _review ? (_bitcoinReview ? 6 : 10) : 14,
+    ),
     child: Row(
       children: [
-        SizedBox.square(dimension: 40, child: Center(child: mark)),
+        SizedBox.square(dimension: 37, child: Center(child: mark)),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -824,7 +901,8 @@ class BuySandboxState extends State<BuySandbox> {
   );
 
   Widget _details() => SnugSurface(
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+    radius: 26,
+    padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 2),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -844,57 +922,53 @@ class BuySandboxState extends State<BuySandbox> {
             ),
           ),
         ),
-        const Divider(height: 1, indent: 52),
+        const Divider(height: 1, color: _edge),
         if (!_review)
           _line(const _PaymentMark(), 'Checkout with', 'MoonPay', '')
         else ...[
-          _line(
-            const CircleAvatar(
-              radius: 17,
-              backgroundColor: Color(0xffeef2ff),
-              child: Icon(Icons.language_rounded, color: Snug.blue, size: 21),
-            ),
-            'Network',
-            _asset.testNetwork ?? _asset.networkLabel,
-            '',
-          ),
-          const Divider(height: 1, indent: 52),
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
+            padding: EdgeInsets.symmetric(vertical: _bitcoinReview ? 7 : 13),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                const SizedBox.square(
-                  dimension: 40,
-                  child: Center(child: _WalletMark()),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.language_rounded, color: _blue, size: 19),
+                    const SizedBox(width: 6),
+                    const Flexible(child: Text('Network', style: _caption)),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _asset == Asset.btc
-                            ? 'Your Bitcoin address (mainnet)'
-                            : 'Receiving address',
-                        style: _caption,
-                      ),
-                      const SizedBox(height: 4),
-                      if (_matchesReview) ...[
-                        _publicAddress(_reviewAddress!),
-                        if (_asset == Asset.btc) ...[
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Testnet address sent to MoonPay',
-                            style: _caption,
-                          ),
-                          const SizedBox(height: 4),
-                          _publicAddress(_order!.destination),
-                        ],
-                      ] else
-                        const Text('Address unavailable', style: _caption),
-                    ],
-                  ),
+                Text(
+                  _asset.testNetwork ?? _asset.networkLabel,
+                  style: Snug.action.copyWith(fontSize: 15, color: Snug.ink),
                 ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: _edge),
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: _bitcoinReview ? 6 : 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _addressLabel(
+                  _bitcoinReview
+                      ? 'Your Bitcoin address (mainnet)'
+                      : 'Receiving address',
+                ),
+                if (_matchesReview) ...[
+                  _publicAddress(_reviewAddress!),
+                  if (_bitcoinReview && _order != null) ...[
+                    const SizedBox(height: 6),
+                    _addressLabel('Testnet address sent to MoonPay'),
+                    _publicAddress(_order!.destination),
+                  ],
+                ] else
+                  const Text('Address unavailable', style: _caption),
               ],
             ),
           ),
@@ -903,18 +977,30 @@ class BuySandboxState extends State<BuySandbox> {
     ),
   );
 
+  Widget _addressLabel(String name) => Padding(
+    padding: EdgeInsets.only(bottom: _bitcoinReview ? 2 : 4),
+    child: Row(
+      children: [
+        const SnugIcon(SnugGlyph.wallet, size: 16, color: _blue),
+        const SizedBox(width: 6),
+        Flexible(child: Text(name, style: _caption)),
+      ],
+    ),
+  );
+
   Widget _publicAddress(String address) => ConstrainedBox(
     constraints: BoxConstraints(
-      maxWidth: MediaQuery.textScalerOf(context).scale(216),
+      maxWidth: MediaQuery.textScalerOf(context).scale(204),
     ),
     child: Text(
       address,
       textDirection: TextDirection.ltr,
-      style: const TextStyle(
-        fontSize: 14,
-        height: 1.4,
+      style: TextStyle(
+        fontFamily: 'DMSans',
+        fontWeight: FontWeight.bold,
+        fontSize: _bitcoinReview ? 14 : 14.5,
+        height: 1.31,
         color: Snug.ink,
-        fontWeight: FontWeight.w700,
       ),
     ),
   );
@@ -925,41 +1011,65 @@ class BuySandboxState extends State<BuySandbox> {
         : (_amount == null ? null : () => _changeStep(true));
     return PressScale(
       enabled: action != null,
-      child: FilledButton(
-        onPressed: action,
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 58),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(19),
-          ),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: const StadiumBorder(),
+          shadows: action == null
+              ? null
+              : const [
+                  BoxShadow(
+                    color: Color(0x26174adc),
+                    blurRadius: 12,
+                    offset: Offset(0, 5),
+                  ),
+                ],
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (_working) ...[
-              const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2.3),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Flexible(
-              child: Text(
-                _review
-                    ? (_working ? 'Opening MoonPay…' : 'Continue to MoonPay')
-                    : 'Review purchase',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
+        child: FilledButton(
+          onPressed: action,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 57),
+            shape: const StadiumBorder(),
+            backgroundBuilder: (context, states, child) =>
+                states.contains(WidgetState.disabled)
+                ? child!
+                : Ink(
+                    decoration: const ShapeDecoration(
+                      shape: StadiumBorder(),
+                      gradient: LinearGradient(
+                        colors: [Color(0xff2459ff), Color(0xff103ad6)],
+                      ),
+                    ),
+                    child: child,
+                  ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (_working) ...[
+                const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.3),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Flexible(
+                child: Text(
+                  _review
+                      ? (_working ? 'Opening MoonPay…' : 'Continue to MoonPay')
+                      : 'Review purchase',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
-            if (!_working) ...[
-              const SizedBox(width: 9),
-              const Icon(Icons.arrow_forward_rounded, size: 21),
+              if (!_working) ...[
+                const SizedBox(width: 9),
+                const Icon(Icons.arrow_forward_rounded, size: 21),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -967,6 +1077,22 @@ class BuySandboxState extends State<BuySandbox> {
 
   @override
   Widget build(BuildContext context) {
+    if (_presenting) {
+      return Padding(
+        padding: EdgeInsets.only(top: MediaQuery.sizeOf(context).height * .18),
+        child: const Column(
+          children: [
+            _PaymentMark(),
+            SizedBox(height: 14),
+            Text(
+              'Opening MoonPay…',
+              textAlign: TextAlign.center,
+              style: Snug.action,
+            ),
+          ],
+        ),
+      );
+    }
     if (_choosing) return _picker();
     final ready = _checkout.config.ready && _order != null && _matchesReview;
     final notice = !_review
@@ -992,7 +1118,7 @@ class BuySandboxState extends State<BuySandbox> {
             style: _caption,
           ),
         ],
-        const SizedBox(height: 13),
+        SizedBox(height: _review ? 8 : 11),
         Settle(
           key: ValueKey(_review),
           enabled: true,
@@ -1001,8 +1127,10 @@ class BuySandboxState extends State<BuySandbox> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _amountCard(),
-              SizedBox(height: _review ? 14 : 18),
+              if (_review) _reviewAmount() else _amountEntry(),
+              SizedBox(height: _bitcoinReview ? 4 : 9),
+              _wave(),
+              SizedBox(height: _bitcoinReview ? 4 : 9),
               _details(),
               if (notice != null) ...[
                 const SizedBox(height: 14),
@@ -1019,7 +1147,7 @@ class BuySandboxState extends State<BuySandbox> {
                 ),
               ],
               if (_review && _order != null && _matchesReview) ...[
-                const SizedBox(height: 14),
+                SizedBox(height: _bitcoinReview ? 7 : 10),
                 Text(
                   _asset == Asset.btc
                       ? 'MoonPay receives the testnet form of your Bitcoin address. Your BTC balance stays the same.'
@@ -1028,7 +1156,7 @@ class BuySandboxState extends State<BuySandbox> {
                   textAlign: TextAlign.center,
                 ),
               ],
-              SizedBox(height: _review ? 14 : 20),
+              SizedBox(height: _bitcoinReview ? 10 : 13),
               _action(ready),
               const SizedBox(height: 13),
               Text(
@@ -1044,17 +1172,6 @@ class BuySandboxState extends State<BuySandbox> {
       ],
     );
   }
-}
-
-class _WalletMark extends StatelessWidget {
-  const _WalletMark();
-
-  @override
-  Widget build(BuildContext context) => const CircleAvatar(
-    radius: 17,
-    backgroundColor: Color(0xffedf1ff),
-    child: SnugIcon(SnugGlyph.wallet, size: 20, color: Snug.blue),
-  );
 }
 
 class _PaymentMark extends StatelessWidget {
@@ -1182,70 +1299,4 @@ class _Flag extends CustomPainter {
 
   @override
   bool shouldRepaint(_Flag oldDelegate) => oldDelegate.fiat != fiat;
-}
-
-/// Two fine, offset sweeps of light echo the wallet's lock screen.
-/// Painted once under the controls, with no raster assets or live ticker.
-class _BlueSilk extends CustomPainter {
-  const _BlueSilk();
-  @override
-  void paint(Canvas c, Size size) {
-    final rect = Offset.zero & size;
-    c.drawRect(
-      rect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xff172767), Color(0xff203cc8), Color(0xff385dfa)],
-          stops: [0, .58, 1],
-        ).createShader(rect),
-    );
-    c.save();
-    c.scale(size.width / 350, size.height / 245);
-    for (final (offset, color) in const [
-      (Offset(340, 24), Color(0x806f9dff)),
-      (Offset(45, 219), Color(0x852346ff)),
-    ]) {
-      c.drawCircle(
-        offset,
-        170,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [color, color.withAlpha(0)],
-          ).createShader(Rect.fromCircle(center: offset, radius: 170)),
-      );
-    }
-    final brush = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .72;
-    for (int i = 0; i < 24; i++) {
-      final t = i / 23;
-      final path = Path()
-        ..moveTo(-12, 71 + t * 74)
-        ..cubicTo(64, 79 + t * 94, 26 + t * 35, 234, 179, 270);
-      c.drawPath(
-        path,
-        brush..color = Colors.white.withValues(alpha: .045 + .15 * (1 - t)),
-      );
-      final right = Path()
-        ..moveTo(158 + 90 * t, -12)
-        ..cubicTo(
-          259 + 54 * t,
-          59,
-          218 + 65 * t,
-          158 - t * 65,
-          370,
-          146 - t * 34,
-        );
-      c.drawPath(
-        right,
-        brush..color = Colors.white.withValues(alpha: .065 + .115 * t),
-      );
-    }
-    c.restore();
-  }
-
-  @override
-  bool shouldRepaint(_BlueSilk oldDelegate) => false;
 }

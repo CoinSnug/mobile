@@ -90,7 +90,7 @@ internal class WatchBridge(
                     binding === group && active(visit, true) &&
                         synchronized(guard) { reads[network] === lookup }
                 }
-                val page = try { publicHistory(network, account, cursor, valid).wire() }
+                val page = try { publicHistory(network, account, cursor, valid, foreground = true).wire() }
                     catch (_: Exception) { null }
                 synchronized(guard) {
                     if (reads[network] === lookup) {

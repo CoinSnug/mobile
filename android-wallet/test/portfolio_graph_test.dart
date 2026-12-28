@@ -49,6 +49,8 @@ void main() {
           .load();
     }
   });
+  // Reuse one theme so the animation assertions only measure the chart.
+  late final theme = Snug.theme();
   Future<void> render(
     WidgetTester t,
     List<BigInt?> data, {
@@ -57,6 +59,8 @@ void main() {
     double scale = 1,
     FiatCurrency currency = FiatCurrency.usd,
     bool loading = false,
+    bool quiet = false,
+    bool settle = true,
     bool offline = false,
     BigInt? liveTotal,
     Key? hostKey,
@@ -71,11 +75,12 @@ void main() {
         key: hostKey ?? GlobalKey(),
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: Snug.theme(),
+          theme: theme,
           home: Scaffold(
             body: MediaQuery(
               data: MediaQueryData(
                 size: Size(width, height),
+                disableAnimations: quiet,
                 textScaler: TextScaler.linear(scale),
               ),
               child: SingleChildScrollView(
@@ -97,7 +102,7 @@ void main() {
         ),
       ),
     );
-    await t.pumpAndSettle();
+    if (settle) await t.pumpAndSettle();
   }
 
   final chart = find.byWidgetPredicate(
@@ -162,10 +167,76 @@ void main() {
     expectHistory();
     expect(find.text('Balance change'), findsNothing);
   });
-  testWidgets('Loading without history shows the fallback', (t) async {
-    await render(t, List<BigInt?>.filled(31, null), loading: true);
-    expectFallback(t, '—');
-  });
+  testWidgets(
+    'Loading has no illustration or fictitious data and reserves plot height',
+    (t) async {
+      final host = GlobalKey();
+      await render(
+        t,
+        List<BigInt?>.filled(31, null),
+        loading: true,
+        hostKey: host,
+      );
+      expect(find.text('Loading portfolio history…'), findsOneWidget);
+      expect(message, findsNothing);
+      expect(chart, findsNothing);
+      expectNoAdjustments();
+      final area = t.getRect(fallback);
+      expect(
+        t.widget<CustomPaint>(fallback).painter.runtimeType.toString(),
+        '_EmptyGrid',
+      );
+      await render(t, samples, hostKey: host);
+      expectHistory();
+      expect(t.getRect(chart).height, area.height);
+      expect(t.getRect(chart).top, closeTo(area.top, 1));
+    },
+  );
+
+  testWidgets(
+    'Identical refreshes leave the line alone, retargeting draws only one path',
+    (t) async {
+      final host = GlobalKey();
+      await render(t, samples, hostKey: host);
+      final original = t.widget<CustomPaint>(chart).painter!;
+      await render(t, List.of(samples), hostKey: host, settle: false);
+      final identical = t.widget<CustomPaint>(chart).painter!;
+      expect(identical.shouldRepaint(original), isFalse);
+      final updated = List<BigInt?>.of(samples)..last = BigInt.from(1050000);
+      await render(t, updated, hostKey: host, settle: false);
+      await t.pump(const Duration(milliseconds: 120));
+      expect(t.hasRunningAnimations, isTrue);
+      expectHistory();
+      expect(t.widget<Text>(total).data, r'$10,500.00');
+      await render(t, updated.sublist(23), hostKey: host, settle: false);
+      await t.pump(const Duration(milliseconds: 75));
+      expectHistory();
+      await render(t, samples, hostKey: host, settle: false);
+      await t.pumpAndSettle();
+      expectHistory();
+      expect(t.hasRunningAnimations, isFalse);
+      expect(t.widget<Text>(total).data, r'$10,046.01');
+    },
+  );
+
+  testWidgets(
+    'Reduce Motion skips line animation and offline drops a moving plot immediately',
+    (t) async {
+      final host = GlobalKey();
+      await render(t, samples, hostKey: host, quiet: true, settle: false);
+      expect(t.hasRunningAnimations, isFalse);
+      final amount = List<BigInt?>.of(samples)..last = BigInt.zero;
+      await render(t, amount, hostKey: host, quiet: true, settle: false);
+      expect(t.hasRunningAnimations, isFalse);
+      await render(t, samples, hostKey: host);
+      await render(t, amount, hostKey: host, settle: false);
+      await t.pump(const Duration(milliseconds: 80));
+      expect(t.hasRunningAnimations, isTrue);
+      await render(t, samples, hostKey: host, offline: true, settle: false);
+      expectFallback(t, '—');
+      expect(t.hasRunningAnimations, isFalse);
+    },
+  );
 
   testWidgets('Zero observations keep the preview even with a live total', (
     t,

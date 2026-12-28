@@ -1,7 +1,5 @@
 import 'dart:async';
-
 import 'assets.dart';
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -174,13 +172,39 @@ final class FiatRates {
     );
   }
 
-  String? nativeValue(Asset asset, BigInt units, FiatCurrency currency) {
+  /// The dashboard sparkline uses the same fresh snapshot as the wallet.
+  /// Its input is one whole asset, regardless of the user's holdings.
+  double? unitPrice(Asset asset, FiatCurrency currency) {
+    final quote = _rates[currency]!;
+    if (asset == Asset.btc) return quote.numerator / quote.denominator;
     final cross = _assets[asset];
-    if (cross == null || units.isNegative) return null;
+    if (cross == null) return null;
+    return (quote.numerator * cross.denominator) /
+        (quote.denominator * cross.numerator);
+  }
+
+  /// Exact display value from one snapshot. Even a fraction of a cent
+  /// matters when ranking small balances on the dashboard.
+  FiatAmount? holdingValue(Asset asset, BigInt units, FiatCurrency currency) {
+    if (units.isNegative) return null;
     final fiat = _rates[currency]!;
-    final a = units * fiat.numerator * cross.denominator * BigInt.from(100);
-    final b = asset.scale * fiat.denominator * cross.numerator;
-    return _Rate.centsText(a, b, currency.symbol);
+    final n = units * fiat.numerator;
+    final d = asset.scale * fiat.denominator;
+    if (asset == Asset.btc) return FiatAmount(n, d);
+    final cross = _assets[asset];
+    if (cross == null) return null;
+    return FiatAmount(n * cross.denominator, d * cross.numerator);
+  }
+
+  String? nativeValue(Asset asset, BigInt units, FiatCurrency currency) {
+    if (asset == Asset.btc) return null;
+    final value = holdingValue(asset, units, currency);
+    if (value == null) return null;
+    return _Rate.centsText(
+      value.n * BigInt.from(100),
+      value.d,
+      currency.symbol,
+    );
   }
 
   String format(int satoshis, FiatCurrency currency) {
@@ -248,8 +272,19 @@ final class FiatFeed {
   FiatSource? _pending;
   FiatRates? _rates;
   FiatRates? get rates => _rates;
+  bool get loading => _pending != null;
   bool _visible = false, _closed = false;
   int _generation = 0;
+
+  void _release() {
+    final client = _pending;
+    _pending = null;
+    try {
+      client?.close();
+    } catch (_) {
+      // Quote cleanup must not interrupt hiding balances or locking.
+    }
+  }
 
   void show(bool visible) {
     if (_closed || _visible == visible) return;
@@ -257,8 +292,7 @@ final class FiatFeed {
     if (!visible) {
       if (_pending != null) {
         ++_generation;
-        _pending!.close();
-        _pending = null;
+        _release();
         _refresh?.cancel();
       }
       return;
@@ -292,13 +326,14 @@ final class FiatFeed {
       // An unavailable price must never affect wallet connectivity, history,
       // fee estimates or payment review. The previous quote still expires.
     } finally {
-      if (_generation == generation) {
-        _pending?.close();
-        _pending = null;
-      }
+      if (_generation == generation) _release();
     }
-    if (_closed || !_visible || _generation != generation || fresh == null)
+    if (_closed || !_visible || _generation != generation) return;
+    if (fresh == null) {
+      // The first graph can now finish even if there is no live quote.
+      if (_rates == null) _changed();
       return;
+    }
     _rates = fresh;
     _expiry?.cancel();
     _expiry = Timer(maximumAge - fresh._cacheAge, () {
@@ -313,8 +348,7 @@ final class FiatFeed {
     _visible = false;
     ++_generation;
     _rates = null;
-    _pending?.close();
-    _pending = null;
+    _release();
     _refresh?.cancel();
     _expiry?.cancel();
     _pullDelay?.cancel();

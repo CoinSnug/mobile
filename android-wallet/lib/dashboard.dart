@@ -1,7 +1,9 @@
 import 'package:coinsnug_btc/wallet_material.dart';
-
 import 'assets.dart';
-import 'coin_art.dart';
+import 'asset_rows.dart' show CoinMark;
+import 'price_line.dart';
+import 'price_week.dart';
+import 'tidal.dart';
 import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';
 import 'gold_thread.dart';
@@ -12,7 +14,6 @@ import 'sea_glass.dart';
 class BitcoinPanel extends StatelessWidget {
   const BitcoinPanel({
     super.key,
-    required this.unlocked,
     required this.value,
     required this.concealed,
     required this.status,
@@ -22,9 +23,14 @@ class BitcoinPanel extends StatelessWidget {
     this.fiatValue,
     this.fiatCode = 'USD',
     this.sentVisit,
+    this.enableWeek = false,
+    this.week,
+    this.loadingWeek = false,
     this.showWave = true,
   });
-  final bool unlocked, concealed, pending, showWave;
+  final bool concealed, pending, showWave;
+  final bool enableWeek, loadingWeek;
+  final PriceWeek? week;
   final String? value, fiatValue;
   final Asset asset;
   final String fiatCode;
@@ -36,20 +42,169 @@ class BitcoinPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final gutter = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
     final scale = MediaQuery.textScalerOf(context);
+    final withChart = enableWeek || loadingWeek || week != null;
     final fiat = concealed ? null : fiatValue;
     final amountHeight = scale.scale(49).clamp(49.0, 107.0) + 5;
     // Reclaim the space below the eye without shrinking its 48 pt target.
     // Give that space back to the title as Dynamic Type grows.
-    final tuck = fiat == null
+    final tuck = fiat == null && !withChart
         ? 0.0
         : (46 - scale.scale(15.5) * 1.5).clamp(0.0, 22.0);
     final fiatSize = scale.scale(18).clamp(18.0, 36.0);
-    final waveInset = fiat == null ? 0.0 : 3 + (fiatSize - 18) / 2;
+    final waveInset = fiat == null && !withChart
+        ? 0.0
+        : 3 + (fiatSize - 18) / 2;
     final receiptGap = fiat == null ? 0.0 : 3.0;
     final amount = BalanceFigure(
       asset: asset,
+      compact: withChart,
       value: value,
       concealed: concealed,
+    );
+    final summary = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: withChart
+              ? MainAxisAlignment.start
+              : MainAxisAlignment.center,
+          children: [
+            if (withChart) ...[
+              Transform.translate(
+                offset: Offset(0, -tuck / 2),
+                child: SizedBox.square(
+                  dimension: 21,
+                  child: CoinMark(asset: asset, selected: false),
+                ),
+              ),
+              const SizedBox(width: 7),
+            ] else
+              const SizedBox(width: 16),
+            Flexible(
+              child: Transform.translate(
+                offset: Offset(0, -tuck / 2),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    withChart ? asset.title : '${asset.title} balance',
+                    semanticsLabel: '${asset.title} balance',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: withChart ? 16.4 : 15.5,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -.28,
+                      height: 1,
+                      color: withChart
+                          ? const Color(0xff0f1d39)
+                          : const Color(0xff3c4a68),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: onToggle,
+              tooltip: concealed ? 'Show balance' : 'Hide balance',
+              style: IconButton.styleFrom(
+                foregroundColor: const Color(0xff53658a),
+                padding: EdgeInsets.only(right: 6, bottom: tuck),
+                minimumSize: const Size.square(48),
+              ),
+              icon: SnugIcon(
+                concealed ? SnugGlyph.hidden : SnugGlyph.eye,
+                size: 19.7,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(
+          height: amountHeight + 9 + waveInset,
+          width: double.infinity,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                top: withChart ? -tuck + 4 : -tuck,
+                bottom: fiat == null ? 9 : fiatSize + 16,
+                child: fiat == null
+                    ? Transform.translate(
+                        offset: const Offset(0, -3.5),
+                        child: amount,
+                      )
+                    : amount,
+              ),
+              if (fiat != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: withChart ? 9 : 6,
+                  height: fiatSize + 10,
+                  child: _FiatBalance(
+                    value: fiat,
+                    code: fiatCode,
+                    compact: withChart,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 20),
+          child: Row(
+            mainAxisAlignment: withChart
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.center,
+            children: [
+              // A public RPC balance alone cannot confirm a transfer.
+              if (!concealed &&
+                  status.isNotEmpty &&
+                  (pending || (asset == Asset.btc && value != null))) ...[
+                if (pending)
+                  const SnugIcon(
+                    SnugGlyph.clock,
+                    color: Color(0xff244cd7),
+                    size: 16,
+                  )
+                else
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xff244cd7),
+                    ),
+                    child: SizedBox.square(
+                      dimension: 14.6,
+                      child: Center(
+                        child: SnugIcon(
+                          SnugGlyph.check,
+                          size: 10.3,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6.4),
+              ],
+              if (status.isNotEmpty)
+                Flexible(
+                  child: Text(
+                    status,
+                    textAlign: withChart ? TextAlign.left : TextAlign.center,
+                    style: TextStyle(
+                      wordSpacing: !withChart && status.contains(' · ')
+                          ? 2.15
+                          : 0,
+                      fontSize: withChart ? 12.3 : 13.25,
+                      color: const Color(0xff455679),
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: -.12,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
     return Stack(
       clipBehavior: Clip.none,
@@ -60,130 +215,38 @@ class BitcoinPanel extends StatelessWidget {
             right: -gutter,
             top: 0,
             bottom: -13,
-            child: GoldThreadWave(child: WalletArt(unlocked: unlocked)),
+            child: TidalBand(
+              clock: GoldThread.of(context),
+              entrance: GoldThread.rippleOf(context)
+                  ? TidalEntrance.ripple
+                  : TidalEntrance.goldTrail,
+              drift: sentVisit == null,
+            ),
           ),
         GoldReveal(
           GoldPart.balance,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const SizedBox(width: 16),
-                  Flexible(
-                    child: Transform.translate(
-                      offset: Offset(0, -tuck / 2),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '${asset.title} balance',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: -.28,
-                            height: 1,
-                            color: Color(0xff3c4a68),
-                          ),
-                        ),
+              if (withChart)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 64, child: summary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 36,
+                        child: concealed
+                            ? const _HiddenPrice()
+                            : PriceLine(week: week, loading: loadingWeek),
                       ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: onToggle,
-                    tooltip: concealed ? 'Show balance' : 'Hide balance',
-                    style: IconButton.styleFrom(
-                      foregroundColor: const Color(0xff53658a),
-                      padding: EdgeInsets.only(right: 6, bottom: tuck),
-                      minimumSize: const Size.square(48),
-                    ),
-                    icon: SnugIcon(
-                      concealed ? SnugGlyph.hidden : SnugGlyph.eye,
-                      size: 19.7,
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(
-                height: amountHeight + 9 + waveInset,
-                width: double.infinity,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Positioned.fill(
-                      top: -tuck,
-                      bottom: fiat == null ? 9 : fiatSize + 16,
-                      child: fiat == null
-                          ? Transform.translate(
-                              offset: const Offset(0, -3.5),
-                              child: amount,
-                            )
-                          : amount,
-                    ),
-                    if (fiat != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 6,
-                        height: fiatSize + 10,
-                        child: _FiatBalance(value: fiat, code: fiatCode),
-                      ),
-                  ],
-                ),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 20),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // A public RPC balance alone cannot confirm a transfer.
-                    if (!concealed &&
-                        status.isNotEmpty &&
-                        (pending || (asset == Asset.btc && value != null))) ...[
-                      if (pending)
-                        const SnugIcon(
-                          SnugGlyph.clock,
-                          color: Color(0xff244cd7),
-                          size: 16,
-                        )
-                      else
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xff244cd7),
-                          ),
-                          child: SizedBox.square(
-                            dimension: 14.6,
-                            child: Center(
-                              child: SnugIcon(
-                                SnugGlyph.check,
-                                size: 10.3,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      const SizedBox(width: 6.4),
                     ],
-                    if (status.isNotEmpty)
-                      Flexible(
-                        child: Text(
-                          status,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            wordSpacing: status.contains(' · ') ? 2.15 : 0,
-                            fontSize: 13.25,
-                            color: const Color(0xff455679),
-                            fontWeight: FontWeight.w400,
-                            letterSpacing: -.12,
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+                  ),
+                )
+              else
+                summary,
               // Mirror the extra height below the receipt so it stays
               // centred 56 pt above the shortcuts, clear of the status.
               SizedBox(
@@ -208,8 +271,44 @@ class BitcoinPanel extends StatelessWidget {
   }
 }
 
+class _HiddenPrice extends StatelessWidget {
+  const _HiddenPrice();
+  @override
+  Widget build(BuildContext context) => const ExcludeSemantics(
+    child: SizedBox(
+      height: 132,
+      child: Center(
+        child: CircleAvatar(
+          backgroundColor: Color(0xfff2f6ff),
+          radius: 38,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              border: Border.fromBorderSide(
+                BorderSide(color: Color(0xffc4d7fa)),
+              ),
+            ),
+            child: SizedBox.square(
+              dimension: 58,
+              child: Center(
+                child: SnugIcon(SnugGlyph.lock, color: Snug.blue, size: 32),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _FiatBalance extends StatelessWidget {
-  const _FiatBalance({required this.value, required this.code});
+  const _FiatBalance({
+    required this.value,
+    required this.code,
+    required this.compact,
+  });
+  final bool compact;
   final String value, code;
 
   @override
@@ -226,6 +325,7 @@ class _FiatBalance extends StatelessWidget {
           : 'Approximately $value $code',
       child: FittedBox(
         fit: BoxFit.scaleDown,
+        alignment: compact ? Alignment.centerLeft : Alignment.center,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           textDirection: TextDirection.ltr,
@@ -273,21 +373,25 @@ class _FiatBalance extends StatelessWidget {
 class BalanceFigure extends StatelessWidget {
   const BalanceFigure({
     super.key,
+    this.compact = false,
     this.asset = Asset.btc,
     required this.value,
     required this.concealed,
   });
   final Asset asset;
   final String? value;
-  final bool concealed;
+  final bool concealed, compact;
   @override
   Widget build(BuildContext context) {
     final label = concealed ? '••••••' : value ?? '— ${asset.symbol}';
     final split = label.lastIndexOf(' ');
     final number = !concealed && value != null && split > 0;
+    // A single fitted run scales its unit too. Raise the unit's relative
+    // size for long decimal or satoshi amounts so it remains readable.
+    final unitSize = compact ? (16.5 + (split - 8).clamp(0, 13) * 1.55) : 23.37;
     return FittedBox(
       fit: BoxFit.scaleDown,
-      alignment: Alignment.center,
+      alignment: compact ? Alignment.centerLeft : Alignment.center,
       child: Text.rich(
         TextSpan(
           text: number ? label.substring(0, split) : label,
@@ -295,12 +399,14 @@ class BalanceFigure extends StatelessWidget {
             if (number)
               TextSpan(
                 text: label.substring(split),
-                style: const TextStyle(
-                  fontSize: 23.37,
+                style: TextStyle(
+                  fontSize: unitSize,
                   wordSpacing: 3,
-                  letterSpacing: -.6,
+                  letterSpacing: compact ? -.32 : -.6,
                   fontFamily: 'DMSans',
-                  color: Color(0xff3b4c72),
+                  color: compact
+                      ? const Color(0xff4b6082)
+                      : const Color(0xff3b4c72),
                 ),
               ),
           ],
@@ -308,21 +414,21 @@ class BalanceFigure extends StatelessWidget {
         maxLines: 1,
         textAlign: TextAlign.center,
         style: TextStyle(
-          fontFamily: number ? 'SnugFigures' : 'DMSans',
+          fontFamily: number ? (compact ? 'Manrope' : 'SnugFigures') : 'DMSans',
           fontFamilyFallback: const ['DMSans'],
-          color: Snug.ink,
+          color: compact ? const Color(0xff0f1d39) : Snug.ink,
           fontSize: concealed
               ? 41.65
               : number
-              ? 49
+              ? (compact ? 44.5 : 49)
               : 30,
           height: 1,
           fontWeight: FontWeight.w700,
-          fontFeatures: const [FontFeature.tabularFigures()],
+          fontFeatures: compact ? null : const [FontFeature.tabularFigures()],
           letterSpacing: concealed
               ? 1.35
               : number
-              ? -2.254
+              ? (compact ? -1.91 : -2.254)
               : -.8,
         ),
       ),

@@ -529,6 +529,7 @@ extension _ActivitySheet on PortfolioActivityState {
     final record = _record(m);
     final status = _status(m, record);
     final depth = _depth(m);
+    final ether = _liveEther(m);
     final failed = status == NativeStatus.failed;
     final released = status == NativeStatus.released;
     final token = a == Asset.usdt;
@@ -571,6 +572,19 @@ extension _ActivitySheet on PortfolioActivityState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _receiptHero(m, status),
+        if (ether != null && !ether.finalized)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              ether.pending
+                  ? 'Incoming ETH spotted by a network provider. The amount can change or disappear before confirmation.'
+                  : record != null && _held(record)
+                  ? 'Included in an Ethereum block. The spending hold stays in place until finality.'
+                  : 'Included in an Ethereum block. Awaiting finality.',
+              textAlign: TextAlign.center,
+              style: _muted,
+            ),
+          ),
         if (online && (checkable || _checks[m.key] != null)) ...[
           const SizedBox(height: 10),
           _receiptCheck(m, status),
@@ -580,9 +594,12 @@ extension _ActivitySheet on PortfolioActivityState {
             padding: const EdgeInsets.only(top: 12),
             child: Text(
               switch (widget.session.releaseFor(record.asset, record.id)) {
-                HoldRelease.cancelled => 'Cancellation finalized. The original can no longer execute. The network fee applies.',
-                HoldRelease.expired => 'The payment expired and neither network service found it in history. The local hold has been released.',
-                _ => 'The network has used this nonce. The hold was released. Check your history to see what went through before sending again.',
+                HoldRelease.cancelled =>
+                  'Cancellation finalized. The original can no longer execute. The network fee applies.',
+                HoldRelease.expired =>
+                  'The payment expired and neither network service found it in history. The local hold has been released.',
+                _ =>
+                  'The network has used this nonce. The hold was released. Check your history to see what went through before sending again.',
               },
               style: _muted,
               textAlign: TextAlign.center,
@@ -646,7 +663,7 @@ extension _ActivitySheet on PortfolioActivityState {
             _property(
               m.missing || m.saved
                   ? 'Last change'
-                  : m.local
+                  : m.local || ether?.pending == true
                   ? 'Expected change'
                   : 'Wallet change',
               change,

@@ -13,6 +13,7 @@ This includes the CoinSnug PNG artwork under both `assets/` directories, Android
 | Component | Terms and location |
 | --- | --- |
 | DM Sans and modified SnugFigures numerals | [SIL Open Font License 1.1](ios-wallet/assets/OFL.txt), also bundled on [Android](android-wallet/assets/OFL.txt). SnugFigures provides fixed-width decimal figures. |
+| Manrope Bold | [SIL Open Font License 1.1](ios-wallet/assets/Manrope-OFL.txt), also bundled on [Android](android-wallet/assets/Manrope-OFL.txt). |
 | English BIP39 word list from embit | MIT, copyright 2020 Stepan Snigirev. Full notice in [Android](android-wallet/lib/english1154.dart) and [iPhone](ios-wallet/lib/english1154.dart). |
 | [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core) | [Apache 2.0](android-wallet/assets/ZXing-LICENSE.txt). The Android app includes the original snapshot’s decoder JAR. |
 | AndroidX Browser 1.9.0 | Android resolves `androidx.browser:browser` at build time. See the [AndroidX licence](https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt). |

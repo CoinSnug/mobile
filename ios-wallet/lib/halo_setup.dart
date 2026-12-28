@@ -5,6 +5,27 @@ import 'finish.dart';
 import 'folio_settings.dart' show folioArt;
 import 'motion.dart' show Pace, Settle;
 
+// Price line typography is local to wallet creation and recovery.
+abstract final class SetupType {
+  static const ink = Color(0xff0f1d39);
+  static const guidance = TextStyle(
+    fontFamily: 'DMSans',
+    fontWeight: FontWeight.w400,
+    fontSize: 14,
+    height: 1.39,
+    color: Color(0xff455679),
+    letterSpacing: -.14,
+  );
+  static const acknowledgment = TextStyle(
+    fontFamily: 'DMSans',
+    fontWeight: FontWeight.w700,
+    fontSize: 16.05,
+    height: 1.27,
+    color: ink,
+    letterSpacing: -.28,
+  );
+}
+
 /// Only the heading moves. Word lists and keyboard targets stay still.
 class HaloHeading extends StatelessWidget {
   const HaloHeading(
@@ -22,6 +43,7 @@ class HaloHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 360;
     final tiny = compact && !cover;
+    final size = 26.5 * (compact ? .91 : 1.0);
     return Settle(
       enabled: true,
       travel: cover ? 14 : 6,
@@ -53,9 +75,10 @@ class HaloHeading extends StatelessWidget {
                   child: Text(
                     'Step $step of $total',
                     style: Snug.action.copyWith(
-                      fontSize: 12.5,
-                      letterSpacing: .05,
-                      color: Snug.blue,
+                      fontSize: 12.6,
+                      height: 1.22,
+                      letterSpacing: -.1,
+                      color: const Color(0xff214ae8),
                     ),
                   ),
                 ),
@@ -64,12 +87,24 @@ class HaloHeading extends StatelessWidget {
             SizedBox(height: tiny ? 3 : 7),
             Semantics(
               header: true,
-              child: Text(
-                title,
-                style: Snug.title.copyWith(
-                  fontSize: compact ? 24 : 27,
-                  letterSpacing: -.97,
-                  height: 1.12,
+              // Keep “wallet” on the second line of both covers without
+              // inserting a line break in the accessible title.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: cover
+                      ? MediaQuery.textScalerOf(context).scale(size) * 7.35
+                      : double.infinity,
+                ),
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontWeight: FontWeight.w700,
+                    fontSize: size,
+                    color: SetupType.ink,
+                    letterSpacing: -.94,
+                    height: 1.12,
+                  ),
                 ),
               ),
             ),
@@ -244,20 +279,14 @@ class _Guidance extends StatelessWidget {
                 Text(
                   heading,
                   style: Snug.action.copyWith(
-                    fontSize: 15.7,
-                    letterSpacing: -.4,
+                    fontSize: 16.4,
+                    height: 1.26,
+                    letterSpacing: -.28,
+                    color: SetupType.ink,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    fontSize: 14.1,
-                    height: 1.39,
-                    color: Snug.muted,
-                    letterSpacing: -.14,
-                  ),
-                ),
+                Text(detail, style: SetupType.guidance),
               ],
             ),
           ),
@@ -303,7 +332,12 @@ class HaloNext extends StatelessWidget {
                   child: Text(
                     label,
                     textAlign: TextAlign.center,
-                    style: Snug.action.copyWith(fontSize: 16.6),
+                    style: Snug.action.copyWith(
+                      fontSize: 16.8,
+                      letterSpacing: -.38,
+                      height: 1.22,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),

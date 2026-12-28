@@ -98,10 +98,14 @@ class _Http extends Fake implements HttpClient {
 class _Price implements FiatSource {
   final response = Completer<FiatRates>();
   bool closed = false;
+  bool failClose = false;
   @override
   Future<FiatRates> read() => response.future;
   @override
-  void close() => closed = true;
+  void close() {
+    closed = true;
+    if (failClose) throw StateError('Already disconnected');
+  }
 }
 
 class _Provider {
@@ -124,6 +128,31 @@ Future<void> _tap(WidgetTester t, Finder target) async {
 }
 
 void main() {
+  testWidgets('A quote close error cannot interrupt hiding or locking', (
+    t,
+  ) async {
+    final p = _Provider();
+    final feed = p.feed..show(true);
+    final old = p.requests.single..failClose = true;
+    feed.show(false);
+    expect(old.closed, isTrue);
+    expect(feed.loading, isFalse);
+    old.response.complete(_quote);
+    await t.pump();
+    expect(feed.rates, isNull);
+    feed.show(true);
+    await t.pump(const Duration(seconds: 11));
+    expect(p.requests, hasLength(2));
+    final current = p.requests.last..failClose = true;
+    feed.close();
+    current.response.complete(_quote);
+    await t.pump();
+    expect(current.closed, isTrue);
+    expect(feed.loading, isFalse);
+    expect(feed.rates, isNull);
+    expect(p.updates, 0);
+  });
+
   test('Decimal rates convert sats to a grouped, unambiguous value', () {
     expect(_quote.format(200000, _usd), r'$98.65');
     expect(_quote.format(200000, _aud), r'A$151.27');
@@ -275,6 +304,9 @@ void main() {
       expect(p.requests.length, 2);
       await t.pump(_second * 10);
       expect(p.requests.last.closed, isTrue);
+      expect(p.feed.loading, isFalse);
+      expect(p.feed.rates, isNull);
+      expect(p.updates, 1); // End the initial chart wait after timeout.
       p.feed
         ..pull()
         ..pull();
@@ -285,7 +317,7 @@ void main() {
         request.response.complete(_quote);
       }
       await t.pump(_second * 120);
-      expect(p.updates, 0);
+      expect(p.updates, 1); // No additional updates after closing.
       expect(p.requests.length, 3);
     },
   );

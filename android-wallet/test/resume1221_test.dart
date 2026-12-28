@@ -73,6 +73,7 @@ void main() {
           await t.pump();
           await t.pump(const Duration(milliseconds: 850));
           f.entry(t, empty: empty, progress: .5);
+          if (empty) f.orbit(t, const Offset(249.80, 391.66), behind: false);
           final midway = t.getCenter(button);
           await nativeLock(t, 'showLock');
           f.entry(t, empty: empty, progress: .5);

@@ -25,6 +25,16 @@ final class TokenQuote {
   final int? decimals;
   final bool _inXrp;
 
+  /// A chart must never pair two different tokens sharing a ticker.
+  double? unitPrice(TokenSpec token, FiatRates? rates, FiatCurrency currency) {
+    if (token.id != id || (decimals != null && token.decimals != decimals)) {
+      return null;
+    }
+    final fx = FiatRates.tokenConversion(rates, currency, fromXrp: _inXrp);
+    if (fx == null) return null;
+    return (_price.n * fx.$1) / (_price.d * fx.$2);
+  }
+
   /// The dashboard and Activity must agree even for sub-cent balances.
   FiatAmount? amount(
     TokenReading reading,
@@ -394,7 +404,11 @@ final class TokenPriceFeed {
     _stop = null;
     _pending = null;
     stop?.complete();
-    client?.close();
+    try {
+      client?.close();
+    } catch (_) {
+      // A failed price connection must not interrupt dashboard teardown.
+    }
   }
 
   Timer? _refresh, _cooldown;

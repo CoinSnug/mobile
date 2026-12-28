@@ -167,6 +167,10 @@ void main() {
     (t) async {
       final phone = _Phone(t)..options = 1;
       await phone.start();
+      expect(find.text('Notifications'), findsOneWidget);
+      expect(find.text('Hide balance on unlock'), findsOneWidget);
+      expect(find.text('Haptic feedback'), findsOneWidget);
+      expect(find.text('Reduce motion'), findsOneWidget);
       expect(find.text('Assets and networks'), findsOneWidget);
       expect(find.text('Wallet addresses'), findsOneWidget);
       expect(find.text('Custom tokens'), findsOneWidget);
@@ -583,6 +587,7 @@ void main() {
     expect(find.textContaining('Couldn’t open coinsnug.com'), findsNothing);
     await phone.tap('Privacy policy');
     expect(find.text('Automatic connections'), findsOneWidget);
+    expect(find.text('Transaction notifications'), findsOneWidget);
     expect(
       find.textContaining('your IP address and public Bitcoin address'),
       findsOneWidget,

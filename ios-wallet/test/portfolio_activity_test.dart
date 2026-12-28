@@ -1,3 +1,4 @@
+import 'eth_activity_test.dart' show EtherFixture;
 import 'package:coinsnug_btc/token_market_history.dart';
 import 'package:coinsnug_btc/token_prices.dart';
 import 'package:coinsnug_btc/portfolio.dart' show Movement;
@@ -191,6 +192,7 @@ class _Wallet {
     for (final a in Asset.values.skip(1)) a: a.evm ? 'ethereum' : a.symbol,
   };
   final _Public rpc = _Public();
+  NativeRpc? live;
   final tokens = <WatchedToken>[];
   final methods = <String>[];
   final holds = <String, String>{};
@@ -212,7 +214,7 @@ class _Wallet {
     'fixture',
     addresses,
     const MethodChannel('test.activities'),
-    () => rpc,
+    () => live ?? rpc,
     () {},
   );
   final now = utcDay(DateTime.now());
@@ -1775,5 +1777,233 @@ void main() {
         },
       );
     }
+  });
+
+  _Wallet etherWallet(EtherFixture f) {
+    final w = _Wallet()..live = f.rpc;
+    w.addresses[Asset.eth] = f.owner;
+    w.addresses[Asset.usdt] = f.owner;
+    w.ethReplies.addAll(
+      List.generate(
+        3,
+        (_) => {'tip': 89, 'complete': true, 'next': null, 'rows': []},
+      ),
+    );
+    return w;
+  }
+
+  testWidgets(
+    'Live ETH incoming moves from pending to confirmed in the open receipt without crediting pending funds',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      final row = key('tx-ETH:${f.hash}');
+      expect(row, findsOneWidget);
+      expect(find.textContaining('Receiving'), findsWidgets);
+      expect(w.session.ethLog.rows, isEmpty);
+      expect(
+        w.session.savedActivity.where((m) => m.asset == Asset.eth),
+        isEmpty,
+      );
+      expect(
+        w.session.observed(Asset.eth),
+        BigInt.from(2) * BigInt.from(10).pow(18),
+      );
+      await _tap(t, row);
+      expect(find.textContaining('Incoming ETH spotted'), findsOneWidget);
+      expect(find.text('Expected change'), findsOneWidget);
+      f.mined = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Confirmations'), findsOneWidget);
+      expect(find.text('3'), findsWidgets);
+      expect(find.text('Expected change'), findsNothing);
+      expect(find.text('Wallet change'), findsOneWidget);
+      expect(find.textContaining('Incoming ETH spotted'), findsNothing);
+      expect(row, findsOneWidget);
+      f.finalized = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(
+        w.session.savedActivity.where((m) => m.id == f.hash),
+        hasLength(1),
+      );
+      expect(find.textContaining('Awaiting finality'), findsNothing);
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH replaces same nonce and drops absent pending rows without saved copies',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      expect(key('tx-ETH:${f.hash}'), findsOneWidget);
+      f.current = f.other;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(key('tx-ETH:${f.hash}'), findsNothing);
+      expect(key('tx-ETH:${f.other}'), findsOneWidget);
+      f.dropped = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(key('tx-ETH:${f.other}'), findsNothing);
+      expect(
+        w.session.savedActivity.where((m) => m.asset == Asset.eth),
+        isEmpty,
+      );
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH confirmation hides cancellation and follows reorgs without releasing a hold',
+    (t) async {
+      final f = EtherFixture()
+        ..mined = true
+        ..outgoing = true;
+      final w = etherWallet(f);
+      w.holds['ETH'] =
+          '${f.hash}:1:-:7:1000000000000000000:21000000000000:1700000001';
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      final row = key('tx-ETH:${f.hash}');
+      await _tap(t, row);
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.textContaining('spending hold'), findsOneWidget);
+      expect(key('recovery-ETH:${f.hash}'), findsNothing);
+      expect(w.session.pending.single.id, f.hash);
+      expect(w.session.statusFor(Asset.eth, f.hash), NativeStatus.pending);
+      f.mined = false;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(find.text('Confirmed'), findsNothing);
+      expect(key('status-ETH:${f.hash}'), findsOneWidget);
+      expect(w.session.pending.single.id, f.hash);
+      f.mined = true;
+      await _tap(t, key('status-ETH:${f.hash}'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.textContaining('Payment confirmed'), findsOneWidget);
+      expect(find.textContaining('Still waiting'), findsNothing);
+      expect(w.session.pending.single.id, f.hash);
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH does not poll from a USDT or Bitcoin filter or after lock',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-USDT'));
+      final n = f.polls;
+      await t.pump(const Duration(seconds: 10));
+      expect(f.polls, n);
+      await _tap(t, key('filter-BTC'));
+      await t.pump(const Duration(seconds: 10));
+      expect(f.polls, n);
+      await _tap(t, key('filter-ETH'));
+      expect(f.polls, greaterThan(n));
+      await w.close(t);
+      final count = f.calls.length;
+      await t.pump(const Duration(seconds: 20));
+      expect(f.calls.length, count);
+    },
+  );
+  testWidgets(
+    'Live ETH prioritizes an indexed finalized row over a cached pending response',
+    (t) async {
+      final w = _Wallet();
+      final id = '0x${'2' * 64}';
+      w.holds['ETH'] =
+          '$id:5:-:7:1000000000000000000:21000000000000:1700000001';
+      w.rpc.results[id] = NativeStatus.pending;
+      w.ethReplies.add({
+        'tip': 99,
+        'complete': true,
+        'next': null,
+        'rows': [
+          {
+            'asset': 'ETH',
+            'height': 99,
+            'time': 1700000000,
+            'id': id,
+            'delta': '-1000021000000000000',
+            'fee': '21000000000000',
+            'failed': false,
+            'nonce': 7,
+          },
+        ],
+      });
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      await _tap(t, key('tx-ETH:$id'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(w.session.pending.single.id, id);
+      expect(find.text('Confirmations'), findsOneWidget);
+      await w.close(t);
+    },
+  );
+
+  testWidgets(
+    'Live ETH rechecks a saved-only receipt after unlocking even if the head is empty',
+    (t) async {
+      final f = EtherFixture()
+        ..mined = true
+        ..finalized = true;
+      final first = etherWallet(f);
+      await first.start(t);
+      await t.pumpAndSettle();
+      expect(first.session.savedActivity.any((m) => m.id == f.hash), isTrue);
+      final saved = first.savedHistory;
+      await first.close(t);
+      final next = EtherFixture()
+        ..mined = true
+        ..finalized = true
+        ..candidates = [];
+      final second = etherWallet(next)..savedHistory = saved;
+      await second.start(t);
+      await _tap(t, key('filter-ETH'));
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(second.session.ethLog.rows, isEmpty);
+      await _tap(t, key('tx-ETH:${f.hash}'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Confirmations'), findsOneWidget);
+      expect(
+        next.calls,
+        contains('ethereum-rpc.publicnode.com/eth_getTransactionByHash'),
+      );
+      await second.close(t);
+    },
+  );
+  testWidgets('Live ETH receipt remains available during an index timeout', (
+    t,
+  ) async {
+    final f = EtherFixture()
+      ..mined = true
+      ..outgoing = true;
+    final w = etherWallet(f);
+    w.holds['ETH'] =
+        '${f.hash}:1:-:7:1000000000000000000:21000000000000:1700000001';
+    final reply = Completer<Object?>();
+    w.firstReply[Asset.eth] = reply.future;
+    w.session.activityFilter = Asset.eth;
+    await w.start(t);
+    await t.pump();
+    expect(w.session.ethLog.busy, isTrue);
+    final row = key('tx-ETH:${f.hash}');
+    expect(row, findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.textContaining('Confirmed')),
+      findsWidgets,
+    );
+    expect(w.session.pending.single.id, f.hash);
+    reply.complete(w.ethReplies.first);
+    await t.pumpAndSettle();
+    await w.close(t);
   });
 }

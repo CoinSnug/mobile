@@ -1,5 +1,5 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:coinsnug_btc/wallet_material.dart';
-
 import 'fiat.dart';
 import 'finish.dart';
 
@@ -112,6 +112,16 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
     final countKnown = entries.whereType<BigInt>().length;
     final chart = countKnown > 0;
     final single = countKnown == 1;
+    final loading = !chart && widget.loading && !widget.offline;
+    final quiet = MediaQuery.disableAnimationsOf(context);
+    Widget smoothLabel(Widget child) => quiet || widget.offline
+        ? child
+        : AnimatedSize(
+            duration: const Duration(milliseconds: 230),
+            alignment: Alignment.topLeft,
+            curve: Curves.easeOutCubic,
+            child: child,
+          );
     final only = single ? entries.indexWhere((value) => value != null) : -1;
     final note = [
       if (widget.previous) 'Last verified history',
@@ -190,74 +200,98 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
                   ),
                 ),
                 const SizedBox(height: 3),
-                if (coverage != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      coverage,
-                      key: const ValueKey('portfolio-coverage'),
-                      style: _caption,
+                // Reserve space for the change label from the first frame.
+                // Only actual wrapping or extra coverage notes grow this area.
+                smoothLabel(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 23),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (coverage != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              coverage,
+                              key: const ValueKey('portfolio-coverage'),
+                              style: _caption,
+                            ),
+                          ),
+                        if (chart && note.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              note,
+                              key: const ValueKey('portfolio-scope'),
+                              style: _caption.copyWith(
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        if (single)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              only == days
+                                  ? 'First value · Now'
+                                  : '${day(only)} · ${FiatRates.money(entries[only]!, widget.currency)}',
+                              key: const ValueKey('portfolio-single'),
+                              style: _caption,
+                            ),
+                          )
+                        else if (limited &&
+                            chart &&
+                            !widget.previous &&
+                            !widget.excluded.contains('custom tokens'))
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              widget.loadingTokens
+                                  ? 'Updating chart history…'
+                                  : 'Chart excludes ${count(widget.tokensWithoutHistory)} without history.',
+                              key: const ValueKey('portfolio-history-note'),
+                              style: _caption.copyWith(
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                          )
+                        else if (loading)
+                          const Text(
+                            'Loading portfolio history…',
+                            key: ValueKey('portfolio-loading'),
+                            style: _caption,
+                          )
+                        else if (!chart)
+                          const _PreviewStatus()
+                        else if (note.isNotEmpty || partial)
+                          const SizedBox.shrink()
+                        else if (gap)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              widget.loading
+                                  ? 'Checking balances and daily prices…'
+                                  : entries.last == null
+                                  ? 'Waiting for balances and current prices.'
+                                  : 'Gaps indicate missing history or prices.',
+                              style: _caption.copyWith(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                          )
+                        else
+                          _BalanceChange(
+                            start: entries.first!,
+                            end: amount!,
+                            currency: widget.currency,
+                          ),
+                      ],
                     ),
                   ),
-                if (chart && note.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      note,
-                      key: const ValueKey('portfolio-scope'),
-                      style: _caption.copyWith(fontWeight: FontWeight.w400),
-                    ),
-                  ),
-                if (single)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      only == days
-                          ? 'First value · Now'
-                          : '${day(only)} · ${FiatRates.money(entries[only]!, widget.currency)}',
-                      key: const ValueKey('portfolio-single'),
-                      style: _caption,
-                    ),
-                  )
-                else if (limited &&
-                    chart &&
-                    !widget.previous &&
-                    !widget.excluded.contains('custom tokens'))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      widget.loadingTokens
-                          ? 'Updating chart history…'
-                          : 'Chart excludes ${count(widget.tokensWithoutHistory)} without history.',
-                      key: const ValueKey('portfolio-history-note'),
-                      style: _caption.copyWith(fontWeight: FontWeight.w400),
-                    ),
-                  )
-                else if (!chart)
-                  const _PreviewStatus()
-                else if (note.isNotEmpty || partial)
-                  const SizedBox.shrink()
-                else if (gap)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      widget.loading
-                          ? 'Checking balances and daily prices…'
-                          : entries.last == null
-                          ? 'Waiting for balances and current prices.'
-                          : 'Gaps indicate missing history or prices.',
-                      style: _caption.copyWith(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                  )
-                else
-                  _BalanceChange(
-                    start: entries.first!,
-                    end: amount!,
-                    currency: widget.currency,
-                  ),
+                ),
                 const SizedBox(height: 4),
                 if (single)
                   Column(
@@ -266,9 +300,7 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
                         child: SizedBox(
                           width: double.infinity,
                           height: 76,
-                          child: CustomPaint(
-                            painter: _ValueLine(entries, only),
-                          ),
+                          child: _SmoothPlot(entries: entries, selected: only),
                         ),
                       ),
                       Row(
@@ -289,37 +321,32 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
                     description: '$label, $total',
                   )
                 else ...[
-                  const _PreviewPlot(),
-                  if (widget.offline || widget.loading || entries.last == null)
+                  // A loading graph has guides, never an illustrative curve.
+                  const IgnorePointer(
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 76,
+                      child: CustomPaint(
+                        key: ValueKey('portfolio-fallback'),
+                        painter: _EmptyGrid(),
+                      ),
+                    ),
+                  ),
+                  if (loading)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(day(0), style: _caption),
+                        const Text('Now', style: _caption),
+                      ],
+                    )
+                  else
                     Text(
                       widget.offline
                           ? 'Unlock online to see your portfolio.'
-                          : widget.loading
-                          ? 'Checking balances and daily prices…'
                           : 'Waiting for balances and current prices.',
                       textAlign: TextAlign.center,
                       style: _caption,
-                    )
-                  else if (days == 0)
-                    const Text(
-                      'Chart preview',
-                      textAlign: TextAlign.center,
-                      style: _caption,
-                    )
-                  else
-                    Row(
-                      children: [
-                        Expanded(child: Text(day(0), style: _caption)),
-                        if (MediaQuery.textScalerOf(context).scale(13) <= 16)
-                          const Text('Chart preview', style: _caption),
-                        const Expanded(
-                          child: Text(
-                            'Now',
-                            textAlign: TextAlign.right,
-                            style: _caption,
-                          ),
-                        ),
-                      ],
                     ),
                 ],
                 const SizedBox(height: 3),
@@ -523,6 +550,14 @@ void _guides(Canvas canvas, Size size) {
   }
 }
 
+class _EmptyGrid extends CustomPainter {
+  const _EmptyGrid();
+  @override
+  void paint(Canvas canvas, Size size) => _guides(canvas, size);
+  @override
+  bool shouldRepaint(_EmptyGrid old) => false;
+}
+
 // A fixed, dashed silhouette with level endpoints. No observation dots,
 // current-value marker, trend, hit targets or synthetic price series.
 class _PreviewLine extends CustomPainter {
@@ -622,11 +657,10 @@ class _Timeline extends StatelessWidget {
                 onHorizontalDragStart: (d) => point(d.localPosition),
                 onHorizontalDragUpdate: (d) => point(d.localPosition),
                 onDoubleTap: () => select(days),
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    size: Size(box.maxWidth, 76),
-                    painter: _ValueLine(entries, selected),
-                  ),
+                child: SizedBox(
+                  width: box.maxWidth,
+                  height: 76,
+                  child: _SmoothPlot(entries: entries, selected: selected),
                 ),
               );
             },
@@ -775,56 +809,198 @@ class _Contours extends CustomPainter {
   bool shouldRepaint(_Contours old) => false;
 }
 
-class _ValueLine extends CustomPainter {
-  const _ValueLine(this.entries, this.index);
+// Scale exact cents once per changed dataset. Only screen coordinates
+// animate. Hit testing, labels and accessibility always use actual closes.
+List<double?> _positions(List<BigInt?> entries) {
+  final known = entries.whereType<BigInt>();
+  final low = known.reduce((a, b) => a < b ? a : b);
+  final high = known.reduce((a, b) => a > b ? a : b);
+  final span = (high - low).toDouble();
+  return [
+    for (final n in entries)
+      if (n == null)
+        null
+      else if (span == 0)
+        .5
+      else
+        (high - n).toDouble() / span,
+  ];
+}
+
+class _SmoothPlot extends StatefulWidget {
+  const _SmoothPlot({required this.entries, required this.selected});
   final List<BigInt?> entries;
+  final int selected;
+  @override
+  State<_SmoothPlot> createState() => _SmoothPlotState();
+}
+
+class _SmoothPlotState extends State<_SmoothPlot>
+    with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+  );
+  late List<double?> _end = _positions(widget.entries);
+  List<double?>? _start, _target;
+  bool? _quiet;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final quiet = MediaQuery.disableAnimationsOf(context);
+    if (quiet) {
+      _motion.value = 1;
+    } else if (_quiet == null) {
+      _motion.forward();
+    }
+    _quiet = quiet;
+  }
+
+  @override
+  void didUpdateWidget(_SmoothPlot old) {
+    super.didUpdateWidget(old);
+    if (_quiet == true ||
+        old.selected != widget.selected &&
+            old.entries.length == widget.entries.length) {
+      // The cursor stays glued to the actual point during a drag.
+      _motion.value = 1;
+    }
+    if (listEquals(old.entries, widget.entries)) return;
+    final next = _positions(widget.entries);
+    if (listEquals(_end, next)) return;
+    final visible = _frame(_start, _target ?? _end, _motion.value);
+    _target = null;
+    _end = next;
+    if (_quiet == true || widget.selected != next.length - 1) {
+      _motion.value = 1;
+      _start = null;
+      return;
+    }
+    // Retarget from the visible shape even when the user taps periods
+    // rapidly. A gap is never bridged, even for a single frame.
+    if (visible.length != next.length &&
+        !visible.contains(null) &&
+        !next.contains(null)) {
+      // Use one common screen grid for both paths. Keeping a dense grid
+      // avoids throwing away 90D peaks on the first frame of a 7D change.
+      _start = _screenCurve(visible);
+      _target = _screenCurve(next);
+    } else {
+      // Match only existing observations. Each gap in the new scope
+      // opens immediately, without blanking the rest of the graph.
+      _start = List<double?>.generate(next.length, (i) {
+        if (next[i] == null) return null;
+        if (next.length == 1) return next[i];
+        final j = (i * (visible.length - 1) / (next.length - 1)).round();
+        return visible[j] ?? next[i];
+      });
+    }
+    _motion.forward(from: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(
+      painter: _ValueLine(_start, _target, _end, widget.selected, _motion),
+    ),
+  );
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+}
+
+double _tangent(List<double?> values, int i) {
+  final before = i == 0 ? null : values[i - 1];
+  final after = i == values.length - 1 ? null : values[i + 1];
+  final current = values[i]!;
+  if (before == null) return (after ?? current) - current;
+  if (after == null) return current - before;
+  final a = current - before, b = after - current;
+  return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+}
+
+// Sample the same monotone cubic used by the painter. These coordinates
+// exist only during a change of time range, never in the financial model.
+List<double?> _screenCurve(List<double?> values) {
+  const steps = 180;
+  if (values.length == steps + 1) return values;
+  return List<double?>.generate(steps + 1, (i) {
+    final x = i * (values.length - 1) / steps;
+    final j = x.floor(), t = x - j;
+    final a = values[j]!;
+    if (t == 0) return a;
+    final b = values[j + 1]!;
+    final u = 1.0 - t;
+    return a +
+        (b - a) * t * t * (3 - 2 * t) +
+        t * u * (u * _tangent(values, j) - t * _tangent(values, j + 1));
+  });
+}
+
+List<double?> _frame(List<double?>? from, List<double?> to, double progress) {
+  if (from == null || progress == 1) return to;
+  final t = Curves.easeInOutCubic.transform(progress);
+  return [
+    for (int i = 0; i < to.length; i++)
+      if (to[i] == null) null else from[i]! + (to[i]! - from[i]!) * t,
+  ];
+}
+
+class _ValueLine extends CustomPainter {
+  _ValueLine(this.start, this.target, this.entries, this.index, this.motion)
+    : super(repaint: motion);
+  final List<double?>? start, target;
+  final List<double?> entries;
   final int index;
+  final Animation<double> motion;
   static const inset = 8.0;
   @override
   void paint(Canvas canvas, Size size) {
-    final known = entries.whereType<BigInt>();
-    final low = known.reduce((a, b) => a < b ? a : b);
-    final high = known.reduce((a, b) => a > b ? a : b);
-    final span = (high - low).toDouble();
-    final step = entries.length == 1
+    if (size.isEmpty) return;
+    final progress = motion.value;
+    final opacity = start == null
+        ? Curves.easeOutCubic.transform(progress)
+        : 1.0;
+    Color fade(Color c) => c.withValues(alpha: c.a * opacity);
+    final frame = progress == 1
+        ? entries
+        : _frame(start, target ?? entries, progress);
+    final cursor = frame.length == entries.length ? index : frame.length - 1;
+    final step = frame.length == 1
         ? 0.0
-        : (size.width - 2 * inset) / (entries.length - 1);
+        : (size.width - 2 * inset) / (frame.length - 1);
     double x(int i) =>
-        entries.length == 1 ? size.width - inset : inset + step * i;
-    double y(BigInt n) => span == 0
-        ? size.height * .5
-        : 10 + (size.height - 20) * (high - n).toDouble() / span;
+        frame.length == 1 ? size.width - inset : inset + step * i;
     _guides(canvas, size);
+    if (opacity == 0) return;
     final stroke = Paint()
-      ..color = Colors.white
+      ..color = fade(Colors.white)
       ..strokeWidth = 2.15
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     final fill = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0xc13bf5ff), Color(0x6b38dcff), Color(0x0015bbff)],
+        colors: [
+          fade(const Color(0xc13bf5ff)),
+          fade(const Color(0x6b38dcff)),
+          const Color(0x0015bbff),
+        ],
       ).createShader(Offset.zero & size);
     final points = [
-      for (final n in entries)
-        if (n == null) null else y(n),
+      for (final n in frame)
+        if (n == null) null else 10 + (size.height - 20) * n,
     ];
     // A monotone tangent through each close avoids invented peaks or dips.
     // Each run of adjacent observations has its own stroke and area.
-    double tangent(int i) {
-      final before = i == 0 ? null : points[i - 1];
-      final after = i == points.length - 1 ? null : points[i + 1];
-      final current = points[i]!;
-      if (before == null) return (after ?? current) - current;
-      if (after == null) return current - before;
-      final a = current - before, b = after - current;
-      return a * b <= 0 ? 0 : 2 * a * b / (a + b);
-    }
-
     var i = 0;
-    while (i < entries.length) {
+    while (i < frame.length) {
       if (points[i] == null) {
         i++;
         continue;
@@ -832,12 +1008,12 @@ class _ValueLine extends CustomPainter {
       final first = i;
       final path = Path()..moveTo(x(i), points[i]!);
       i++;
-      while (i < entries.length && points[i] != null) {
+      while (i < frame.length && points[i] != null) {
         path.cubicTo(
           x(i - 1) + step / 3,
-          points[i - 1]! + tangent(i - 1) / 3,
+          points[i - 1]! + _tangent(points, i - 1) / 3,
           x(i) - step / 3,
-          points[i]! - tangent(i) / 3,
+          points[i]! - _tangent(points, i) / 3,
           x(i),
           points[i]!,
         );
@@ -847,7 +1023,7 @@ class _ValueLine extends CustomPainter {
         canvas.drawCircle(
           Offset(x(first), points[first]!),
           2,
-          Paint()..color = Colors.white,
+          Paint()..color = fade(Colors.white),
         );
       } else {
         canvas.drawPath(
@@ -860,25 +1036,25 @@ class _ValueLine extends CustomPainter {
         canvas.drawPath(path, stroke);
       }
     }
-    final mark = points[index];
-    if (index != entries.length - 1 || known.length == 1) {
+    final mark = points[cursor];
+    if (cursor != frame.length - 1 || frame.whereType<double>().length == 1) {
       canvas.drawLine(
-        Offset(x(index), 0),
-        Offset(x(index), size.height),
+        Offset(x(cursor), 0),
+        Offset(x(cursor), size.height),
         Paint()
-          ..color = const Color(0x99ffffff)
+          ..color = fade(const Color(0x99ffffff))
           ..strokeWidth = 1.25,
       );
     }
     if (mark != null) {
-      final p = Offset(x(index), mark);
-      canvas.drawCircle(p, 9, Paint()..color = const Color(0x44ffda73));
-      canvas.drawCircle(p, 5.75, Paint()..color = Colors.white);
-      canvas.drawCircle(p, 4, Paint()..color = Snug.gold);
+      final p = Offset(x(cursor), mark);
+      canvas.drawCircle(p, 9, Paint()..color = fade(const Color(0x44ffda73)));
+      canvas.drawCircle(p, 5.75, Paint()..color = fade(Colors.white));
+      canvas.drawCircle(p, 4, Paint()..color = fade(Snug.gold));
     }
   }
 
   @override
   bool shouldRepaint(_ValueLine old) =>
-      old.entries != entries || old.index != index;
+      old.entries != entries || old.start != start || old.index != index;
 }

@@ -86,54 +86,112 @@ void main() {
     },
   );
 
-  test('A failed USDT attempt moves no token amount and its indexed gas counts once', () {
-    final paid = Asset.eth.parseAmount('0.125');
-    final log = NetworkLog(Asset.eth)
-      ..accept(
-        page([
-          {...gas, 'delta': '-$paid', 'fee': '$paid', 'failed': true},
-        ]),
-      );
-    final rows = reconcileActivity(
-      PaymentLog.empty,
-      [log],
-      [_transfer(Asset.usdt, '3')],
-      (a, id) => NativeStatus.failed,
-    );
-    final all = filteredRows(rows, null).single;
-    expect(all.asset, Asset.usdt);
-    expect(all.failed, isTrue);
-    expect(all.delta, isNull);
-    expect(all.fee, BigInt.zero);
-    expect(filteredRows(rows, Asset.eth).single.delta, -paid);
-    final current = {for (final a in Asset.values) a: BigInt.zero};
-    expect(
-      prices.series(
-        observed: current,
-        current: BigInt.zero,
-        rows: rows,
-        days: 1,
-        earliest: today - 1,
-      ),
-      [BigInt.from(13), BigInt.zero],
-    );
-  });
+  test(
+    'A missing ETH marker cannot hide a settled local send or its failure',
+    () {
+      final a = _transfer(Asset.eth, 'a');
+      final log = NetworkLog(Asset.eth);
+      final missing = Movement.decode(
+        Asset.eth,
+        row('ETH', 'a', today, '-1000030', fee: '30'),
+      ).unverified();
+      log.rows[missing.key] = missing;
+      for (final state in [NativeStatus.success, NativeStatus.failed]) {
+        final m = reconcileActivity(
+          PaymentLog.empty,
+          [log],
+          [a],
+          (_, _) => state,
+        ).single;
+        expect(m.missing, isFalse);
+        expect(m.local, isTrue);
+        expect(m.failed, state == NativeStatus.failed);
+        expect(m.displayAmount, m.failed ? null : a.amount);
+        expect(log.rows[missing.key], same(missing));
+      }
+    },
+  );
 
-  test('Unindexed BTC approvals are informational and never replace a verified receipt', () {
-    final hash = 'a' * 64;
-    final approved = Outbox.decode(hash).items;
-    final rows = ledgerRows(PaymentLog.empty, [], null, approved: approved);
-    expect(rows.single.local, isTrue);
-    expect(rows.single.delta, isNull);
-    final indexed = ledgerRows(
-      PaymentLog(200, [Payment(hash, -1000000, 500, 199, 1234, false)], false),
-      [],
-      null,
-      approved: approved,
-    );
-    expect(indexed.single.local, isFalse);
-    expect(indexed.single.depth(200), 2);
-  });
+  test(
+    'A mined ETH transfer drops out of the pending group despite a stale hold',
+    () {
+      final a = _transfer(Asset.eth, 'a');
+      final log = NetworkLog(Asset.eth)
+        ..accept(
+          page([
+            row('ETH', 'a', today - 1, '-1000030', fee: '30'),
+            credit,
+            row('ETH', 'b', today, '10'),
+          ]),
+        );
+      final rows = reconcileActivity(
+        PaymentLog.empty,
+        [log],
+        [a],
+        (_, _) => NativeStatus.pending,
+      );
+      expect(rows, hasLength(3));
+      expect(rows[1].id, a.id);
+      expect(rows[1].local, isFalse);
+    },
+  );
+
+  test(
+    'A failed USDT attempt moves no token amount and its indexed gas counts once',
+    () {
+      final paid = Asset.eth.parseAmount('0.125');
+      final log = NetworkLog(Asset.eth)
+        ..accept(
+          page([
+            {...gas, 'delta': '-$paid', 'fee': '$paid', 'failed': true},
+          ]),
+        );
+      final rows = reconcileActivity(
+        PaymentLog.empty,
+        [log],
+        [_transfer(Asset.usdt, '3')],
+        (a, id) => NativeStatus.failed,
+      );
+      final all = filteredRows(rows, null).single;
+      expect(all.asset, Asset.usdt);
+      expect(all.failed, isTrue);
+      expect(all.delta, isNull);
+      expect(all.fee, BigInt.zero);
+      expect(filteredRows(rows, Asset.eth).single.delta, -paid);
+      final current = {for (final a in Asset.values) a: BigInt.zero};
+      expect(
+        prices.series(
+          observed: current,
+          current: BigInt.zero,
+          rows: rows,
+          days: 1,
+          earliest: today - 1,
+        ),
+        [BigInt.from(13), BigInt.zero],
+      );
+    },
+  );
+
+  test(
+    'Unindexed BTC approvals are informational and never replace a verified receipt',
+    () {
+      final hash = 'a' * 64;
+      final approved = Outbox.decode(hash).items;
+      final rows = ledgerRows(PaymentLog.empty, [], null, approved: approved);
+      expect(rows.single.local, isTrue);
+      expect(rows.single.delta, isNull);
+      final indexed = ledgerRows(
+        PaymentLog(200, [
+          Payment(hash, -1000000, 500, 199, 1234, false),
+        ], false),
+        [],
+        null,
+        approved: approved,
+      );
+      expect(indexed.single.local, isFalse);
+      expect(indexed.single.depth(200), 2);
+    },
+  );
 
   test(
     'All six assets use the selected fiat rate and one final rounding step',
@@ -172,20 +230,23 @@ void main() {
       expect(filteredRows(rows, Asset.bnb), isEmpty);
     },
   );
-  test('Reject a cross-network row, malformed ID, oversized amount or negative fee atomically', () {
-    final log = NetworkLog(Asset.eth)..accept(page([credit]));
-    for (final bad in [
-      {...credit, 'asset': 'BNB'},
-      {...credit, 'id': 'not-an-id'},
-      {...credit, 'delta': '9' * 79},
-      {...credit, 'fee': '-1'},
-      {...credit, 'height': 0},
-      {...credit, 'peer': 'Bad\nvalue'},
-    ]) {
-      expect(() => log.accept(page([token, bad])), throwsFormatException);
-      expect(log.rows.values.single.asset, Asset.eth);
-    }
-  });
+  test(
+    'Reject a cross-network row, malformed ID, oversized amount or negative fee atomically',
+    () {
+      final log = NetworkLog(Asset.eth)..accept(page([credit]));
+      for (final bad in [
+        {...credit, 'asset': 'BNB'},
+        {...credit, 'id': 'not-an-id'},
+        {...credit, 'delta': '9' * 79},
+        {...credit, 'fee': '-1'},
+        {...credit, 'height': 0},
+        {...credit, 'peer': 'Bad\nvalue'},
+      ]) {
+        expect(() => log.accept(page([token, bad])), throwsFormatException);
+        expect(log.rows.values.single.asset, Asset.eth);
+      }
+    },
+  );
   test(
     'Paging merges overlap, preserves the loaded tail and rejects loops',
     () {
@@ -209,35 +270,38 @@ void main() {
       expect(log.rows, hasLength(3));
     },
   );
-  test('Future heights, missing BTC records and unresolved local sends have no final depth', () {
-    final m = Movement.decode(Asset.eth, credit);
-    expect(m.depth(4997), 0);
-    expect(m.depth(5000), 3);
-    expect(
-      Movement(
-        asset: Asset.btc,
-        id: '1' * 64,
-        time: 0,
-        height: 1,
-        delta: BigInt.one,
-        fee: BigInt.zero,
-        missing: true,
-      ).depth(5),
-      0,
-    );
-    expect(
-      Movement(
-        asset: Asset.eth,
-        id: 'a',
-        time: 0,
-        height: 0,
-        delta: null,
-        fee: BigInt.zero,
-        local: true,
-      ).depth(5),
-      0,
-    );
-  });
+  test(
+    'Future heights, missing BTC records and unresolved local sends have no final depth',
+    () {
+      final m = Movement.decode(Asset.eth, credit);
+      expect(m.depth(4997), 0);
+      expect(m.depth(5000), 3);
+      expect(
+        Movement(
+          asset: Asset.btc,
+          id: '1' * 64,
+          time: 0,
+          height: 1,
+          delta: BigInt.one,
+          fee: BigInt.zero,
+          missing: true,
+        ).depth(5),
+        0,
+      );
+      expect(
+        Movement(
+          asset: Asset.eth,
+          id: 'a',
+          time: 0,
+          height: 0,
+          delta: null,
+          fee: BigInt.zero,
+          local: true,
+        ).depth(5),
+        0,
+      );
+    },
+  );
   test(
     'UTC closes roll back token, gas, and fee-inclusive debits exactly once',
     () {
@@ -321,40 +385,43 @@ void main() {
       }
     },
   );
-  test('Incomplete ledgers or missing prices leave holes in the graph, never a false zero', () {
-    final amounts = {for (final a in Asset.values) a: a.scale};
-    final log = NetworkLog(Asset.eth)..accept(page([credit]));
-    expect(
-      chartStart(
-        today: today,
-        rows: log.rows.values.toList(),
-        observed: amounts,
-        logs: [log],
-        bitcoinReady: true,
-      ),
-      isNull,
-    );
-    expect(
-      prices.series(
-        observed: amounts,
-        current: BigInt.one,
-        rows: [],
-        days: 2,
-        earliest: null,
-      ),
-      [null, null, BigInt.one],
-    );
-    expect(
-      prices.series(
-        observed: amounts,
-        current: null,
-        rows: [],
-        days: 2,
-        earliest: today - 1,
-      ),
-      [null, BigInt.from(600), null],
-    );
-  });
+  test(
+    'Incomplete ledgers or missing prices leave holes in the graph, never a false zero',
+    () {
+      final amounts = {for (final a in Asset.values) a: a.scale};
+      final log = NetworkLog(Asset.eth)..accept(page([credit]));
+      expect(
+        chartStart(
+          today: today,
+          rows: log.rows.values.toList(),
+          observed: amounts,
+          logs: [log],
+          bitcoinReady: true,
+        ),
+        isNull,
+      );
+      expect(
+        prices.series(
+          observed: amounts,
+          current: BigInt.one,
+          rows: [],
+          days: 2,
+          earliest: null,
+        ),
+        [null, null, BigInt.one],
+      );
+      expect(
+        prices.series(
+          observed: amounts,
+          current: null,
+          rows: [],
+          days: 2,
+          earliest: today - 1,
+        ),
+        [null, BigInt.from(600), null],
+      );
+    },
+  );
   test('Historical prices reject ambiguous, zero and invalid closes', () {
     for (final price in ['1e3', '0', '-1', 'nan', 1]) {
       expect(
@@ -388,89 +455,98 @@ void main() {
     },
   );
 
-  test('A partial daily price reply fills gaps without wiping successful markets or exchange rates', () {
-    final yesterday = today - 1;
-    final a = ClosingPrices(
-      FiatCurrency.aud,
-      today,
-      {
-        Asset.sol: {yesterday: BigInt.one},
-        Asset.eth: {yesterday: BigInt.two},
-      },
-      {yesterday: BigInt.from(7)},
-    );
-    final b = ClosingPrices(FiatCurrency.aud, today, {
-      Asset.sol: {},
-      Asset.eth: {yesterday: BigInt.from(3)},
-    }, {});
-    final merged = b.preserving(a);
-    expect(merged.usd[Asset.sol], a.usd[Asset.sol]);
-    expect(merged.usd[Asset.eth], b.usd[Asset.eth]);
-    expect(merged.fx, a.fx);
-    expect(
-      ClosingPrices(FiatCurrency.eur, today, {}, {}).preserving(a).usd,
-      isEmpty,
-    );
-    expect(
-      ClosingPrices(FiatCurrency.aud, today + 1, {}, {}).preserving(a).fx,
-      isEmpty,
-    );
-  });
+  test(
+    'A partial daily price reply fills gaps without wiping successful markets or exchange rates',
+    () {
+      final yesterday = today - 1;
+      final a = ClosingPrices(
+        FiatCurrency.aud,
+        today,
+        {
+          Asset.sol: {yesterday: BigInt.one},
+          Asset.eth: {yesterday: BigInt.two},
+        },
+        {yesterday: BigInt.from(7)},
+      );
+      final b = ClosingPrices(FiatCurrency.aud, today, {
+        Asset.sol: {},
+        Asset.eth: {yesterday: BigInt.from(3)},
+      }, {});
+      final merged = b.preserving(a);
+      expect(merged.usd[Asset.sol], a.usd[Asset.sol]);
+      expect(merged.usd[Asset.eth], b.usd[Asset.eth]);
+      expect(merged.fx, a.fx);
+      expect(
+        ClosingPrices(FiatCurrency.eur, today, {}, {}).preserving(a).usd,
+        isEmpty,
+      );
+      expect(
+        ClosingPrices(FiatCurrency.aud, today + 1, {}, {}).preserving(a).fx,
+        isEmpty,
+      );
+    },
+  );
 
-  test('Cached historical observations never supply Now and stop at the day, currency, token or unlock boundary', () {
-    final chart = ChartMemory();
-    ChartPlot show(
-      ChartPlot plot, {
-      int day = today,
-      String token = 'one',
-      FiatCurrency fiat = FiatCurrency.usd,
-    }) => chart.display(
-      plot,
-      today: day,
-      currency: fiat,
-      identity: token,
-      tokensReady: true,
-    );
-    final good = ChartPlot([BigInt.one, BigInt.two, BigInt.from(3)]);
-    final empty = ChartPlot([null, null, BigInt.from(8)]);
-    show(good);
-    expect(show(empty).values, [BigInt.one, BigInt.two, null]);
-    expect(show(empty, token: 'other').previous, isFalse);
-    show(good);
-    expect(show(empty, fiat: FiatCurrency.eur).previous, isFalse);
-    show(good);
-    expect(show(empty, day: today + 1).previous, isFalse);
-    show(good);
-    chart.clear();
-    expect(show(empty).previous, isFalse);
-  });
+  test(
+    'Cached historical observations never supply Now and stop at the day, currency, token or unlock boundary',
+    () {
+      final chart = ChartMemory();
+      ChartPlot show(
+        ChartPlot plot, {
+        int day = today,
+        String token = 'one',
+        FiatCurrency fiat = FiatCurrency.usd,
+      }) => chart.display(
+        plot,
+        today: day,
+        currency: fiat,
+        identity: token,
+        tokensReady: true,
+      );
+      final good = ChartPlot([BigInt.one, BigInt.two, BigInt.from(3)]);
+      final empty = ChartPlot([null, null, BigInt.from(8)]);
+      show(good);
+      expect(show(empty).values, [BigInt.one, BigInt.two, null]);
+      expect(show(empty, token: 'other').previous, isFalse);
+      show(good);
+      expect(show(empty, fiat: FiatCurrency.eur).previous, isFalse);
+      show(good);
+      expect(show(empty, day: today + 1).previous, isFalse);
+      show(good);
+      chart.clear();
+      expect(show(empty).previous, isFalse);
+    },
+  );
 
-  test('A partial native chart uses one asset group and never appends the full portfolio as its endpoint', () {
-    final eth = NetworkLog(Asset.eth)..accept(page([credit]));
-    final amounts = {for (final a in Asset.values) a: BigInt.zero}
-      ..[Asset.eth] = Asset.eth.scale
-      ..[Asset.sol] = Asset.sol.scale;
-    final total = rates.portfolioCents(amounts, FiatCurrency.usd)!;
-    final plot = prices.plot(
-      observed: amounts,
-      adjusted: amounts,
-      rows: eth.rows.values.toList(),
-      logs: [eth, NetworkLog(Asset.sol)],
-      bitcoinReady: true,
-      days: 3,
-      rates: rates,
-      current: total,
-    );
-    expect(total, BigInt.from(6000));
-    expect(plot.excluded, contains('SOL'));
-    expect(plot.excluded, isNot(contains('ETH')));
-    expect(plot.values, [
-      BigInt.zero,
-      BigInt.from(200),
-      BigInt.from(100),
-      BigInt.from(5000),
-    ]);
-  });
+  test(
+    'A partial native chart uses one asset group and never appends the full portfolio as its endpoint',
+    () {
+      final eth = NetworkLog(Asset.eth)..accept(page([credit]));
+      final amounts = {for (final a in Asset.values) a: BigInt.zero}
+        ..[Asset.eth] = Asset.eth.scale
+        ..[Asset.sol] = Asset.sol.scale;
+      final total = rates.portfolioCents(amounts, FiatCurrency.usd)!;
+      final plot = prices.plot(
+        observed: amounts,
+        adjusted: amounts,
+        rows: eth.rows.values.toList(),
+        logs: [eth, NetworkLog(Asset.sol)],
+        bitcoinReady: true,
+        days: 3,
+        rates: rates,
+        current: total,
+      );
+      expect(total, BigInt.from(6000));
+      expect(plot.excluded, contains('SOL'));
+      expect(plot.excluded, isNot(contains('ETH')));
+      expect(plot.values, [
+        BigInt.zero,
+        BigInt.from(200),
+        BigInt.from(100),
+        BigInt.from(5000),
+      ]);
+    },
+  );
 
   test(
     'An unverified sole holding does not turn into a flat zero portfolio',

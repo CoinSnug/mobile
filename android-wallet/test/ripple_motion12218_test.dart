@@ -1,4 +1,5 @@
 import 'package:coinsnug_btc/motion.dart';
+import 'package:coinsnug_btc/tidal.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -6,6 +7,50 @@ void main() {
   const point = ValueKey('content');
   final body = find.byKey(point);
   final android = TargetPlatformVariant.only(TargetPlatform.android);
+
+  testWidgets('Tidal idles only while the scene is active and visible', (
+    t,
+  ) async {
+    Widget band({bool drift = true}) => MediaQuery(
+      data: const MediaQueryData(),
+      child: TidalBand(
+        entrance: TidalEntrance.goldTrail,
+        clock: kAlwaysCompleteAnimation,
+        drift: drift,
+      ),
+    );
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpWidget(band());
+    final surface = find.byKey(const ValueKey('tidal-surface'));
+    final painter = t.widget<CustomPaint>(surface).painter!;
+    var paints = 0;
+    void changed() => paints++;
+    painter.addListener(changed);
+    const wait = Duration(milliseconds: 180);
+    await t.pump(wait);
+    expect(paints, greaterThan(0));
+    final paused = paints;
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    try {
+      await t.pump(wait);
+      await t.pumpWidget(band());
+      await t.pump(wait);
+      expect(paints, paused);
+    } finally {
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await t.pump(wait);
+    expect(paints, greaterThan(paused));
+    await t.pumpWidget(band(drift: false));
+    final still = paints;
+    await t.pump(wait);
+    expect(paints, still);
+    painter.removeListener(changed);
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pump(wait);
+    expect(t.takeException(), isNull);
+  }, variant: android);
+
   Widget screen(Arrival arrival, {VoidCallback? back, bool reduce = false}) =>
       Directionality(
         textDirection: TextDirection.ltr,
@@ -69,7 +114,7 @@ void main() {
     }, variant: android);
   }
 
-  testWidgets('Reduce Motion preserves android back without moving the page', (
+  testWidgets('Reduce Motion preserves Android back without moving the page', (
     t,
   ) async {
     var returns = 0;

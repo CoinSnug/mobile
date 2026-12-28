@@ -8,6 +8,9 @@ import 'asset_rows.dart';
 import 'assets.dart';
 import 'finish.dart';
 import 'fiat.dart';
+import 'price_line.dart';
+import 'price_week.dart';
+import 'week_feed.dart';
 import 'token_prices.dart';
 import 'native_rpc.dart';
 import 'token_session.dart';
@@ -68,6 +71,7 @@ class TokenDashboard extends StatefulWidget {
     required this.concealed,
     required this.onInteraction,
     this.prices,
+    this.weeks,
     this.rates,
     this.currency = FiatCurrency.usd,
     this.openToken,
@@ -77,6 +81,7 @@ class TokenDashboard extends StatefulWidget {
   final FiatCurrency currency;
   final FiatRates? rates;
   final TokenPriceFeed? prices;
+  final WeekSource Function()? weeks;
   final VoidCallback onInteraction;
   final void Function(WatchedToken token, bool send)? openToken;
 
@@ -183,6 +188,7 @@ class TokenDashboardState extends State<TokenDashboard>
               session: store,
               motion: _motion,
               prices: widget.prices,
+              weeks: widget.weeks,
               rates: widget.rates,
               currency: widget.currency,
               concealed: widget.concealed,

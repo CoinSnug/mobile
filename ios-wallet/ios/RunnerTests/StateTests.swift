@@ -3,6 +3,28 @@ import XCTest
 @testable import Runner
 
 final class StateTests: XCTestCase {
+    func testLockFrameRetryRejectsLateAndDuplicateReplies() throws {
+        var gate = LockFrameGate()
+        XCTAssertNil(gate.begin())
+        gate.cover()
+        let lost = try XCTUnwrap(gate.begin())
+        XCTAssertNil(gate.begin())
+        XCTAssertTrue(gate.finish(lost, safe: false))
+        XCTAssertTrue(gate.requiredFrame)
+        let retry = try XCTUnwrap(gate.begin())
+        XCTAssertFalse(gate.finish(lost, safe: true))
+        XCTAssertTrue(gate.requiredFrame)
+        XCTAssertNil(gate.begin())
+        gate.cover()
+        let current = try XCTUnwrap(gate.begin())
+        XCTAssertFalse(gate.finish(retry, safe: true))
+        XCTAssertTrue(gate.requiredFrame)
+        XCTAssertTrue(gate.finish(current, safe: true))
+        XCTAssertFalse(gate.requiredFrame)
+        XCTAssertFalse(gate.finish(current, safe: false))
+        XCTAssertNil(gate.begin())
+    }
+
     private let owner = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
     private let other = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
     private let txid = String(repeating: "a", count: 64)
@@ -1434,7 +1456,7 @@ final class EVMHistoryTests: XCTestCase {
             guard action != "tokentx" || param("contractaddress") == tether else { throw FixtureError.missing }
             let max = Int(param("endblock") ?? "") ?? Int.max
             let result = (indexes[action] ?? []).filter { (Int($0["blockNumber"] as? String ?? "") ?? 0) <= max }
-            guard let count = Int(param("offset") ?? ""), (1...128).contains(count) else { throw FixtureError.missing }
+            guard let count = Int(param("offset") ?? ""), (1...256).contains(count) else { throw FixtureError.missing }
             return ["status": "1", "result": Array(result.prefix(count))] as JSON
         }, rpc: { [self] network, method, values in
             switch method {
@@ -1970,18 +1992,124 @@ final class EVMHistoryTests: XCTestCase {
         XCTAssertEqual(page.rows.map(\.height), [92, 91])
     }
 
-    func testDataDiscoveryNeverRunsOnHealthyDirectHistoryOrUnrelatedFailure() async throws {
+    func testFullDirectWindowNeverTriggersExtraDirectLookupOnUnrelatedFailure() async throws {
+        let keys = Array((72...83).reversed())
         for unavailable in [nil, "txlistinternal", "tokentx"] as [String?] {
-            let base = fixture([tx(83, other, owner, value: "0x1")], indexes: ["txlist": [item(83)]],
+            let base = fixture(keys.map { tx($0, other, owner, value: "0x1") }, indexes: ["txlist": keys.map(item)],
                                unavailable: unavailable)
             let client = ChainClient(get: { url in
-                XCTAssertTrue(url.path.hasSuffix("/etherscan/api"))
+                XCTAssertTrue(url.path.hasSuffix("/etherscan/api") || url.path.hasSuffix("/internal-operations"))
                 return try await base.get(url)
             }, rpc: base.rpc)
             let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
             XCTAssertEqual(page.complete, unavailable == nil)
-            XCTAssertEqual(page.rows.map(\.height), [83])
+            XCTAssertEqual(page.rows.map(\.height), Array(keys.prefix(6)))
         }
+    }
+
+    func testSilentShortOrEmptyNativeIndexRecoversVerifiedDirectHashes() async throws {
+        for primary in [[], [item(93)]] as [[JSON]] {
+            let records = [tx(93, other, owner, value: "0x2"), tx(92, other, owner, value: "0x3")]
+            let base = fixture(records, indexes: ["txlist": primary])
+            let client = dataClient(base, entries: [dataItem(93), dataItem(92)])
+            let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+            XCTAssertTrue(page.complete)
+            XCTAssertEqual(page.rows.map(\.delta), ["2", "3"])
+        }
+    }
+
+    func testFullSupplementalWindowCarriesItsOwnBlockBoundary() async throws {
+        let base = fixture([tx(93, other, owner, value: "0x1"), tx(91, other, owner, value: "0x2")], indexes: [:])
+        let entries = [dataItem(93)] + Array(repeating: dataItem(91), count: 24)
+        let page = try await EVMHistory.read(dataClient(base, entries: entries), network: "ETH",
+                                             address: owner, cursor: nil)
+        XCTAssertEqual(page.rows.map(\.height), [93])
+        XCTAssertEqual(page.next, "ETH.91")
+        let second = try await EVMHistory.read(dataClient(base, entries: [dataItem(91)], end: 92), network: "ETH",
+                                               address: owner, cursor: page.next)
+        XCTAssertEqual(second.rows.map(\.height), [91])
+        XCTAssertNil(second.next)
+    }
+
+    private func operation(_ n: Int, index: Int = 0, amount: String = "70", success: Bool = true) -> JSON {
+        ["chainId": "1", "timestamp": dataItem(n)["timestamp"]!, "blockNumber": n,
+         "txHash": word(n), "from": contract, "to": owner, "type": "CALL", "value": amount,
+         "opIndex": index, "status": success]
+    }
+
+    private func operationsClient(_ base: ChainClient, _ entries: [JSON], before: Int? = nil) -> ChainClient {
+        ChainClient(get: { [self] url in
+            if url.path.hasSuffix("/internal-operations") {
+                let suffix = before.map { n in
+                    "&timestampTo=" + ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(stamp + n + 1)))
+                } ?? ""
+                XCTAssertEqual(url.absoluteString, "https://api.routescan.io/v2/network/mainnet/evm/1/address/" +
+                               owner + "/internal-operations?sort=desc&limit=25" + suffix)
+                return ["items": entries] as JSON
+            }
+            return try await base.get(url)
+        }, rpc: { [self] network, method, values in
+            if let before, method == "eth_getBlockByNumber", values.first as? String == hex(before) {
+                return ["number": hex(before), "timestamp": hex(stamp + before), "hash": word(10_000 + before)]
+            }
+            return try await base.rpc(network, method, values)
+        })
+    }
+
+    func testRecoveredInternalPaymentsNeedSuccessfulOperationAndParent() async throws {
+        let base = fixture([tx(93, other, contract), tx(92, other, contract, failed: true),
+                            tx(91, other, contract)], indexes: [:], unavailable: "txlistinternal")
+        let entries = [operation(93), operation(93), operation(93, index: 1, amount: "3"),
+                       operation(92), operation(91, success: false)]
+        let page = try await EVMHistory.read(operationsClient(base, entries), network: "ETH", address: owner, cursor: nil)
+        XCTAssertFalse(page.complete)
+        XCTAssertEqual(page.rows.map(\.id), [word(93)])
+        XCTAssertEqual(page.rows.map(\.delta), ["73"])
+    }
+
+    func testUntrustedOrConflictingInternalOperationsStayOutOfActivity() async throws {
+        let base = fixture([tx(93, other, contract)], indexes: [:])
+        for defect in [("status", 1), ("chainId", "56"), ("opIndex", true), ("type", "delegatecall"),
+                       ("to", other), ("timestamp", "invalid")] as [(String, Any)] {
+            var malformed = operation(93)
+            malformed[defect.0] = defect.1
+            let page = try await EVMHistory.read(operationsClient(base, [malformed]), network: "ETH", address: owner, cursor: nil)
+            XCTAssertFalse(page.complete)
+            XCTAssertTrue(page.rows.isEmpty)
+        }
+        let conflict = operationsClient(base, [operation(93), operation(93, amount: "71")])
+        let page = try await EVMHistory.read(conflict, network: "ETH", address: owner, cursor: nil)
+        XCTAssertFalse(page.complete)
+        XCTAssertTrue(page.rows.isEmpty)
+    }
+
+    func testOlderInternalRecoveryDoesNotAddPrimaryTracesTwice() async throws {
+        var trace = item(91)
+        trace.merge(["from": contract, "to": owner, "type": "call", "traceId": "0_1",
+                     "isError": "0", "value": "70"]) { _, new in new }
+        let base = fixture([tx(91, other, contract), tx(90, other, contract)], indexes: ["txlistinternal": [trace]])
+        let client = operationsClient(base, [operation(93), operation(91), operation(90)], before: 91)
+        let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: "ETH.91")
+        XCTAssertTrue(page.complete)
+        XCTAssertEqual(page.rows.map(\.height), [91,90])
+        XCTAssertEqual(page.rows.map(\.delta), ["70","70"])
+    }
+
+    func testNativeDenseWindowCanPassTheOld128RowCeiling() async throws {
+        var entries = [JSON](), records = [JSON]()
+        for id in (1...129).reversed().map(word) {
+            var entry = item(90), record = tx(90, other, owner, value: "0x1")
+            entry["hash"] = id
+            record["hash"] = id
+            record["transactionHash"] = id
+            entries.append(entry)
+            records.append(record)
+        }
+        let client = fixture(records, indexes: ["txlist": entries])
+        let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+        XCTAssertTrue(page.complete)
+        XCTAssertEqual(page.rows.map(\.id), (1...6).map(word))
+        XCTAssertEqual(page.next, "ETH.90." + word(6))
     }
 
     func testOversizedETHDataResponseDoesNotReplaceAnExistingIndexRow() async throws {

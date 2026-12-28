@@ -26,6 +26,9 @@ void registerAndroidTests({Preview121? capture}) {
           .load();
     }
     await (FontLoader(
+      'Manrope',
+    )..addFont(rootBundle.load('assets/Manrope_700Bold.ttf'))).load();
+    await (FontLoader(
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });

@@ -199,7 +199,7 @@ void main() {
       Future<void> record(String tag) async {
         final capture = Platform.environment['COINSNUG_TEST_FRAMES'];
         if (capture == null || capture.isEmpty) return;
-        final viewport = t.getRect(find.byType(SingleChildScrollView).first);
+        final viewport = t.getRect(find.byType(Scrollable).first);
         final root =
             boundary.currentContext!.findRenderObject()
                 as RenderRepaintBoundary;
@@ -227,8 +227,9 @@ void main() {
         await t.runAsync(() async {
           final img = await root.toImage(pixelRatio: 1.0);
           final data = await img.toByteData(format: ui.ImageByteFormat.png);
-          File('$capture/${scenario.name}-$tag.png')
-              .writeAsBytesSync(data!.buffer.asUint8List());
+          File(
+            '$capture/${scenario.name}-$tag.png',
+          ).writeAsBytesSync(data!.buffer.asUint8List());
           img.dispose();
         });
       }
@@ -407,7 +408,8 @@ void main() {
         expect(
           keepCurrent && !oldConfirmation,
           isTrue,
-          reason: 'A different payment must not replace the current outcome with a generic confirmation.',
+          reason:
+              'A different payment must not replace the current outcome with a generic confirmation.',
         );
       } else if (expiring || writeError) {
         expect(ledger.posts, isEmpty);
@@ -435,7 +437,8 @@ void main() {
         expect(
           full && !blocked && retained == 0,
           isTrue,
-          reason: 'A definite pre-broadcast expiry must not create a pending payment.',
+          reason:
+              'A definite pre-broadcast expiry must not create a pending payment.',
         );
       } else {
         expect(ledger.posts, [ledger.expected.first.txid]);

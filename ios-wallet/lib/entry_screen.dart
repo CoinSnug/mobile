@@ -9,6 +9,7 @@ import 'motion.dart' show wordmark;
 enum EntryKind { choice, quiet }
 
 const _ink = Color(0xff0e1b38), _cobalt = Color(0xff214ae8);
+const _headingInk = Color(0xff0f1d39), _secondary = Color(0xff455679);
 const _icons = ['period', 'new-wallet', 'restore', 'shield', 'touch'];
 
 Iterable<Future<void>> preloadEntry(BuildContext context) sync* {
@@ -214,7 +215,7 @@ class EntryScreen extends StatelessWidget {
                                                         ? 'silk-wave'
                                                         : locked
                                                         ? 'tuck'
-                                                        : 'coin-drop',
+                                                        : 'setup-orbit',
                                                   ),
                                                   silkWave: silkWave,
                                                   progress: setupBack ? 1 : p,
@@ -425,8 +426,9 @@ class _Wash extends CustomPainter {
 
 const _subtitle = 'Your balance and activity are hidden.';
 TextStyle _detailsStyle(double scale) => _type(
-  16 * scale.clamp(.9, 1.15),
-  color: const Color(0xff425477),
+  15.5 * scale.clamp(.9, 1.15),
+  color: _secondary,
+  tracking: -.14,
   bold: false,
 );
 
@@ -438,13 +440,13 @@ class _Heading extends StatelessWidget {
   Widget build(BuildContext context) {
     final locked = kind == EntryKind.quiet;
     final lines = locked ? ['Wallet', 'locked'] : ['Set up your', 'wallet'];
-    final font = locked ? 49.0 : 46.0;
+    const font = 44.5;
     final start = locked ? .193 : .565;
     final duration = locked ? .30 : .48;
     final gap = locked ? .048 : .078;
     final dotTime = start + duration * .61;
     final dot = _ease(t, dotTime, dotTime + duration * .59);
-    final lineHeight = locked ? 48.0 : 46.0;
+    const lineHeight = 45.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -472,22 +474,24 @@ class _Heading extends StatelessWidget {
                           Text(
                             lines[i],
                             textScaler: TextScaler.noScaling,
-                            style: _type(
-                              font * s,
+                            style: TextStyle(
+                              fontFamily: 'Manrope',
+                              fontSize: font * s,
+                              fontWeight: FontWeight.w700,
                               height: 1,
-                              tracking: s * (-font * .051),
-                              color: i == 0 ? _ink : _cobalt,
+                              letterSpacing: -1.91 * s,
+                              color: i == 0 ? _headingInk : _cobalt,
                             ),
                           ),
                           if (i == 1)
                             Transform.translate(
                               offset: Offset(
                                 1 * s,
-                                (font * .225 - 6 * (1 - dot)) * s,
+                                (font * .238 - 6 * (1 - dot)) * s,
                               ),
                               child: Transform.scale(
                                 scale: dot,
-                                child: _image('period', font * .215 * s),
+                                child: _image('period', font * .205 * s),
                               ),
                             ),
                         ],
@@ -568,7 +572,7 @@ class _SetupButton extends StatelessWidget {
                   children: [
                     Text(
                       create ? 'Create wallet' : 'Restore wallet',
-                      style: _type(18, color: color, tracking: -.45),
+                      style: _type(17.2, color: color, tracking: -.38),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -576,7 +580,7 @@ class _SetupButton extends StatelessWidget {
                           ? 'Start with a new recovery phrase.'
                           : 'Use your existing recovery phrase.',
                       style: _type(
-                        13.8,
+                        13.45,
                         tracking: -.19,
                         bold: false,
                         color: Color(create ? 0xfff6f8ff : 0xff4b6187),
@@ -676,7 +680,7 @@ class _QuietButton extends StatelessWidget {
                 Text(
                   'Unlock wallet',
                   textAlign: TextAlign.center,
-                  style: _type(17.4, tracking: -.43),
+                  style: _type(16.8, color: _headingInk, tracking: -.38),
                 ),
               ],
             ),
@@ -708,7 +712,13 @@ Widget _options(VoidCallback? onTap) {
             child: Text(
               'Wallet options',
               textAlign: TextAlign.center,
-              style: _type(14.2, color: color, tracking: -.05, bold: false),
+              style: _type(
+                14,
+                color: _secondary,
+                tracking: -.14,
+                bold: false,
+                height: 1.39,
+              ),
             ),
           ),
         ],

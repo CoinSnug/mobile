@@ -19,6 +19,10 @@ class _DashboardPhysics extends AlwaysScrollableScrollPhysics {
   }) {
     final remaining = extentAfter();
     if (remaining != null &&
+        remaining.isFinite &&
+        newPosition.minScrollExtent.isFinite &&
+        newPosition.maxScrollExtent.isFinite &&
+        newPosition.maxScrollExtent >= newPosition.minScrollExtent &&
         !isScrolling &&
         oldPosition.viewportDimension == newPosition.viewportDimension) {
       return (newPosition.maxScrollExtent - remaining).clamp(
@@ -38,7 +42,8 @@ class _DashboardPhysics extends AlwaysScrollableScrollPhysics {
 /// Uses the same single secure route as Bitcoin. No payment form survives lock.
 extension _NativeFlow on _Home {
   void selectAsset(Asset a) {
-    if (page != View.home || busy || selected == a) return;
+    if (!mounted || owner == null || page != View.home || busy || selected == a)
+      return;
     feedback();
     touch();
     // Only pin a scrolled list during this tap. If the Bitcoin footer is
@@ -49,8 +54,14 @@ extension _NativeFlow on _Home {
         !hidden &&
         (selected == Asset.btc || a == Asset.btc);
     if (panel != null && !footerChanges) {
-      final position = Scrollable.of(panel).position;
-      if (position.pixels > 0 && !position.outOfRange) {
+      final position = Scrollable.maybeOf(panel)?.position;
+      if (position != null &&
+          position.hasPixels &&
+          position.hasContentDimensions &&
+          position.pixels.isFinite &&
+          position.pixels > 0 &&
+          !position.outOfRange &&
+          position.extentAfter.isFinite) {
         _assetExtentAfter = position.extentAfter;
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => _assetExtentAfter = null,

@@ -1,10 +1,10 @@
-import 'package:coinsnug_btc/coin_art.dart' show WalletArt;
+import 'package:coinsnug_btc/finish.dart' show SnugLoader, SendMotion;
+import 'package:coinsnug_btc/tidal.dart' show TidalBand;
 import 'package:coinsnug_btc/motion.dart' show Arrival, ScreenEntrance, Settle;
 import 'package:coinsnug_btc/sea_glass.dart' show SeaGlassSent;
 import 'package:coinsnug_btc/gold_thread.dart';
 import 'package:coinsnug_btc/network_fees.dart';
 import 'package:coinsnug_btc/pending_sends.dart';
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -77,8 +77,8 @@ Rect expectSentDashboard(WidgetTester t) {
         .enabled,
     isFalse,
   );
-  final ribbon = find.byType(WalletArt);
-  expect(t.widget<WalletArt>(ribbon).unlocked, isFalse);
+  final ribbon = find.byType(TidalBand);
+  expect(t.widget<TidalBand>(ribbon).drift, isFalse);
   return t.getRect(ribbon);
 }
 
@@ -275,10 +275,20 @@ void main() {
         final badge = find.byKey(const ValueKey('sea-glass-pill'));
         final receipt = t.state(find.byType(SeaGlassSent));
         final start = t.getRect(badge);
+        final assets = find.byKey(const ValueKey('asset-list'));
+        final originalRows = t.getRect(assets);
         await t.pump(const Duration(milliseconds: 200));
         expect(expectSentDashboard(t), ribbon);
         expect(t.getRect(badge), isNot(start));
+        expect(find.byKey(const ValueKey('sent-tiles')), findsOneWidget);
+        expect(
+          t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+          SendMotion.process,
+        );
         await t.pump(const Duration(milliseconds: 400));
+        final expandedRows = t.getRect(assets);
+        expect(expandedRows, originalRows.translate(0, 24));
+        expect(t.getCenter(find.byType(SnugLoader)).dy, expandedRows.top - 20);
         expect(expectSentDashboard(t), ribbon);
         expect(service.events.last, 'post');
         expect(find.textContaining('Send pending'), findsOneWidget);
@@ -289,7 +299,9 @@ void main() {
         await t.pump(const Duration(milliseconds: 30));
         expect(expectSentDashboard(t), ribbon);
         expect(t.state(find.byType(SeaGlassSent)), same(receipt));
+        expect(find.bySemanticsLabel('Processing payment'), findsNothing);
         await t.pumpAndSettle();
+        expect(t.getRect(assets), originalRows);
       } else {
         await press('Confirm and send', until: 'Receive');
       }

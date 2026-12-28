@@ -22,6 +22,7 @@ part 'token_payments.dart';
 part 'token_history.dart';
 part 'expiry_proof.dart';
 part 'evm_recovery.dart';
+part 'eth_activity.dart';
 
 typedef _Json = Map<String, dynamic>;
 typedef NativePost = Future<Object?> Function(

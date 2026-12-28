@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:coinsnug_btc/finish.dart' show Snug;
 import 'package:coinsnug_btc/halo.dart' show HaloStage, HaloWait;
 import 'package:coinsnug_btc/main.dart' as app;
+import 'package:coinsnug_btc/setup_art.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:coinsnug_btc/wallet_material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -176,6 +180,7 @@ void main() {
       disabled('Create wallet', 'Restore wallet');
       await t.pump(const Duration(milliseconds: 275));
       expect(returning, findsOneWidget);
+      fixture.orbit(t, const Offset(201.5, 381.5), behind: false);
       disabled('Create wallet', 'Restore wallet');
       await t.pump(const Duration(milliseconds: 370));
       expect(returning, findsNothing);
@@ -200,6 +205,11 @@ void main() {
             systemQuiet: system,
             savedQuiet: !system,
           );
+          if (empty) {
+            await t.pump();
+            fixture.entry(t, empty: true, progress: 1);
+            fixture.orbit(t, const Offset(201.5, 381.5), behind: false);
+          }
           await t.pumpAndSettle();
           if (empty) {
             await press(t, find.text('Create wallet'));
@@ -291,20 +301,50 @@ void main() {
             ),
           ),
         );
-        final picture = find.descendant(
-          of: find.byType(HaloWait),
-          matching: find.byType(Image),
+        final picture = find.byKey(const ValueKey('setup-illustration'));
+        final painted = find.descendant(
+          of: picture,
+          matching: find.byType(CustomPaint),
         );
+        Future<List<int>> pixels() async {
+          final boundary = t.renderObject<RenderRepaintBoundary>(picture);
+          final result = await t.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: .5);
+            try {
+              final raw = await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              );
+              return raw!.buffer.asUint8List();
+            } finally {
+              image.dispose();
+            }
+          });
+          return result!;
+        }
+
         await t.pumpWidget(frame(false));
-        final start = t.getRect(picture);
+        final painter = t.widget<CustomPaint>(painted).painter! as SetupPainter;
+        expect(painter.illustration, switch (stage) {
+          HaloStage.creating => SetupIllustration.goldMosaic,
+          HaloStage.saving => SetupIllustration.billfold,
+          HaloStage.restoring => SetupIllustration.keyway,
+        });
+        final bounds = t.getRect(picture);
+        final start = await pixels();
+        expect(start.any((value) => value > 0), isTrue);
         await t.pump(const Duration(milliseconds: 350));
-        expect(t.getRect(picture), isNot(start));
+        expect(listEquals(await pixels(), start), isFalse);
+        expect(t.getRect(picture), bounds);
         expect(find.byType(EditableText, skipOffstage: false), findsNothing);
         expect(find.byType(ActionChip, skipOffstage: false), findsNothing);
         await t.pumpWidget(frame(true));
-        final resting = t.getRect(picture);
+        final resting = await pixels();
+        expect(resting.any((value) => value > 0), isTrue);
         await t.pump(const Duration(milliseconds: 800));
-        expect(t.getRect(picture), resting);
+        expect(listEquals(await pixels(), resting), isTrue);
+        await t.pumpWidget(frame(false));
+        await t.pump(const Duration(milliseconds: 400));
+        expect(listEquals(await pixels(), resting), isFalse);
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox.shrink());
       },

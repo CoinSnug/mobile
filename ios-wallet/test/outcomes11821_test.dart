@@ -198,7 +198,7 @@ void main() {
       Future<void> record(String tag) async {
         final capture = Platform.environment['COINSNUG_TEST_FRAMES'];
         if (capture == null || capture.isEmpty) return;
-        final viewport = t.getRect(find.byType(SingleChildScrollView).first);
+        final viewport = t.getRect(find.byType(Scrollable).first);
         final root =
             boundary.currentContext!.findRenderObject()
                 as RenderRepaintBoundary;

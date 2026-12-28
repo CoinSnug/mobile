@@ -5,6 +5,8 @@ import 'gold_trace.dart';
 import 'finish.dart';
 import 'qr.dart';
 import 'assets.dart';
+import 'send_backdrop.dart';
+import 'transfer_art.dart';
 
 const _secondary = Color(0xff455679);
 const _figure = TextStyle(
@@ -16,34 +18,66 @@ const _figure = TextStyle(
   color: Snug.ink,
 );
 
-/// Reuse the dashboard's artwork at its native proportions. The crest follows
-/// the bottom of the content, including when a label needs another line.
+/// Keep the dashboard handoff and the live form mounted independently.
+/// The decorative layer follows the bottom of its panel when text wraps.
 class RippleBand extends StatelessWidget {
-  const RippleBand({super.key, required this.child, this.extension = 16});
+  const RippleBand({
+    super.key,
+    required this.child,
+    this.extension = 16,
+    this.art,
+  });
   final Widget child;
   final double extension;
+  final TransferArt? art;
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
     final visit = GoldTrace.of(context);
+    final background = art;
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        if (background != null)
+          Positioned(
+            left: -inset,
+            right: -inset,
+            bottom: -background.bottom,
+            height: background.height,
+            child: background,
+          ),
         Positioned(
           left: -inset,
           right: -inset,
           top: -12,
           bottom: -extension,
           child: visit == null
-              ? const WalletArt(unlocked: true)
-              : LayoutBuilder(
-                  builder: (_, box) => GoldTraceBand(
-                    progress: visit.clock,
-                    receive: visit.receive,
-                    offsetToDashboard:
-                        visit.band.bottom - visit.toolbarBottom - box.maxHeight,
-                    topToDashboard: visit.band.top - visit.toolbarBottom,
+              ? background == null
+                    ? const WalletArt(unlocked: true)
+                    : const SizedBox.shrink()
+              : FadeTransition(
+                  opacity: ReverseAnimation(
+                    visit.clock.drive(
+                      CurveTween(
+                        curve: const Interval(
+                          .20,
+                          .58,
+                          curve: Curves.easeInOut,
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (_, box) => GoldTraceBand(
+                      progress: visit.clock,
+                      receive: visit.receive,
+                      offsetToDashboard:
+                          visit.band.bottom -
+                          visit.toolbarBottom -
+                          box.maxHeight,
+                      topToDashboard: visit.band.top - visit.toolbarBottom,
+                    ),
                   ),
                 ),
         ),
@@ -219,8 +253,12 @@ class RippleAmount extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context);
+    final gap = onShowBalance == null
+        ? 103.0
+        : 9 + scale.scale(14) * 1.4 + 103 - 48;
     return RippleBand(
       extension: 0,
+      art: TransferArt.mosaic(height: gap),
       child: TraceReveal(
         TracePart.amount,
         child: Column(
@@ -289,7 +327,7 @@ class RippleAmount extends StatelessWidget {
               ),
               // Keep the crest stationary across the 48-point reveal target
               // and the standard one-line balance underneath the editor.
-              SizedBox(height: 9 + scale.scale(14) * 1.4 + 103 - 48),
+              SizedBox(height: gap),
             ] else ...[
               const SizedBox(height: 9),
               Row(
@@ -300,7 +338,7 @@ class RippleAmount extends StatelessWidget {
                   Flexible(child: balance),
                 ],
               ),
-              const SizedBox(height: 103),
+              SizedBox(height: gap),
             ],
           ],
         ),
@@ -341,89 +379,36 @@ class RippleReceive extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        RippleBand(
-          extension: 41,
-          child: Column(
-            children: [
-              const SizedBox(height: 7),
-              TraceReveal(
-                TracePart.network,
-                child: _Caption(
-                  tokenSymbol != null
-                      ? 'Only send $tokenSymbol on ${asset.network} mainnet.'
-                      : asset == Asset.btc
-                      ? 'Only send Bitcoin over the Bitcoin network.'
-                      : asset == Asset.usdt
-                      ? 'Only send USDT on Ethereum (ERC-20).'
-                      : 'Only send ${asset.symbol} on ${asset.network} mainnet.',
-                  SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
-                ),
-              ),
-              SizedBox(height: compact ? 18 : 30),
-              LayoutBuilder(
-                builder: (_, box) {
-                  final limit = math.min(
-                    box.maxWidth - 20,
-                    compact ? 235.0 : 260.0,
-                  );
-                  final physical = (limit * dpr / AddressQR.size).floor();
-                  final edge = physical * AddressQR.size / dpr;
-                  final frame = BoxDecoration(
-                    color: Colors.white,
-                    border: Border.all(
-                      color: const Color(0xffe2e9f9),
-                      width: .8,
+        LayoutBuilder(
+          builder: (_, box) {
+            final limit = math.min(box.maxWidth - 20, compact ? 235.0 : 260.0);
+            final physical = (limit * dpr / AddressQR.size).floor();
+            final edge = physical * AddressQR.size / dpr;
+            return RippleBand(
+              extension: 41,
+              art: TransferArt.orbit(cardSide: edge + 18, compact: compact),
+              child: Column(
+                children: [
+                  const SizedBox(height: 7),
+                  TraceReveal(
+                    TracePart.network,
+                    child: _Caption(
+                      tokenSymbol != null
+                          ? 'Only send $tokenSymbol on ${asset.network} mainnet.'
+                          : asset == Asset.btc
+                          ? 'Only send Bitcoin over the Bitcoin network.'
+                          : asset == Asset.usdt
+                          ? 'Only send USDT on Ethereum (ERC-20).'
+                          : 'Only send ${asset.symbol} on ${asset.network} mainnet.',
+                      SnugIcon(SnugGlyph.privacy, size: 18, color: Snug.blue),
                     ),
-                    borderRadius: BorderRadius.circular(22),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x2116388b),
-                        offset: Offset(0, 8),
-                        blurRadius: 31,
-                        spreadRadius: -2,
-                      ),
-                      BoxShadow(
-                        color: Color(0x1222479b),
-                        offset: Offset(0, 2),
-                        blurRadius: 4,
-                      ),
-                    ],
-                  );
-                  final code = Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: Semantics(
-                      image: true,
-                      label: '${tokenSymbol ?? asset.title} address QR code',
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          size: Size.square(edge),
-                          painter: AddressPainter(address, asset: asset),
-                        ),
-                      ),
-                    ),
-                  );
-                  // Only the frame lifts. The one live code keeps its module
-                  // size, quiet zone and exact pixel position at every tick.
-                  return Center(
-                    child: trace == null
-                        ? DecoratedBox(decoration: frame, child: code)
-                        : Stack(
-                            key: trace.target,
-                            children: [
-                              Positioned.fill(
-                                child: TraceReveal(
-                                  TracePart.frame,
-                                  child: DecoratedBox(decoration: frame),
-                                ),
-                              ),
-                              TraceReveal(TracePart.code, child: code),
-                            ],
-                          ),
-                  );
-                },
+                  ),
+                  SizedBox(height: compact ? 18 : 30),
+                  _qrCard(trace, edge),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
         SizedBox(height: compact ? 39 : 52),
         TraceReveal(
@@ -468,6 +453,58 @@ class RippleReceive extends StatelessWidget {
       ],
     );
   }
+
+  Widget _qrCard(TraceVisit? trace, double edge) {
+    final frame = BoxDecoration(
+      color: Colors.white,
+      border: Border.all(color: const Color(0xffe2e9f9), width: .8),
+      borderRadius: BorderRadius.circular(22),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x2116388b),
+          offset: Offset(0, 8),
+          blurRadius: 31,
+          spreadRadius: -2,
+        ),
+        BoxShadow(
+          color: Color(0x1222479b),
+          offset: Offset(0, 2),
+          blurRadius: 4,
+        ),
+      ],
+    );
+    final code = Padding(
+      padding: const EdgeInsets.all(9),
+      child: Semantics(
+        image: true,
+        label: '${tokenSymbol ?? asset.title} address QR code',
+        child: RepaintBoundary(
+          child: CustomPaint(
+            size: Size.square(edge),
+            painter: AddressPainter(address, asset: asset),
+          ),
+        ),
+      ),
+    );
+    // Only the frame lifts. The one live code keeps its module
+    // size, quiet zone and exact pixel position at every tick.
+    return Center(
+      child: trace == null
+          ? DecoratedBox(decoration: frame, child: code)
+          : Stack(
+              key: trace.target,
+              children: [
+                Positioned.fill(
+                  child: TraceReveal(
+                    TracePart.frame,
+                    child: DecoratedBox(decoration: frame),
+                  ),
+                ),
+                TraceReveal(TracePart.code, child: code),
+              ],
+            ),
+    );
+  }
 }
 
 class _Caption extends StatelessWidget {
@@ -499,64 +536,158 @@ class _Caption extends StatelessWidget {
 /// A single live destination while the current task runs. Never retain the
 /// address form, the review or the backup editor beneath a progress overlay.
 class RippleWait extends StatelessWidget {
-  const RippleWait(this.label, {super.key, this.approval, this.warn = false});
+  const RippleWait(
+    this.label, {
+    super.key,
+    this.approval,
+    this.warn = false,
+    this.payment,
+    this.viewport,
+  });
+  final Size? viewport;
+  final SendMotion? payment;
   final String label;
   final String? approval;
   final bool warn;
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
-    return RippleBand(
-      extension: 0,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: (MediaQuery.sizeOf(context).height * .15).clamp(
-              40.0,
-              155.0,
-            ),
-          ),
+    final lead = (MediaQuery.sizeOf(context).height * .15).clamp(40.0, 155.0);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: lead),
+        if (payment case final stage?)
+          SnugLoader.send(stage)
+        else
           SnugLoader(size: 54, label: label),
-          const SizedBox(height: 20),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: reduce ? 1 : 0, end: 1),
-            duration: reduce
-                ? Duration.zero
-                : const Duration(milliseconds: 360),
-            curve: const Cubic(.22, .74, .2, 1),
-            child: ExcludeSemantics(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: Snug.title.copyWith(fontSize: 21, letterSpacing: -.62),
-              ),
-            ),
-            builder: (_, t, child) => Transform.translate(
-              offset: Offset(0, 5 * (1 - t)),
-              child: Opacity(opacity: .8 + .2 * t, child: child),
+        const SizedBox(height: 20),
+        TweenAnimationBuilder<double>(
+          tween: Tween(begin: reduce ? 1 : 0, end: 1),
+          duration: reduce ? Duration.zero : const Duration(milliseconds: 360),
+          curve: const Cubic(.22, .74, .2, 1),
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: Snug.title.copyWith(fontSize: 21, letterSpacing: -.62),
             ),
           ),
-          if (approval != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              approval!,
-              textAlign: TextAlign.center,
-              style: _figure.copyWith(fontSize: 28, letterSpacing: -.5),
-            ),
-          ],
-          if (warn)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'If interrupted, check the wallet before sending again.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Snug.muted),
-              ),
-            ),
-          const SizedBox(height: 120),
+          builder: (_, t, child) => Transform.translate(
+            offset: Offset(0, 5 * (1 - t)),
+            child: Opacity(opacity: .8 + .2 * t, child: child),
+          ),
+        ),
+        if (approval != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            approval!,
+            textAlign: TextAlign.center,
+            style: _figure.copyWith(fontSize: 28, letterSpacing: -.5),
+          ),
         ],
-      ),
+        if (warn)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text(
+              'If interrupted, check the wallet before sending again.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Snug.muted),
+            ),
+          ),
+        const SizedBox(height: _tail),
+      ],
+    );
+    final stage = payment;
+    if (stage != SendMotion.prepare && stage != SendMotion.check) {
+      return RippleBand(extension: 0, child: content);
+    }
+    // Only the in-between payment screens have new art. The scrolling
+    // foreground determines the true bottom edge of all text, even if the
+    // amount or the warning wraps. Never measure or copy any payment text.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: _WaitArt(
+            checking: stage == SendMotion.check,
+            viewport: viewport ?? MediaQuery.sizeOf(context),
+            heroCenterY: lead + stage!.frame.height / 2,
+          ),
+        ),
+        content,
+      ],
     );
   }
+
+  static const _tail = 120.0;
+}
+
+class _WaitArt extends StatefulWidget {
+  const _WaitArt({
+    required this.checking,
+    required this.viewport,
+    required this.heroCenterY,
+  });
+  final bool checking;
+  final Size viewport;
+  final double heroCenterY;
+
+  @override
+  State<_WaitArt> createState() => _WaitArtState();
+}
+
+class _WaitArtState extends State<_WaitArt>
+    with SingleTickerProviderStateMixin {
+  late final _clock = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 5200),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final moving =
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    if (!moving) {
+      _clock.stop();
+      _clock.value = .25;
+    } else if (!_clock.isAnimating) {
+      _clock.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, box) {
+      // Paint to the viewport edges without widening the text column or
+      // lengthening the scroll view. The body has a 12 pt top inset.
+      final width = widget.viewport.width.isFinite
+          ? math.max(box.maxWidth, widget.viewport.width)
+          : box.maxWidth;
+      final height = widget.viewport.height.isFinite
+          ? math.max(box.maxHeight, widget.viewport.height - 12)
+          : box.maxHeight;
+      return OverflowBox(
+        alignment: Alignment.topCenter,
+        minWidth: width,
+        maxWidth: width,
+        minHeight: height,
+        maxHeight: height,
+        child: SendBackdrop(
+          clock: _clock,
+          checking: widget.checking,
+          heroCenterY: widget.heroCenterY,
+          textBottom: box.maxHeight - RippleWait._tail,
+        ),
+      );
+    },
+  );
 }

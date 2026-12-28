@@ -2,6 +2,32 @@ import Flutter
 import LocalAuthentication
 import UIKit
 
+/// A timeout can retire a request, never authorise a reveal. A reply to
+/// an older request cannot satisfy a new cover or unlock another scene.
+struct LockFrameGate {
+    private(set) var requiredFrame = false
+    private var pending: UUID?
+
+    mutating func cover() {
+        requiredFrame = true
+        pending = nil
+    }
+
+    mutating func begin() -> UUID? {
+        guard requiredFrame, pending == nil else { return nil }
+        let id = UUID()
+        pending = id
+        return id
+    }
+
+    mutating func finish(_ id: UUID, safe: Bool) -> Bool {
+        guard pending == id else { return false }
+        pending = nil
+        if safe { requiredFrame = false }
+        return true
+    }
+}
+
 /// All session transitions and Flutter replies occur on the main queue.
 /// Disk and Keychain work is ordered independently of the UI thread.
 final class WalletBridge: NSObject {
@@ -35,9 +61,9 @@ final class WalletBridge: NSObject {
     private var generation: UInt64 = 0
     private var recentTokens = [String]()
     private var cover: UIView?
-    private var needsLockFrame = false
+    private var lockFrame = LockFrameGate()
+    private var needsLockFrame: Bool { lockFrame.requiredFrame }
     private var resuming = false
-    private var requestingFrame = false
     private var hiddenByCapture = false
 
     init(messenger: FlutterBinaryMessenger) {
@@ -103,12 +129,13 @@ final class WalletBridge: NSObject {
 
     @objc private func inactive(_ note: Notification) {
         coverWindow(note.object as? UIScene)
+        if needsLockFrame { lockFrame.cover() }
         cancelHistoryReads()
     }
 
     @objc private func background(_ note: Notification) {
         coverWindow(note.object as? UIScene)
-        needsLockFrame = true
+        lockFrame.cover()
         endSession()
     }
 
@@ -133,7 +160,7 @@ final class WalletBridge: NSObject {
             coverWindow(nil)
             if !hiddenByCapture {
                 hiddenByCapture = true
-                needsLockFrame = true
+                lockFrame.cover()
                 endSession()
                 channels["lifecycle"]?.invokeMethod("lockForCapture", arguments: nil)
             }
@@ -144,19 +171,23 @@ final class WalletBridge: NSObject {
     }
 
     private func requestLockFrame() {
-        guard foreground && needsLockFrame && !requestingFrame else { return }
-        requestingFrame = true
+        guard foreground, let id = lockFrame.begin() else { return }
+        // A suspended engine can lose an end-of-frame reply. Ask again,
+        // keeping the native shield in place for the entire retry.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(3)) { [weak self] in
+            guard let self = self, self.lockFrame.finish(id, safe: false) else { return }
+            self.requestLockFrame()
+        }
         channels["lifecycle"]?.invokeMethod("showLock", arguments: nil) { [weak self] value in
             guard let self = self else { return }
-            self.requestingFrame = false
-            guard self.foreground else { return }
-            guard value as? Bool == true else {
+            let safe = self.foreground && (value as? Bool) == true
+            guard self.lockFrame.finish(id, safe: safe), self.foreground else { return }
+            guard safe else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
                     self?.requestLockFrame()
                 }
                 return
             }
-            self.needsLockFrame = false
             self.reveal()
         }
     }

@@ -40,7 +40,7 @@ final class PublicTokenHistory implements TokenMarketHistory {
     _clients.clear();
   }
 
-  static String? _key(TokenSpec t) {
+  static String? marketKey(TokenSpec t) {
     if (t.decimals < 0 ||
         t.decimals > 255 ||
         (t.network == Asset.xrp ? t.decimals != 96 : t.currency.isNotEmpty)) {
@@ -208,7 +208,7 @@ final class PublicTokenHistory implements TokenMarketHistory {
     final requests = <String, TokenSpec>{};
     final conflicts = <String>{};
     for (final t in tokens) {
-      final key = _key(t);
+      final key = marketKey(t);
       if (key == null) continue;
       final other = requests[key];
       if (other != null && (other.id != t.id || other.decimals != t.decimals)) {

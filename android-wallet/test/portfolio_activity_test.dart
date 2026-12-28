@@ -1,9 +1,8 @@
+import 'eth_activity_test.dart' show EtherFixture;
 import 'package:coinsnug_btc/token_market_history.dart';
 import 'package:coinsnug_btc/token_prices.dart';
 import 'package:coinsnug_btc/portfolio.dart' show Movement;
-
 import 'dart:async';
-
 import 'package:coinsnug_btc/asset_rows.dart';
 import 'package:coinsnug_btc/assets.dart';
 import 'package:coinsnug_btc/native_rpc.dart';
@@ -193,6 +192,7 @@ class _Wallet {
     for (final a in Asset.values.skip(1)) a: a.evm ? 'ethereum' : a.symbol,
   };
   final _Public rpc = _Public();
+  NativeRpc? live;
   final tokens = <WatchedToken>[];
   final methods = <String>[];
   final holds = <String, String>{};
@@ -214,7 +214,7 @@ class _Wallet {
     'fixture',
     addresses,
     const MethodChannel('test.activities'),
-    () => rpc,
+    () => live ?? rpc,
     () {},
   );
   final now = utcDay(DateTime.now());
@@ -432,6 +432,66 @@ void main() {
   PortfolioGraph graph(WidgetTester t) =>
       t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
 
+  testWidgets('Staggered networks publish one history after the final reply', (
+    t,
+  ) async {
+    final w = _Wallet();
+    final sol = Completer<Object?>();
+    final xrp = Completer<Object?>();
+    w.firstReply[Asset.sol] = sol.future;
+    w.firstReply[Asset.xrp] = xrp.future;
+    await w.start(t);
+    Future<Object?> reply(Asset asset) => w.handle(
+      MethodCall('history', [asset.symbol, w.addresses[asset], null]),
+    );
+    expect(graph(t).liveTotal, isNotNull);
+    expect(graph(t).samples, everyElement(isNull));
+    expect(key('portfolio-loading'), findsOneWidget);
+    expect(key('tx-BTC:${'b' * 64}'), findsOneWidget);
+    sol.complete(await reply(Asset.sol));
+    await t.pump(const Duration(milliseconds: 540));
+    await t.pump();
+    expect(graph(t).samples, everyElement(isNull));
+    expect(key('portfolio-loading'), findsOneWidget);
+    xrp.complete(await reply(Asset.xrp));
+    await t.pumpAndSettle();
+    expect(graph(t).samples, everyElement(isNotNull));
+    expect(graph(t).samples.last, graph(t).liveTotal);
+    expect(graph(t).excluded, isEmpty);
+    expect(key('portfolio-loading'), findsNothing);
+    final points = graph(t).samples;
+    final slow = Completer<Object?>();
+    w.firstReply[Asset.sol] = slow.future;
+    await t.pump(const Duration(seconds: 60));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(graph(t).samples, orderedEquals(points));
+    expect(key('portfolio-loading'), findsNothing);
+    slow.complete(await reply(Asset.sol));
+    await t.pumpAndSettle();
+    expect(graph(t).samples, orderedEquals(points));
+    await w.close(t);
+  });
+
+  testWidgets(
+    'Delayed token closes never flash a native-only curve for the new scope',
+    (t) async {
+      final w = _Wallet();
+      final token = _SavedToken()..pause = Completer<void>();
+      await w.start(t, token: token);
+      final native = graph(t);
+      await token.install(t, w);
+      expect(graph(t).liveTotal, native.liveTotal! + BigInt.from(2000));
+      expect(graph(t).samples, everyElement(isNull));
+      expect(key('portfolio-loading'), findsOneWidget);
+      token.pause!.complete();
+      await t.pumpAndSettle();
+      expect(graph(t).samples[29], native.samples[29]! + BigInt.from(1500));
+      expect(graph(t).samples.last, graph(t).liveTotal);
+      expect(key('portfolio-loading'), findsNothing);
+      await w.close(t);
+    },
+  );
+
   testWidgets(
     'Token transfers, day-specific prices and filters preserve the complete portfolio',
     (t) async {
@@ -560,11 +620,11 @@ void main() {
         network: Asset.eth,
         address: watched.address,
         symbol: 'TEST',
-        decimals: 6,
+        decimals: 18,
       );
       await w.start(t);
       final items = [
-        for (final n in [30, -51])
+        for (final n in [1234567891234567890, -51])
           Movement(
             asset: Asset.eth,
             id: '0x${(n > 0 ? '7' : 'a') * 64}',
@@ -580,10 +640,15 @@ void main() {
       ], (token, cursor) async => TokenPage(rows: items, tip: 201));
       await t.pumpAndSettle();
       expect(key('filter-TEST'), findsNothing);
-      expect(find.text('+0.00003 TEST'), findsOneWidget);
-      expect(find.text('−0.000051 TEST'), findsOneWidget);
+      expect(find.text('+1.23456789 TEST'), findsOneWidget);
+      expect(find.text('−0.000000000000000051 TEST'), findsOneWidget);
+      expect(find.text('+1.23456789123456789 TEST'), findsNothing);
+      expect(t.takeException(), isNull);
       await _tap(t, key('tx-${items.first.key}'));
-      expect(t.widget<Text>(key('receipt-amount')).data, '+0.00003 TEST');
+      expect(
+        t.widget<Text>(key('receipt-amount')).data,
+        '+1.23456789123456789 TEST',
+      );
       expect(find.text(watched.address), findsOneWidget);
       expect(find.text('Custom token'), findsOneWidget);
       expect(find.text('Ethereum'), findsOneWidget);
@@ -597,6 +662,11 @@ void main() {
       expect(key('tx-${items.last.key}'), findsNothing);
       await _tap(t, key('filter-all'));
       expect(key('tx-${items.last.key}'), findsOneWidget);
+      await _tap(t, key('activity-search'));
+      await t.enterText(key('activity-query'), '1.23456789123456789 TEST');
+      await t.pumpAndSettle();
+      expect(key('tx-${items.first.key}'), findsOneWidget);
+      expect(key('tx-${items.last.key}'), findsNothing);
       await w.close(t);
     },
   );
@@ -1030,14 +1100,17 @@ void main() {
     (t) async {
       final w = _Wallet()..fail = true;
       await w.start(t);
+      // Wait out the paced retry before rendering the labelled subtotal.
+      expect(graph(t).samples, everyElement(isNull));
+      await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
       noWarning();
       expect(key('activity-retry'), findsOneWidget);
-      final graph = t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
-      expect(graph.samples.last, isNotNull);
-      expect(graph.samples.whereType<BigInt>(), hasLength(31));
-      expect(graph.excluded, ['SOL']);
-      expect(graph.samples.last, lessThan(graph.liveTotal!));
+      final partialPlot = t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
+      expect(partialPlot.samples.last, isNotNull);
+      expect(partialPlot.samples.whereType<BigInt>(), hasLength(31));
+      expect(partialPlot.excluded, ['SOL']);
+      expect(partialPlot.samples.last, lessThan(partialPlot.liveTotal!));
       expect(find.text('Chart excludes SOL'), findsOneWidget);
       expect(key('portfolio-fallback'), findsNothing);
       expect(find.text('Not enough data'), findsNothing);
@@ -1352,7 +1425,7 @@ void main() {
     },
   );
 
-  testWidgets('Offline Activity never binds, polls, or requests history', (
+  testWidgets('Offline Activity never binds accounts or requests history', (
     t,
   ) async {
     final w = _Wallet();
@@ -1566,7 +1639,7 @@ void main() {
       await wallet.close(t);
     },
   );
-  group('Exact SOL amounts in Activity', () {
+  group('SOL amounts in Activity', () {
     setUpAll(() async {
       for (final family in ['DMSans', 'SnugFigures']) {
         await (FontLoader(family)
@@ -1581,7 +1654,7 @@ void main() {
 
     for (final width in [320.0, 375.0, 393.0, 440.0]) {
       testWidgets(
-        'SOL rows align with BTC at ${width}pt and keep every lamport',
+        'SOL rows align with BTC at ${width}pt and receipts keep every lamport',
         (t) async {
           final w = _Wallet();
           final stamp = (w.now - 1) * 86400 + 43200;
@@ -1593,10 +1666,10 @@ void main() {
           // Each send's wallet change includes 5,000 lamports of network fees.
           // The earlier deposit reconciles all four changes to the 42.1 SOL balance.
           const moves = [
-            (-42123461789, '−42.123456789 SOL', '−42.123461789 SOL'),
-            (42123456789, '+42.123456789 SOL', '+42.123456789 SOL'),
-            (-5001, '−0.000000001 SOL', '−0.000005001 SOL'),
-            (1, '+0.000000001 SOL', '+0.000000001 SOL'),
+            (-42123461789, '−42.12345678', '−42.123456789', '−42.123461789'),
+            (42123456789, '+42.12345678', '+42.123456789', '+42.123456789'),
+            (-5001, '−0.000000001', '−0.000000001', '−0.000005001'),
+            (1, '+0.000000001', '+0.000000001', '+0.000000001'),
           ];
           final deltas = [for (final m in moves) m.$1, 42100010000];
           w.solReplies.add({
@@ -1635,6 +1708,10 @@ void main() {
           expect(t.getSize(find.byType(CustomScrollView)).width, width);
           expect(t.takeException(), isNull);
 
+          // The fourth SOL row may start just below the 320pt viewport.
+          // Bring the comparison group into view before measuring it.
+          await t.drag(find.byType(CustomScrollView), const Offset(0, -165));
+          await t.pumpAndSettle();
           // getRect() uses the unscaled render size under FittedBox.
           // Project both corners to compare the actual displayed bounds.
           Rect painted(Finder finder) {
@@ -1651,7 +1728,7 @@ void main() {
           final reference = painted(btc);
           final edge = painted(within(btc, find.text('+0.002 BTC'))).right;
           expect(edge, greaterThan(reference.center.dx));
-          for (final (i, (delta, amount, _)) in moves.indexed) {
+          for (final (i, (delta, amount, _, _)) in moves.indexed) {
             final row = key('tx-SOL:${signature(i)}');
             final title = painted(
               within(row, find.text(delta < 0 ? 'Sent' : 'Received')),
@@ -1659,7 +1736,7 @@ void main() {
             final status = painted(
               within(row, find.textContaining('Confirmed')),
             );
-            final value = painted(within(row, find.text(amount)));
+            final value = painted(within(row, find.text('$amount SOL')));
             final quote = painted(within(row, find.textContaining('≈ ')));
             final bounds = painted(row);
             expect(bounds.height, closeTo(reference.height, 2), reason: amount);
@@ -1683,13 +1760,13 @@ void main() {
             expect(quote.bottom, lessThan(bounds.bottom));
           }
 
-          for (final (i, (delta, amount, change)) in moves.indexed) {
+          for (final (i, (delta, _, amount, change)) in moves.indexed) {
             final id = signature(i);
             await _tap(t, key('tx-SOL:$id'));
             final receipt = key('receipt-SOL:$id');
             expect(receipt, findsOneWidget);
-            expect(t.widget<Text>(key('receipt-amount')).data, amount);
-            expect(within(receipt, find.text(change)), findsWidgets);
+            expect(t.widget<Text>(key('receipt-amount')).data, '$amount SOL');
+            expect(within(receipt, find.text('$change SOL')), findsWidgets);
             expect(
               within(receipt, find.text(delta < 0 ? '0.000005 SOL' : '0 SOL')),
               findsOneWidget,
@@ -1701,5 +1778,233 @@ void main() {
         },
       );
     }
+  });
+
+  _Wallet etherWallet(EtherFixture f) {
+    final w = _Wallet()..live = f.rpc;
+    w.addresses[Asset.eth] = f.owner;
+    w.addresses[Asset.usdt] = f.owner;
+    w.ethReplies.addAll(
+      List.generate(
+        3,
+        (_) => {'tip': 89, 'complete': true, 'next': null, 'rows': []},
+      ),
+    );
+    return w;
+  }
+
+  testWidgets(
+    'Live ETH incoming moves from pending to confirmed in the open receipt without crediting pending funds',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      final row = key('tx-ETH:${f.hash}');
+      expect(row, findsOneWidget);
+      expect(find.textContaining('Receiving'), findsWidgets);
+      expect(w.session.ethLog.rows, isEmpty);
+      expect(
+        w.session.savedActivity.where((m) => m.asset == Asset.eth),
+        isEmpty,
+      );
+      expect(
+        w.session.observed(Asset.eth),
+        BigInt.from(2) * BigInt.from(10).pow(18),
+      );
+      await _tap(t, row);
+      expect(find.textContaining('Incoming ETH spotted'), findsOneWidget);
+      expect(find.text('Expected change'), findsOneWidget);
+      f.mined = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Confirmations'), findsOneWidget);
+      expect(find.text('3'), findsWidgets);
+      expect(find.text('Expected change'), findsNothing);
+      expect(find.text('Wallet change'), findsOneWidget);
+      expect(find.textContaining('Incoming ETH spotted'), findsNothing);
+      expect(row, findsOneWidget);
+      f.finalized = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(
+        w.session.savedActivity.where((m) => m.id == f.hash),
+        hasLength(1),
+      );
+      expect(find.textContaining('Awaiting finality'), findsNothing);
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH replaces same nonce and drops absent pending rows without saved copies',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      expect(key('tx-ETH:${f.hash}'), findsOneWidget);
+      f.current = f.other;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(key('tx-ETH:${f.hash}'), findsNothing);
+      expect(key('tx-ETH:${f.other}'), findsOneWidget);
+      f.dropped = true;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(key('tx-ETH:${f.other}'), findsNothing);
+      expect(
+        w.session.savedActivity.where((m) => m.asset == Asset.eth),
+        isEmpty,
+      );
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH confirmation hides cancellation and follows reorgs without releasing a hold',
+    (t) async {
+      final f = EtherFixture()
+        ..mined = true
+        ..outgoing = true;
+      final w = etherWallet(f);
+      w.holds['ETH'] =
+          '${f.hash}:1:-:7:1000000000000000000:21000000000000:1700000001';
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      final row = key('tx-ETH:${f.hash}');
+      await _tap(t, row);
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.textContaining('spending hold'), findsOneWidget);
+      expect(key('recovery-ETH:${f.hash}'), findsNothing);
+      expect(w.session.pending.single.id, f.hash);
+      expect(w.session.statusFor(Asset.eth, f.hash), NativeStatus.pending);
+      f.mined = false;
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(find.text('Confirmed'), findsNothing);
+      expect(key('status-ETH:${f.hash}'), findsOneWidget);
+      expect(w.session.pending.single.id, f.hash);
+      f.mined = true;
+      await _tap(t, key('status-ETH:${f.hash}'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.textContaining('Payment confirmed'), findsOneWidget);
+      expect(find.textContaining('Still waiting'), findsNothing);
+      expect(w.session.pending.single.id, f.hash);
+      await w.close(t);
+    },
+  );
+  testWidgets(
+    'Live ETH does not poll from a USDT or Bitcoin filter or after lock',
+    (t) async {
+      final f = EtherFixture();
+      final w = etherWallet(f);
+      await w.start(t);
+      await _tap(t, key('filter-USDT'));
+      final n = f.polls;
+      await t.pump(const Duration(seconds: 10));
+      expect(f.polls, n);
+      await _tap(t, key('filter-BTC'));
+      await t.pump(const Duration(seconds: 10));
+      expect(f.polls, n);
+      await _tap(t, key('filter-ETH'));
+      expect(f.polls, greaterThan(n));
+      await w.close(t);
+      final count = f.calls.length;
+      await t.pump(const Duration(seconds: 20));
+      expect(f.calls.length, count);
+    },
+  );
+  testWidgets(
+    'Live ETH prioritizes an indexed finalized row over a cached pending response',
+    (t) async {
+      final w = _Wallet();
+      final id = '0x${'2' * 64}';
+      w.holds['ETH'] =
+          '$id:5:-:7:1000000000000000000:21000000000000:1700000001';
+      w.rpc.results[id] = NativeStatus.pending;
+      w.ethReplies.add({
+        'tip': 99,
+        'complete': true,
+        'next': null,
+        'rows': [
+          {
+            'asset': 'ETH',
+            'height': 99,
+            'time': 1700000000,
+            'id': id,
+            'delta': '-1000021000000000000',
+            'fee': '21000000000000',
+            'failed': false,
+            'nonce': 7,
+          },
+        ],
+      });
+      await w.start(t);
+      await _tap(t, key('filter-ETH'));
+      await _tap(t, key('tx-ETH:$id'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(w.session.pending.single.id, id);
+      expect(find.text('Confirmations'), findsOneWidget);
+      await w.close(t);
+    },
+  );
+
+  testWidgets(
+    'Live ETH rechecks a saved-only receipt after unlocking even if the head is empty',
+    (t) async {
+      final f = EtherFixture()
+        ..mined = true
+        ..finalized = true;
+      final first = etherWallet(f);
+      await first.start(t);
+      await t.pumpAndSettle();
+      expect(first.session.savedActivity.any((m) => m.id == f.hash), isTrue);
+      final saved = first.savedHistory;
+      await first.close(t);
+      final next = EtherFixture()
+        ..mined = true
+        ..finalized = true
+        ..candidates = [];
+      final second = etherWallet(next)..savedHistory = saved;
+      await second.start(t);
+      await _tap(t, key('filter-ETH'));
+      await t.pump(const Duration(seconds: 9));
+      await t.pumpAndSettle();
+      expect(second.session.ethLog.rows, isEmpty);
+      await _tap(t, key('tx-ETH:${f.hash}'));
+      expect(find.text('Confirmed'), findsOneWidget);
+      expect(find.text('Confirmations'), findsOneWidget);
+      expect(
+        next.calls,
+        contains('ethereum-rpc.publicnode.com/eth_getTransactionByHash'),
+      );
+      await second.close(t);
+    },
+  );
+  testWidgets('Live ETH receipt remains available during an index timeout', (
+    t,
+  ) async {
+    final f = EtherFixture()
+      ..mined = true
+      ..outgoing = true;
+    final w = etherWallet(f);
+    w.holds['ETH'] =
+        '${f.hash}:1:-:7:1000000000000000000:21000000000000:1700000001';
+    final reply = Completer<Object?>();
+    w.firstReply[Asset.eth] = reply.future;
+    w.session.activityFilter = Asset.eth;
+    await w.start(t);
+    await t.pump();
+    expect(w.session.ethLog.busy, isTrue);
+    final row = key('tx-ETH:${f.hash}');
+    expect(row, findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.textContaining('Confirmed')),
+      findsWidgets,
+    );
+    expect(w.session.pending.single.id, f.hash);
+    reply.complete(w.ethReplies.first);
+    await t.pumpAndSettle();
+    await w.close(t);
   });
 }

@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-
 import 'wallet.dart' show nativeDestination, signCancellation;
-
 import 'package:flutter/services.dart';
-
 import 'assets.dart';
 import 'portfolio.dart' show Movement, NetworkLog;
 import 'portfolio_prices.dart' show ChartMemory, ClosingPrices;
@@ -13,6 +10,7 @@ import 'native_rpc.dart'
         TokenReader,
         WatchedToken,
         NativeRpc,
+        EtherActivity,
         EvmRecovery,
         ExpiryProof,
         NativeNotSubmitted;
@@ -172,6 +170,68 @@ final class NativeSession {
     _remember(finalized);
   }
 
+  // A canonical by-ID receipt can arrive before an address index catches
+  // up. Keep it in the display cache only. It cannot establish pagination
+  // coverage, confirm a hold, or replace a richer indexed trace.
+  void rememberFinalizedEther(Movement m, {required int finalizedTip}) {
+    final hold = _recent[(Asset.eth, m.id)];
+    final record = hold?.info;
+    if (!connected ||
+        m.asset != Asset.eth ||
+        m.token != null ||
+        m.id != m.id.toLowerCase() ||
+        m.height <= 0 ||
+        m.height > finalizedTip ||
+        finalizedTip > 0x1fffffffffffff ||
+        // A reverted native send only spent gas. Successful gas-only
+        // rows can belong to token activity and stay with the index.
+        m.failed != m.feeOnly ||
+        _recent.containsKey((Asset.usdt, m.id)) ||
+        _saved.containsKey(m.key)) {
+      return;
+    }
+    if (record != null &&
+        (record.token != null ||
+            !m.outgoing ||
+            hold?.status == NativeStatus.released ||
+            record.nonce != null && record.nonce != m.nonce ||
+            record.to != null && record.to!.toLowerCase() != m.peer ||
+            !m.failed &&
+                record.amount != null &&
+                record.amount != m.displayAmount)) {
+      return;
+    }
+    _remember([m]);
+  }
+
+  Future<void> _rememberSettlement(_Hold hold, NativeStatus status) async {
+    final rpc = _service;
+    final account = addresses[Asset.eth];
+    if (rpc is! NativeRpc ||
+        account == null ||
+        _saved.containsKey('ETH:${hold.id}')) {
+      return;
+    }
+    try {
+      final receipt = await rpc.finalizedEther(account, hold.id);
+      if (receipt == null ||
+          !connected ||
+          !identical(_service, rpc) ||
+          account != addresses[Asset.eth] ||
+          receipt.movement.id != hold.id ||
+          !receipt.movement.outgoing ||
+          receipt.movement.failed != (status == NativeStatus.failed)) {
+        return;
+      }
+      rememberFinalizedEther(
+        receipt.movement,
+        finalizedTip: receipt.finalizedTip,
+      );
+    } catch (_) {
+      // Display lookup failure cannot affect settlement or a later index read.
+    }
+  }
+
   void _remember(Iterable<Movement> rows) {
     if (!connected) return;
     var updated = false;
@@ -328,6 +388,7 @@ final class NativeSession {
 
   BigInt? balance(Asset a) =>
       _service == null ? null : _limited(a, _balances[a]);
+  bool get readingBalances => _reading.isNotEmpty;
   bool loading(Asset a) => _reading.containsKey(a) && balance(a) == null;
   bool unavailable(Asset a) => _failed.contains(a);
   bool held(Asset a) => pendingCount(a) > 0;
@@ -544,6 +605,9 @@ final class NativeSession {
           await _remove(hold, settled: status);
           if (_closed) return null;
           hold.status = status;
+          if (a == Asset.eth && hold.info.token == null) {
+            unawaited(_rememberSettlement(hold, status));
+          }
           // Never expose an old pre-payment balance as final.
           for (final coin in _assetsOn(a.feeAsset)) {
             _reading.remove(coin);

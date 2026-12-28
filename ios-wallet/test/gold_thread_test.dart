@@ -1,3 +1,7 @@
+import 'package:coinsnug_btc/asset_rows.dart';
+import 'package:coinsnug_btc/assets.dart';
+import 'package:coinsnug_btc/dashboard.dart';
+import 'package:coinsnug_btc/tidal.dart';
 import 'package:coinsnug_btc/gold_thread.dart';
 import 'package:coinsnug_btc/main.dart' as wallet;
 import 'package:coinsnug_btc/motion.dart';
@@ -26,6 +30,78 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets(
+    'Late dashboard controls cannot leave lock or alter a new wallet visit',
+    (t) async {
+      final fixture = await open(t);
+      await t.pumpAndSettle();
+      final nav = t.widget<NavigationBar>(find.byType(NavigationBar));
+      final rows = t.widget<AssetRows>(find.byType(AssetRows));
+      final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      final pull = t.widget<RefreshIndicator>(find.byType(RefreshIndicator));
+      void staleActions() {
+        rows.onSelect!(Asset.bnb);
+        panel.onToggle();
+        pull.onStatusChange!(RefreshIndicatorStatus.armed);
+        nav.onDestinationSelected!(nav.destinations.length - 1);
+      }
+
+      // Deliver a pending tap before Flutter has replaced the old tree.
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      try {
+        staleActions();
+        await t.pump();
+        expect(find.byType(NavigationBar, skipOffstage: false), findsNothing);
+        expect(find.byType(AssetRows, skipOffstage: false), findsNothing);
+      } finally {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await t.pumpAndSettle();
+      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+      await fixture.unlock(t);
+      await t.pumpAndSettle();
+      staleActions();
+      await t.pump();
+      final current = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      expect(current.asset, Asset.btc);
+      expect(current.concealed, isFalse);
+      expect(actions.hitTestable(), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      await close(t);
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'Gold trail starts only after unlock and reveals Send before Receive',
+    (t) async {
+      await open(t);
+      final water = find.byType(TidalBand);
+      final band = t.widget<TidalBand>(water);
+      expect(band.entrance, TidalEntrance.goldTrail);
+      expect(
+        band.clock,
+        same(t.widget<GoldThread>(find.byType(GoldThread)).clock),
+      );
+      expect(
+        t.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+        Colors.white,
+      );
+      final before = t.getRect(water);
+      await t.pump(const Duration(milliseconds: 350));
+      expect(find.text('Send').hitTestable(), findsOneWidget);
+      expect(actions.hitTestable(), findsNothing);
+      await t.pump(const Duration(milliseconds: 160));
+      expect(actions.hitTestable(), findsOneWidget);
+      await t.pump(const Duration(milliseconds: 340));
+      expect(strand, findsNothing);
+      expect(find.byKey(const ValueKey('tidal-surface')), findsOneWidget);
+      expect(t.getRect(water), before);
+      await close(t);
+    },
+    variant: ios,
+  );
 
   testWidgets(
     'Unlock hands off one centred mark to the safe-area toolbar over 850 ms',
@@ -185,6 +261,10 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Offline for this session'), findsOneWidget);
     expect(fixture.service.events, isEmpty);
+    expect(
+      t.widget<TidalBand>(find.byType(TidalBand)).entrance,
+      TidalEntrance.goldTrail,
+    );
     await close(t);
   }, variant: ios);
 

@@ -17,8 +17,8 @@ def validate():
     verify(files)
     os.chdir(ROOT / "ios-wallet")
     sources = [name.removeprefix("ios-wallet/") for name in files if name.startswith("ios-wallet/")]
-    need("version: 1.0.82+85" in Path("pubspec.yaml").read_text("utf8").splitlines() and
-         "const String appVersion = '1.0.82';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
+    need("version: 1.0.99+102" in Path("pubspec.yaml").read_text("utf8").splitlines() and
+         "const String appVersion = '1.0.99';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
     need(hashlib.sha256(Path("pubspec.lock").read_bytes()).hexdigest() ==
          "52313a82bc789cba0237e756408143290b09073f6af7824f4bf1c6428592056d", "Unexpected iOS dependencies")
     pbx = Path('ios/Runner.xcodeproj/project.pbxproj').read_text('utf8')
@@ -68,7 +68,7 @@ def validate():
         need(struct.unpack('>II', raw[16:24]) == size and raw[25] == 6, 'Incorrect size or transparency in ' + str(name))
     need('image="LaunchImage"' in Path('ios/Runner/Base.lproj/LaunchScreen.storyboard').read_text(), 'Launch mark missing')
     need('UIImage(named: "LaunchImage")' in Path('ios/Runner/WalletBridge.swift').read_text(), 'Privacy cover mark missing')
-    print('CoinSnug 12.8.10 project structure, branded icons and source inputs checked.',flush=True)
+    print('CoinSnug 12.8.27 project structure, branded icons and source inputs checked.',flush=True)
 
 if __name__ == "__main__":
     try:

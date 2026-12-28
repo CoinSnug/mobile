@@ -133,6 +133,7 @@ class _Delayed implements TokenPriceSource {
   final done = Completer<void>();
   late void Function(TokenQuote) send;
   bool closed = false;
+  bool failClose = false;
   @override
   Future<void> read(
     List<WatchedToken> tokens,
@@ -143,10 +144,33 @@ class _Delayed implements TokenPriceSource {
   }
 
   @override
-  void close() => closed = true;
+  void close() {
+    closed = true;
+    if (failClose) throw StateError('Already disconnected');
+  }
 }
 
 void main() {
+  testWidgets('A token price close error cannot interrupt wallet teardown', (
+    t,
+  ) async {
+    final q = await _usdQuote(1);
+    final source = _Delayed()..failClose = true;
+    var changes = 0;
+    final feed = TokenPriceFeed(() => source, () => changes++);
+    feed.track([_eth]);
+    source.send(q);
+    expect(feed.quote(_eth), same(q));
+    feed.close();
+    source.send(q);
+    source.done.complete();
+    await t.pump(const Duration(minutes: 2));
+    expect(source.closed, isTrue);
+    expect(feed.loading, isFalse);
+    expect(feed.quote(_eth), isNull);
+    expect(changes, 1);
+  });
+
   test('Public requests use the exact chain and token identifier, never the local label', () async {
     final m = _Markets(
       coins: {
@@ -595,6 +619,36 @@ void main() {
       await t.pump();
       expect(feed.quote(_bnb), isNull);
       expect(changes, 2);
+    },
+  );
+
+  testWidgets(
+    'A multi-token chart waits for one batch, including unavailable quotes',
+    (t) async {
+      final q = await _usdQuote(1);
+      final first = _Delayed(), second = _Delayed();
+      final clients = [first, second];
+      final states = <bool>[];
+      late final TokenPriceFeed feed;
+      feed = TokenPriceFeed(
+        () => clients.removeAt(0),
+        () => states.add(feed.chartWaiting),
+      );
+      feed.track([_eth, _bnb]);
+      first.send(q);
+      expect(feed.quote(_eth), q);
+      expect(feed.chartWaiting, isTrue);
+      first.done.complete();
+      await t.pump();
+      expect(states, [true, false]);
+      expect(feed.quote(_bnb), isNull);
+      await t.pump(const Duration(seconds: 60));
+      expect(feed.chartWaiting, isTrue);
+      second.done.completeError(const FormatException());
+      await t.pump();
+      expect(feed.chartWaiting, isFalse);
+      expect(states.last, isFalse);
+      feed.close();
     },
   );
 

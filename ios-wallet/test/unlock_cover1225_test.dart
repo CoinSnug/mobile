@@ -90,7 +90,7 @@ void main() {
         expect(unlock, findsNothing);
         expect(find.text('Delete wallet'), findsNothing);
         expect(find.text('Wallet options'), findsNothing);
-        for (final key in ['tuck', 'silk-wave', 'coin-drop']) {
+        for (final key in ['tuck', 'silk-wave', 'setup-orbit']) {
           expect(find.byKey(ValueKey(key), skipOffstage: false), findsNothing);
         }
         expect(dashboard, findsNothing);

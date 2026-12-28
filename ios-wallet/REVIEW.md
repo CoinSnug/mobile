@@ -1,8 +1,41 @@
-# CoinSnug for iPhone 12.8.10
+# CoinSnug for iPhone 12.8.27
 
-Version 1.0.82, build 85. This iOS review build extends 12.8.9 and uses the same encrypted wallet, bundle identifier, Bitcoin account and recovery phrase. The accounts use the first address of each path, with no BIP39 passphrase. The app does not search other accounts or paths.
+Version 1.0.99, build 102. This iOS review build extends 12.8.26 and uses the same encrypted wallet, bundle identifier, Bitcoin account and recovery phrase. The accounts use the first address of each path, with no BIP39 passphrase. The app does not search other accounts or paths.
 
-Use [the public build instructions](../BUILDING.md) for this checkout. Earlier checklists below describe historical test builds. The iPhone app now uses foreground history only. Any connected checkout tests require separate private test infrastructure.
+Follow the [public build instructions](../BUILDING.md) for this checkout. Use isolated devices and disposable wallets. Standard builds leave Buy disabled. Connected checkout requires a separate test environment. The iPhone app reads history in the foreground and has no background confirmation alerts.
+
+## Orbit on wallet setup for 12.8.27
+
+Use a separate empty test installation or simulator to view the Create and Restore screen. Keep any existing wallet installed. The update requires no wallet reset, transfer or recovery words.
+
+1. Open CoinSnug with no wallet on the test installation. After the public startup logo, the gold coin should pass behind the blue and white cards and return to the front. Its trail should fade as it settles. Both actions become tappable after 1.17 seconds. The sequence ends at 1.70 seconds.
+2. Switch away and back during the entrance. Orbit should replay once, with one coin and no duplicate trails. Tap Create wallet, then Back. Repeat with Restore wallet. Back should show the existing short transition with the cards already in place.
+3. Enable Reduce Motion. The illustration should be still and the actions should be available once the wallet check completes.
+4. With a saved wallet, opening or returning to CoinSnug should show Silk Wave and the original unlock control. The setup screen should stay hidden. The Receive animation and the dashboard entrance are unchanged.
+
+## Checks for the dashboard and wallet flows
+
+Use these checks for changes since the previous public snapshot. Earlier versioned checklists below document the behaviour at the time of each release. Where a workflow has changed, use the expectations here.
+
+| Area | What to verify |
+| --- | --- |
+| Setup and unlock | Check the Tidal crest on both blue cards, the light ribbon on the lock screen and the existing fingerprint control. Exercise backup, save and restore with disposable data. Gold Trail follows unlock. Ripple follows creation and restoration. |
+| Wallet | Check that the stack loader has space above the asset list during connection. The rows should move back when loading ends. Pull to refresh and check the small stack in the toolbar. |
+| Asset order | Compare full fiat values before rounding. Priced holdings sort highest first, followed by positive holdings without prices, then empty rows. Check the original order within ties. Hiding balances restores the original order and removes amounts from VoiceOver. |
+| Price line | Compare the seven-day change for a unit of the selected asset with hourly samples. Vary the holding and confirm the market trend stays the same. Try a token with a matching ticker on another network. Missing quotes should suppress the comparison. |
+| Selection and refresh | Tap BNB, ETH and BNB again while a chart is loading. Check that the logo, value, chart, selected row and Receive network agree even after reordering. A delayed reply must not replace a newer selection. Inspect the loading label and press feedback for clipping. |
+| Privacy cover | Switch apps during a refresh and after touching a row. The public cover should remain until a safe lock frame is ready in the foreground. A stale reply must never reveal a balance or reopen a previous tab. Repeat with Control Centre and a slow connection. |
+| Send and Receive | Check the illustrated backgrounds and QR readability. Use test fixtures for camera, network fee, preparation, checking, processing and completion. Check Stardust during preparation and Satin during checking. Cancel before any live payment. |
+| Settings and removal | Check the backup reminder and access to Privacy and support. On a disposable test wallet, inspect both deletion warnings. Leave the final confirmation blank and choose **Keep wallet**. Check large text, scrolling, keyboard access and Reduce Motion. |
+| Sandbox checkout | Start on Bitcoin, edit the amount and switch assets. Dismiss Safari without paying. Check that Wallet appears after any required unlock. Opening Buy again should show a new Bitcoin form. No prior review, automatic checkout or completed payment should appear. |
+
+Built-in hourly market prices use Coinbase with Kraken as a fallback. Historical currency conversion uses Kraken. Custom token history uses DefiLlama with a public network and asset identifier. Check redacted requests for unexpected wallet data. Hide balances, go offline or lock during a delayed price request. A late reply must not reveal a hidden chart or balance.
+
+## Ethereum Activity
+
+Use the fixtures in `test/eth_activity_test.dart`. An incoming pending transfer requires matching transaction evidence from a provider that exposes it. Check that the expected change leaves spendable funds untouched. Test an unrelated address, a self-transfer and contradictory block data.
+
+For a confirmed transfer, compare the hash, receipt, exact position within the block and confirmation count. Check that the receipt changes from **Expected change** to **Wallet change**. Test interrupted history pages and supplemental Routescan results, including repeated traces and internal operations. A provider can omit transactions. Activity alone must never release a local payment reservation.
 
 ## Activity and privacy checks for 12.8.10
 
@@ -82,24 +115,9 @@ Use the offline fixtures for settlement, conflicts and fee checks. Test UI and s
 4. Simulate missed acknowledgements for Bitcoin, including Max and confirmed input conflicts. Reopen Activity and inspect a same-input return. A saved return blocks a competing retry to the original recipient. Check stale input rejection, device approval, saving before broadcast and both confirmation outcomes.
 5. Run the iOS simulator and unsigned build checks on a Mac. Verify the local signing identity before installing on an empty test device. Confirm the connected MoonPay sandbox configuration still opens separately and that no Buy operation alters mainnet status.
 
-## Checks for 12.8.2
+## Checkout regression checks from 12.8 to 12.8.2
 
-1. Keep the deployed test Worker and its local settings. For the current browser, use the initial load test described under 12.8.7.
-2. Install version 1.0.74, build 77 with the private sandbox configuration. Use the empty test phone. Unlock online and open the hosted checkout. Check the sandbox account, amount, ETH and full disposable Sepolia address. Use email and a simulated card only.
-3. Try **Close** without paying. Verify there is no purchase receipt in CoinSnug. Repeat with a privacy interruption. Check the test dashboard before retrying. A navigation error must never ask for a wallet unlock. Recheck the regular Release build for the absence of the checkout channel.
-
-## Checks for 12.8.1
-
-1. Use a dedicated empty test iPhone and keep the same signing team and bundle identifier. Stop any old run and quit Xcode. Install the private test build and confirm installation. The standalone installer signs a Profile build and uses Apple Device Control directly. No Flutter run session or debugger attachment is required.
-2. Wait for installation, close Terminal, disconnect the cable and close the app completely. Open CoinSnug twice from the Home Screen. Verify the lock screen, normal unlock, the existing empty wallet and the Buy tab. Repeat after restarting the iPhone. A preview with no settings must keep checkout disabled.
-3. Check that the signed test build reports version 1.0.73 and can review an order offline without contacting MoonPay. Try the connected build only with the separate test service and an empty test phone. Do not distribute this instrumented build.
-4. Run the unsigned Profile and Release build checks with the private test tools. The opt-in Profile app must contain both sides of the sandbox channel and the Release app must omit them. On any install failure preserve the existing app and investigate the signing profile before retrying.
-
-## Checks for 12.8
-
-### Buy tab in the developer build
-
-Confirm the regular build has no Buy tab. Test the separate preview with no configuration, then try the connected sandbox on the dedicated test phone. Confirm amount, fiat, ETH and the unlocked wallet’s full ETH address on Sepolia. Check success, decline, interruption, backgrounding and dismissal. Check the actual order in the MoonPay test dashboard. No test order may affect the mainnet ledger, the Activity chart or transaction status. After inactivity the wallet may lock behind the independent hosted checkout.
+Confirm the ordinary build leaves Buy disabled. In a separate sandbox test, check that the disconnected preview cannot start checkout. Close the browser before payment, interrupt the session and try a failed initial load. Neither a return nor a browser error should create a payment receipt. Check that the test order cannot change the mainnet ledger, transaction status or Activity chart. Repeat after a cold start and after restarting the device.
 
 ## Checks for 12.7.11
 
@@ -273,12 +291,12 @@ After dependency setup, `dart tool/check_networks.dart` checks network identity 
 | XRP | `s1.ripple.com:51234` | Validated ledger, network ID, fee, sequence, flags, destination tag, account activation and current reserve |
 | USDT | `ethereum-rpc.publicnode.com` | Ethereum identity, decimals, token and ETH balances, nonce, recipient code, transfer simulation, gas price and gas estimate |
 
-SOL history uses the two Solana mainnet addresses described above. The other balance and payment endpoints are unchanged. These are test endpoints for this build. Confirm provider terms, limits, independent transaction verification and production infrastructure before distribution. RPC operators can see public account requests and IPs, transaction IDs, payment parameters used for estimates, and signed submissions. No server receives recovery words or private keys. Hiding balances pauses price requests and conceals figures on the dashboard. It does not stop account synchronisation. Lock or unlock offline to stop these foreground requests.
+SOL history uses the two Solana mainnet addresses described above. The other balance and payment endpoints are unchanged. These services access mainnet. Use synthetic or isolated fixtures for payment tests. Confirm provider terms, limits, independent transaction verification and production infrastructure before distribution. RPC operators can see public account requests and IPs, transaction IDs, payment parameters used for estimates, and signed submissions. No server receives recovery words or private keys. Hiding balances pauses price requests and conceals figures on the dashboard. It does not stop account synchronisation. Lock or unlock offline to stop these foreground requests.
 
 ### New iPhone checks
 
 1. Upgrade a dedicated, empty 12.7.11 wallet. Compare the receiving addresses for all six assets after multiple unlocks and after restoring the same disposable phrase. Compare each QR and clipboard value with the visible text. Test the network names with VoiceOver, large text and Reduce Motion.
-2. Select each row. Check that the requested balance, decimal precision and fiat value change together. Hide all balances. Toggle USD, AUD and EUR. Disable a single provider and verify its balance becomes unavailable while others update. Wallet balances are checked about every 30 seconds while connected. Only Bitcoin saves its display history across locks. Other networks store pending transaction IDs and the upper bounds for remaining balances until a final receipt.
+2. Select each row. Check that the requested balance, decimal precision and fiat value change together. Hide all balances. Toggle USD, AUD and EUR. Disable a single provider and verify its balance becomes unavailable while others update. Wallet balances are checked about every 30 seconds while connected. Check cached Bitcoin balances and the saved Activity rows separately. Pending transaction IDs and limits on available balances must survive a lock.
 3. Confirm each plain QR address scans on its network. Verify malformed data, payment URIs, invalid checksums, wrong-network addresses, mismatched issuers, self-payments, excessive decimals, inadequate funds, unsupported destination types and XRP tag overflow are rejected where applicable. Confirm tag 0 is distinct from no tag. ETH and BNB require manual network confirmation on review.
 4. Use the offline suites to test signer vectors, the store and authentication gates, lost replies and finality. On a dedicated phone cancel authentication and background during a review. A review expires after 45 seconds. Test storage failure, changed fee and sequence, and interrupted responses. The sender must match the locally derived address. One successful device approval permits one submission attempt.
 5. Check the encrypted archive on restart. A pending ID protects the wallet against deletion. Verify that the same transaction appears on the correct network in Activity and that status checks never rebroadcast.
@@ -308,7 +326,7 @@ The selected balance is primary. Only Bitcoin can switch between BTC and sats. T
 1. Upgrade a disposable 12.7.11 test installation with non-default display preferences. Confirm that the original Bitcoin unit, hidden balance choice, haptics, Reduce Motion and auto-lock interval survive the update. A wallet with no currency preference should use USD.
 2. Under **Settings → Assets and networks → Fiat currency**, select each of USD, AUD and EUR. Return to the dashboard, lock, unlock and restart. Verify the selected currency survives a restart. Change the Bitcoin unit and verify the currency preference stays the same. Test a failed preference write and a malformed stored value.
 3. Use the simulated rates in `test/fiat_test.dart` and the interface cases in `test/fiat_settings_test.dart`. Compare estimates for zero, fractional and large balances, then switch from BTC to sats. Confirm that the same quantity of Bitcoin produces the same estimate. Test compact screens, larger text and VoiceOver. Hide the balance and check that the estimate is absent from the screen and accessibility tree.
-4. Inspect redacted network records. Each built-in price refresh should make one unauthenticated request to `https://api.coinbase.com/v2/exchange-rates?currency=BTC` for all three rates. Confirm there is no wallet identifier, address, balance, transaction, recovery data or selected currency in the request. Verify that the request follows authentication, local checks and permission to connect from the Apple version check.
+4. Inspect redacted network records. Each BTC exchange-rate refresh should make one unauthenticated request to `https://api.coinbase.com/v2/exchange-rates?currency=BTC` for all three rates. Confirm there is no wallet identifier, address, balance, transaction, recovery data or selected currency in the request. Verify that the request follows authentication, local checks and permission to connect from the Apple version check.
 5. Keep the dashboard visible with the balance shown and check the 60-second refresh interval. Hide the balance, open Settings, lock or background the app during a delayed reply. Check that no new price request starts while neither the dashboard nor Activity is eligible. Repeat with offline unlock and a failed or blocking Apple check. A delayed reply must never reveal an amount in a hidden or locked session.
 6. Simulate a timeout, malformed response and stale price. During a failed refresh the previous quote may remain for up to 90 seconds after receipt, less any HTTP cache age. Check that an unavailable price or stale wallet snapshot shows no numeric estimate. Confirm that a rate failure leaves the Bitcoin balance, transaction list and connection status unchanged. Restore a valid response and verify that the estimate returns.
 7. Pull down on the dashboard to refresh. A manual price refresh can run before the next automatic check. Repeated pulls within ten seconds of a request should not start another price request. Verify that switching currencies recalculates the estimate locally from the same rates.
@@ -323,30 +341,30 @@ The selected balance is primary. Only Bitcoin can switch between BTC and sats. T
 
 ## Dashboard transition checks
 
-1. Unlock a disposable wallet online and offline. Complete setup and restoration separately using test data. Each successful entry should play Gold Thread once over 850 ms. Check that the centred logo reaches the header cleanly and the gold thread joins the dashboard wave.
-2. Open Send and tap Back. Repeat with a back swipe, then check both ways of leaving Receive. Each completed return should use the original fade with no centred logo or gold thread. Cancel a swipe halfway through and confirm the current screen stays open.
-3. Use the simulated payment fixtures to check an acknowledged payment. Only **Payment sent** should animate. The ribbon, header, controls and navigation should stay in place from the first frame. Return from Activity and Settings separately, then refresh the balance. None of these three actions should replay Gold Thread.
-4. Cancel authentication. No dashboard content or Gold Thread should appear. Interrupt the animation by backgrounding the app and verify that the privacy cover replaces the dashboard. Reopen, unlock and check that the animation starts once.
-5. Check compact and large phones, enlarged text and a hidden balance. Enable device and in-app Reduce Motion separately. In both cases, confirm there is no logo travel or moving thread.
+1. Unlock a disposable wallet online and offline. Complete setup and restoration separately using test data. Expect Gold Trail after unlock and Ripple after creation or restoration. Each entrance should play once over 850 ms.
+2. Open Send and tap Back. Repeat with a back swipe, then check both ways of leaving Receive. Each completed return should use the original fade without replaying the dashboard entrance. Cancel a swipe halfway through and confirm the current screen stays open.
+3. Use the simulated payment fixtures to check an acknowledged payment. Only **Payment sent** should animate. The ribbon, header, controls and navigation should stay in place from the first frame. Return from Activity and Settings separately, then refresh the balance. None of these three actions should replay the dashboard entrance.
+4. Cancel authentication. The dashboard should stay hidden. Interrupt the animation by backgrounding the app and verify that the privacy cover replaces the dashboard. Reopen, unlock and check that the animation starts once.
+5. Check compact and large phones, enlarged text and a hidden balance. Enable device and in-app Reduce Motion separately. In both cases, confirm the dashboard appears without animation.
 
 ## Entry and lock screen checks
 
 Run the tests in [the build instructions](../BUILDING.md), then use a dedicated review iPhone. Compare both normal and enlarged text. Check device Reduce Motion and the app setting separately. Repeat after interrupting each motion.
 
-1. Start with no stored wallet. Confirm Coin Drop settles on **Set up your wallet**. Check that Create wallet and Restore wallet enter the correct setup instructions. Return from each setup screen without completing setup.
+1. Start with no stored wallet. Confirm Orbit settles on **Set up your wallet**. Check that Create wallet and Restore wallet enter the correct setup instructions. Return from each setup screen without completing setup.
 2. With a stored test wallet, start the app. Check that the launch logo fades as the blue ribbon sweeps across the two cards. Silk Wave should reach **Wallet locked** in 1.70 seconds. Tap both the fingerprint and the centred **Unlock wallet** label in separate attempts.
-3. Leave the dashboard and return from the app switcher. Confirm the same full Silk Wave entrance and that no balance or wallet activity appears. Repeat after interrupting the animation. With no wallet, check for the full Coin Drop sequence instead.
+3. Leave the dashboard and return from the app switcher. Confirm the same full Silk Wave entrance and that no balance or wallet activity appears. Repeat after interrupting the animation. With no wallet, check for the full Orbit sequence instead.
 4. Lock from the dashboard and from Settings. Confirm that Tuck lasts 0.90 seconds, the previous page disappears immediately and **Wallet locked** remains in place. Repeat with the idle timeout. Background the phone midway through Tuck and confirm that resuming plays Silk Wave once. Cancel authentication and check that retry is available without another launch animation. Check **Wallet options** at default and enlarged text sizes on a compact phone.
 5. Confirm that Wallet options keeps deletion behind its existing checks. Verify that the shield opens Privacy and support, the version is visible there, and Unlock offline works from either entry point. Check the Wallet options page closes when the device backgrounds.
 6. Simulate a delayed or failed storage check. The app must not present a wallet-creation choice until it has verified that no wallet exists. The motion starts only when the check and initial artwork handoff are ready.
 
-The Flutter entry screens use separate decorative layers and real text and buttons. They do not play video or capture a wallet screen. The launch storyboard and bundle identifier are unchanged. The dependency lockfile is unchanged from 12.7.2. The Runner target includes ActivityHistory.swift for foreground reads. Info.plist has no background task or fetch declaration.
+The Flutter entry screens use separate decorative layers and real text and buttons. They do not play video or capture a wallet screen. The launch storyboard and bundle identifier are unchanged. The Runner target includes ActivityHistory.swift for foreground reads. Info.plist has no background task or fetch declaration.
 
 ## Wallet behaviour
 
 Once authentication and local wallet checks succeed, normal unlock, creation and restoration automatically start an App Store version check. Apple receives the public app identifier and IP address. If the version check permits a connection, Blockstream and mempool.space receive the public Bitcoin address and IP address to refresh the balance and history. No additional prompt appears. The app does not sign or broadcast a payment on unlock. Every send still requires review and device approval.
 
-The visible dashboard automatically refreshes BTC exchange rates from Coinbase every 60 seconds while online with the balance shown. Coinbase can see the connection IP address and the request for BTC rates. The app sends no wallet data or selected currency to Coinbase. CoinSnug calculates the estimate locally from the displayed balance, including pending sends. It hides stale estimates and does not show a price offline.
+The visible dashboard automatically refreshes BTC exchange rates from Coinbase every 60 seconds while online with the balance shown. Coinbase can see the connection IP address and the request for BTC rates. The BTC exchange-rate request omits wallet data and the selected currency. CoinSnug calculates the estimate locally from the displayed balance, including pending sends. It hides stale estimates and does not show a price offline.
 
 For an offline session, choose the shield on the lock screen and tap **Unlock offline**. This skips the automatic requests and keeps sending disabled for this unlock. Locking clears the session. A normal unlock checks again. The receiving address, written-backup check, settings and saved Bitcoin history remain available locally. A failed version check keeps the wallet offline with **Check again** available. The online session is capped at 15 minutes even during continuous interaction. Opening a website or email is a separate user action.
 
@@ -377,7 +395,7 @@ This version checks the configured public App Store listing for `com.coinsnug.wa
 
 ### Local review only
 
-The private review build sets `--dart-define=COINSNUG_LOCAL_REVIEW=true`. For an equivalent manual review run from this iOS project on a connected empty test device, use `flutter run --release --dart-define=COINSNUG_LOCAL_REVIEW=true -d DEVICE_ID` with the correct test device ID. Only this configuration automatically redeems the native one-use grant issued for a successful zero-result lookup before any valid listing was seen. It does not waive the Apple check, accept timeouts or override a required update. Check both configurations with `flutter test test/connection_test.dart` and `flutter test --dart-define=COINSNUG_LOCAL_REVIEW=true test/connection_test.dart`. For distribution, build from a clean checkout with the define unset. Never archive or distribute the local review build.
+The local review tests also exercise `--dart-define=COINSNUG_LOCAL_REVIEW=true`. Only this configuration automatically redeems the native one-use grant issued for a successful zero-result lookup before any valid listing was seen. It does not waive the Apple check, accept timeouts or override a required update. Check both configurations with `flutter test test/connection_test.dart` and `flutter test --dart-define=COINSNUG_LOCAL_REVIEW=true test/connection_test.dart`. For distribution, build from a clean checkout with the define unset. Never archive or distribute the local review build.
 
 ## Required verification
 

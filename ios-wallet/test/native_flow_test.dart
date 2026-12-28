@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/finish.dart' show SnugLoader, SendMotion;
 import 'dart:async';
 
 import 'package:coinsnug_btc/assets.dart';
@@ -838,8 +839,20 @@ void main() {
       expect(find.text('1.999979'), findsOneWidget);
       f.waitingFor = NativeFee.priority;
       f.slowQuote = Completer<NativeQuote>();
-      await f.tap(t, find.text('Priority'));
-      await f.tap(t, find.byType(BackButton));
+      // An intentionally held quote keeps animating until the next action.
+      await t.ensureVisible(find.text('Priority'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Priority'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 420));
+      expect(
+        t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+        SendMotion.fee,
+      );
+      await t.ensureVisible(find.byType(BackButton));
+      await t.pump();
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
       await f.select(t, Asset.sol);
       await f.tap(t, find.text('Send'));
       f.slowQuote!.complete(f._quote(Asset.eth, NativeFee.priority));
@@ -867,8 +880,20 @@ void main() {
       await f.tap(t, find.text('Max'));
       f.waitingFor = NativeFee.boosted;
       f.slowQuote = Completer<NativeQuote>();
-      await f.tap(t, find.byKey(const ValueKey('fee-boosted')));
-      await f.tap(t, find.byKey(const ValueKey('fee-priority')));
+      // An intentionally held quote keeps animating until the next action.
+      await t.ensureVisible(find.byKey(const ValueKey('fee-boosted')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('fee-boosted')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 420));
+      expect(
+        t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+        SendMotion.fee,
+      );
+      await t.ensureVisible(find.byKey(const ValueKey('fee-priority')));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('fee-priority')));
+      await t.pumpAndSettle();
       f.slowQuote!.complete(f._quote(Asset.eth, NativeFee.boosted));
       await t.pumpAndSettle();
       final fee = f._quote(Asset.eth, NativeFee.priority).fee;

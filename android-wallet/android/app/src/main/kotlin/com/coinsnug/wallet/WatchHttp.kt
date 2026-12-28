@@ -32,6 +32,7 @@ internal interface ChainClient {
     fun transactions(ids: List<String>, alternate: Boolean): JSONArray
     fun checkActive() {}
     fun remainingMillis(): Long = 34000
+    fun bounded(millis: Long): ChainClient = this
 }
 
 /** Separate from page tasks. Only independent lookups run here, never
@@ -61,13 +62,14 @@ internal fun <T, R> List<T>.parallelRead(client: ChainClient, read: (T) -> R): L
     }
 }
 
-internal fun publicHistory(network: String, address: String, cursor: String?, active: () -> Boolean): ChainPage {
+internal fun publicHistory(network: String, address: String, cursor: String?, active: () -> Boolean,
+                           foreground: Boolean = false): ChainPage {
     require(WatchAccounts.valid(network, address))
     require(cursor == null || cursor.toByteArray().size in 1..8192)
     val client = WatchHttp(network, active)
     client.checkActive()
     val page = when (network) {
-        "ETH", "BNB" -> WatchEvm(client, network, address).read(cursor)
+        "ETH", "BNB" -> WatchEvm(client, network, address, foreground).read(cursor)
         "SOL", "XRP" -> WatchLedger(client, network, address).read(cursor)
         else -> error("Unknown network")
     }
@@ -120,12 +122,19 @@ private class Limited(val delay: Int) : IOException()
 /** No caller-selected endpoint, redirect, cookie jar, wallet state or signing
  * action is accepted. Each read is bound to an authenticated wallet or to a
  * separate, explicitly enabled job containing public identifiers only. */
-private class WatchHttp(private val network: String, private val active: () -> Boolean) : ChainClient {
+private class WatchHttp(
+    private val network: String,
+    private val active: () -> Boolean,
+    private val deadline: Long = clock() + 34000
+) : ChainClient {
     companion object {
         private const val LIMIT = 4 * 1024 * 1024
         private val quota = WatchQuota()
     }
-    private val deadline = clock() + 34000
+    // Supplemental history reads share the active visit and provider quota.
+    // Give them a smaller deadline to leave time for canonical receipt checks.
+    override fun bounded(millis: Long): ChainClient =
+        WatchHttp(network, active, minOf(deadline, clock() + millis))
 
     override fun checkActive() {
         if (Thread.currentThread().isInterrupted || !active()) throw CancellationException()

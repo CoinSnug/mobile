@@ -1,8 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-
 import 'package:coinsnug_btc/wallet_material.dart';
-
 import 'bitcoin_results.dart' show bitcoinText;
 import 'finish.dart';
 import 'motion.dart' show Pace;
@@ -38,7 +36,7 @@ class NetworkFeeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = loading
-        ? const SnugLoader(size: 17, label: 'Checking network fee')
+        ? const SnugLoader.send(SendMotion.fee)
         : QuotedValue(
             cost != null
                 ? bitcoinText(cost!)
@@ -206,7 +204,8 @@ class _FeePickerState extends State<FeePicker>
     return [
       if (widget.isMax && costs.isNotEmpty) 'Fees shown for Max.',
       if (widget.adjusted) 'CoinSnug sets matching estimates 1 sat/vB apart.',
-      if (costs.toSet().length < costs.length) 'Different targets can give the same total fee when there’s no change to return.',
+      if (costs.toSet().length < costs.length)
+        'Different targets can give the same total fee when there’s no change to return.',
       'Confirmation times can vary.',
     ].join(' ');
   }

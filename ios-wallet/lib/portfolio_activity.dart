@@ -13,7 +13,8 @@ import 'bitcoin_recovery.dart';
 import 'fiat.dart';
 import 'finish.dart';
 import 'native_session.dart';
-import 'native_rpc.dart' show NativeRpc, TokenHistory;
+import 'native_rpc.dart'
+    show NativeRpc, TokenHistory, EtherActivity, EtherReading;
 import 'portfolio.dart';
 import 'portfolio_graph.dart';
 import 'portfolio_prices.dart';
@@ -23,6 +24,7 @@ import 'token_prices.dart';
 
 part 'activity_feed.dart';
 part 'activity_sheet.dart';
+part 'activity_ether.dart';
 part 'activity_recovery.dart';
 
 class PortfolioActivity extends StatefulWidget {
@@ -195,7 +197,10 @@ class PortfolioActivityState extends State<PortfolioActivity>
   final _checking = <String>{};
   final _checks = <String, ({NativeStatus? status, String time})>{};
   bool bitcoinTools = false, manual = false;
-  Timer? timer;
+  Timer? timer, _etherTimer;
+  final _ether = <String, ({EtherReading value, DateTime at})>{};
+  int _etherPass = 0, _etherRotation = 0;
+  bool _etherBusy = false;
   ClosingPrices? prices;
   MarketHistory? reading;
   bool get online => !widget.bitcoin.offline;
@@ -274,6 +279,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
     super.didUpdateWidget(old);
     if (old.session != widget.session ||
         old.bitcoin.offline != widget.bitcoin.offline) {
+      _endEther();
       _listenTokens(old.session, false);
       _listenTokens(widget.session, true);
       timer?.cancel();
@@ -325,6 +331,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
         }),
       );
     }
+    _startEther();
     unawaited(_reload());
     timer?.cancel();
     timer = Timer.periodic(const Duration(seconds: 60), (_) {
@@ -335,6 +342,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
 
   @override
   void dispose() {
+    _endEther();
     _listenTokens(widget.session, false);
     timer?.cancel();
     reading?.close();
@@ -606,7 +614,9 @@ class PortfolioActivityState extends State<PortfolioActivity>
       ? widget.bitcoin.stale || !online
       : logs[a.feeAsset]!.unavailable;
 
-  int _depth(Movement m) => m.token != null
+  int _depth(Movement m) => _liveEther(m) != null
+      ? m.depth(_liveEther(m)!.tip)
+      : m.token != null
       ? m.depth(widget.session.tokenLog.tip(m.token!))
       : _stale(m.asset)
       ? 0
@@ -617,6 +627,8 @@ class PortfolioActivityState extends State<PortfolioActivity>
         );
 
   NativeStatus? _status(Movement m, NativeReservation? record) {
+    final ethereum = _etherStatus(m, record);
+    if (ethereum != null) return ethereum;
     if (m.saved) return null;
     if (m.missing) return NativeStatus.unknown;
     if (record != null) {
@@ -633,6 +645,19 @@ class PortfolioActivityState extends State<PortfolioActivity>
   // activity feed, empty journal, or missing row cannot prove an outcome.
   NativeStatus? _observed(Movement before, DateTime? previousBTC) {
     final record = _record(before);
+    if (_etherTransfer(before, record)) {
+      final indexed = logs[Asset.eth]!.rows[before.key];
+      final row =
+          indexed != null &&
+              !_stale(Asset.eth) &&
+              indexed.depth(logs[Asset.eth]!.tip) > 0
+          ? indexed
+          : _ether[before.id]?.value.movement ?? indexed;
+      if (row != null) {
+        final result = _etherStatus(row, record);
+        if (result != null) return result;
+      }
+    }
     if (record != null) {
       if (widget.session.statusUnavailable(record.asset, record.id))
         return null;
@@ -668,13 +693,15 @@ class PortfolioActivityState extends State<PortfolioActivity>
     });
     NativeStatus? result;
     try {
+      final ether = _etherTransfer(m, record);
+      final live = ether ? _pollEther(only: m, force: true) : null;
       if (record != null && _held(record)) {
         result = await session.checkStatus(record.asset, id: record.id);
         if (mounted &&
             online &&
             session == widget.session &&
             (result == NativeStatus.success || result == NativeStatus.failed)) {
-          unawaited(_read(logs[m.asset.feeAsset]!));
+          unawaited(_read(logs[m.asset.feeAsset]!, refreshHead: ether));
           if (record.token != null)
             _readTokens(refresh: true, only: record.token!.id);
         }
@@ -687,11 +714,21 @@ class PortfolioActivityState extends State<PortfolioActivity>
           if (m.token != null) {
             _readTokens(refresh: true, only: m.token!.id);
           } else {
-            await _read(logs[m.asset.feeAsset]!);
+            await _read(logs[m.asset.feeAsset]!, refreshHead: ether);
           }
         }
         if (mounted && online && session == widget.session) {
           result = _observed(m, oldBTC);
+        }
+      }
+      if (live != null) {
+        await live;
+        if (mounted && online && session == widget.session) {
+          final refreshed = _observed(m, oldBTC);
+          if (refreshed == NativeStatus.success ||
+              refreshed == NativeStatus.failed ||
+              refreshed == NativeStatus.pending && record == null)
+            result = refreshed;
         }
       }
     } catch (_) {
@@ -756,6 +793,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
       _syncTokenPrices(refresh: pull);
       await Future.wait([
         if (pull) widget.refresh(),
+        if (pull) _pollEther(force: true),
         if (pull || _retryPrices) _prices(),
         for (final log in logs.values) _refreshLog(log, pull: pull),
       ]);
@@ -1089,12 +1127,13 @@ class PortfolioActivityState extends State<PortfolioActivity>
         ],
       );
     }
-    final all = ledgerRows(
+    final ledger = ledgerRows(
       widget.bitcoin.history,
       logs.values,
       online ? widget.session : null,
       approved: widget.bitcoin.approved,
     );
+    final all = _withEther(ledger);
     final selected = _expanded;
     final receipt = selected == null
         ? null
@@ -1114,7 +1153,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
       controller: _portal,
       overlayChildBuilder: (context) =>
           !_presented ? const SizedBox.shrink() : _panel(context, receipt, gas),
-      child: ExcludeFocus(excluding: _presented, child: _timeline(all)),
+      child: ExcludeFocus(excluding: _presented, child: _timeline(all, ledger)),
     );
   }
 }

@@ -132,6 +132,7 @@ class _Delayed implements TokenPriceSource {
   final done = Completer<void>();
   late void Function(TokenQuote) send;
   bool closed = false;
+  bool failClose = false;
   @override
   Future<void> read(
     List<WatchedToken> tokens,
@@ -142,10 +143,33 @@ class _Delayed implements TokenPriceSource {
   }
 
   @override
-  void close() => closed = true;
+  void close() {
+    closed = true;
+    if (failClose) throw StateError('Already disconnected');
+  }
 }
 
 void main() {
+  testWidgets('A token price close error cannot interrupt wallet teardown', (
+    t,
+  ) async {
+    final q = await _usdQuote(1);
+    final source = _Delayed()..failClose = true;
+    var changes = 0;
+    final feed = TokenPriceFeed(() => source, () => changes++);
+    feed.track([_eth]);
+    source.send(q);
+    expect(feed.quote(_eth), same(q));
+    feed.close();
+    source.send(q);
+    source.done.complete();
+    await t.pump(const Duration(minutes: 2));
+    expect(source.closed, isTrue);
+    expect(feed.loading, isFalse);
+    expect(feed.quote(_eth), isNull);
+    expect(changes, 1);
+  });
+
   test(
     'Public requests use the exact chain and token identifier, never the local label',
     () async {

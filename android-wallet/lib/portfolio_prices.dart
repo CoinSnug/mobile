@@ -413,6 +413,13 @@ final class ChartMemory {
     _ranges.clear();
   }
 
+  ChartPlot? previous({
+    required int today,
+    required FiatCurrency currency,
+    required String identity,
+    required int days,
+  }) => _key == (today, currency, identity) ? _ranges[days] : null;
+
   ChartPlot display(
     ChartPlot fresh, {
     required int today,
