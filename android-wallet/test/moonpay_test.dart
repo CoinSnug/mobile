@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:coinsnug_btc/assets.dart';
 import 'package:coinsnug_btc/buy_sandbox.dart';
+import 'package:coinsnug_btc/buy_tidal.dart';
 import 'package:coinsnug_btc/fiat.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/main.dart';
@@ -67,6 +68,9 @@ final _sampleUrls = {
         '&signature=${entry.value}',
 };
 
+String get fixtureBitcoinUrl => _sampleUrls[Asset.btc]!;
+SandboxConfig get fixtureSandboxConfig => _config;
+
 class _Checkout extends SandboxCheckout {
   _Checkout() : super(_config);
   final reply = Completer<String>();
@@ -107,6 +111,7 @@ class _BrowserCheckout extends SandboxCheckout {
 Future<void> _show(
   WidgetTester t, {
   SandboxCheckout? checkout,
+  ValueChanged<String?>? onCheckoutReturn,
   bool online = true,
   bool Function()? active,
   String? Function(Asset) addressFor = _receive,
@@ -121,8 +126,9 @@ Future<void> _show(
     MaterialApp(
       theme: Snug.theme(),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(scale)),
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
       ),
       home: Scaffold(
@@ -132,7 +138,8 @@ Future<void> _show(
             initialCurrency: FiatCurrency.aud,
             online: online,
             active: active ?? () => true,
-            checkout: checkout,
+            checkoutFactory: checkout == null ? null : () => checkout,
+            onCheckoutReturn: onCheckoutReturn ?? (_) {},
             addressFor: addressFor,
           ),
         ),
@@ -196,7 +203,10 @@ class _Balances implements NativeService {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-Future<void> openFixtureWallet(WidgetTester t) async {
+Future<void> openFixtureWallet(
+  WidgetTester t, {
+  SandboxCheckout Function()? checkoutFactory,
+}) async {
   final bus = t.binding.defaultBinaryMessenger;
   bus.setMockMethodCallHandler(
     const MethodChannel('com.coinsnug.bitcoin/local'),
@@ -221,13 +231,35 @@ Future<void> openFixtureWallet(WidgetTester t) async {
   );
   bus.setMockMethodCallHandler(
     const MethodChannel('com.coinsnug.bitcoin/observations'),
-    (c) async => c.method == 'watchAccounts',
+    (call) async {
+      if (call.method == 'watchAccounts') {
+        expectSync(call.arguments, {
+          for (final a in [Asset.eth, Asset.sol, Asset.bnb, Asset.xrp])
+            a.symbol: sender[a]!,
+        });
+        return true;
+      }
+      if (call.method == 'pollAccounts') {
+        expectSync(call.arguments, isNull);
+        return true;
+      }
+      // Keep alerts off. A tip can be shared during foreground refresh.
+      return false;
+    },
   );
   await t.pumpWidget(
-    BitcoinApp(connect: Offline.new, nativeConnect: _Balances.new),
+    BitcoinApp(
+      connect: Offline.new,
+      nativeConnect: _Balances.new,
+      checkoutFactory: checkoutFactory,
+    ),
   );
   await t.pumpAndSettle();
   expect(find.text('Buy'), findsNothing);
+  await unlockFixtureWallet(t);
+}
+
+Future<void> unlockFixtureWallet(WidgetTester t) async {
   await t.tap(find.text('Unlock wallet'));
   for (var i = 0; i < 200 && find.text('Receive').evaluate().isEmpty; i++) {
     await t.runAsync(
@@ -438,9 +470,7 @@ void main() {
       throwsA(SandboxFailure.response),
     );
   });
-  testWidgets('Provider sign-in URLs cannot launch the browser directly', (
-    t,
-  ) async {
+  testWidgets('Provider sign-in URLs cannot launch the browser directly', (t) async {
     const channel = MethodChannel('com.coinsnug.bitcoin/moonpay-sandbox');
     final launches = <MethodCall>[];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
@@ -502,7 +532,13 @@ void main() {
         if (reply is PlatformException) throw reply;
         return reply;
       });
-      await _show(t, checkout: _BrowserCheckout());
+      final returns = <String?>[];
+      await _show(
+        t,
+        checkout: _BrowserCheckout(),
+        onCheckoutReturn: returns.add,
+      );
+      await _pickAsset(t, Asset.eth);
       await _tap(t, 'Review purchase');
       for (final reply in replies) {
         result = reply;
@@ -511,6 +547,7 @@ void main() {
           find.textContaining(sandboxBuyEnabled ? 'MP07' : 'didn’t match'),
           findsOneWidget,
         );
+        expect(returns, isEmpty);
         expect(find.textContaining('Checkout closed.'), findsNothing);
         expect(find.text('Payment sent'), findsNothing);
         expect(
@@ -522,7 +559,16 @@ void main() {
       if (sandboxBuyEnabled) {
         result = 'closed';
         await _tap(t, 'Continue to MoonPay');
-        expect(find.textContaining('Checkout closed.'), findsOneWidget);
+        expect(returns, [null]);
+        expect(find.textContaining('Checkout closed.'), findsNothing);
+        expect(
+          find.text('Continue to MoonPay', skipOffstage: false),
+          findsNothing,
+        );
+        expect(
+          find.text(_address, findRichText: true, skipOffstage: false),
+          findsNothing,
+        );
         expect(find.textContaining('MP07'), findsNothing);
         expect(find.text('Payment sent'), findsNothing);
         expect(calls, hasLength(replies.length + 1));
@@ -590,7 +636,9 @@ void main() {
     'Browser presentation errors do not recommend another wallet unlock',
     (t) async {
       final gateway = _Checkout()..reply.complete(_url);
-      await _show(t, checkout: gateway);
+      final returns = <String?>[];
+      await _show(t, checkout: gateway, onCheckoutReturn: returns.add);
+      await _pickAsset(t, Asset.eth);
       await _tap(t, 'Review purchase');
       for (final entry in {
         SandboxFailure.pageLoad: 'MP05',
@@ -600,9 +648,20 @@ void main() {
         SandboxFailure.presentation: 'MP07',
       }.entries) {
         gateway.failure = entry.key;
+        returns.clear();
         await _tap(t, 'Continue to MoonPay');
         await t.pumpAndSettle();
-        expect(find.textContaining(entry.value), findsOneWidget);
+        if (entry.key == SandboxFailure.pageLoad ||
+            entry.key == SandboxFailure.interrupted) {
+          expect(returns.single, contains(entry.value));
+          expect(returns.single, isNot(contains('unlock online')));
+          expect(returns.single, isNot(contains('https:')));
+          expect(find.text('Continue to MoonPay'), findsNothing);
+          await _tap(t, 'Review purchase');
+        } else {
+          expect(returns, isEmpty);
+          expect(find.textContaining(entry.value), findsOneWidget);
+        }
         expect(find.textContaining('unlock online'), findsNothing);
         expect(find.textContaining('https:'), findsNothing);
         expect(find.textContaining('Checkout closed.'), findsNothing);
@@ -612,7 +671,71 @@ void main() {
       await t.pumpAndSettle();
       expect(find.textContaining('MP01'), findsOneWidget);
       expect(find.textContaining('unlock online'), findsOneWidget);
+      expect(returns, isEmpty);
       expect(gateway.requests, 6);
+    },
+  );
+
+  testWidgets(
+    'Bitcoin is preselected and checkout uses the reviewed testnet address',
+    (t) async {
+      final checkout = _Checkout()..reply.complete(_sampleUrls[Asset.btc]!);
+      await _show(t, checkout: checkout);
+      final art = find.byType(TidalBuyWave);
+      expect(find.text('Bitcoin'), findsOneWidget);
+      expect(find.text('Ethereum'), findsNothing);
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
+      expect(t.widget<TidalBuyWave>(art).review, isFalse);
+      expect(find.text(samples.a), findsNothing);
+      await _tap(t, 'Review purchase');
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
+      expect(t.widget<TidalBuyWave>(art).review, isTrue);
+      expect(find.text('Bitcoin Testnet3'), findsOneWidget);
+      expect(find.text(samples.a, findRichText: true), findsOneWidget);
+      expect(find.text(_testnet, findRichText: true), findsOneWidget);
+      expect(checkout.requests, 0);
+      await _tap(t, 'Continue to MoonPay');
+      expect(checkout.requests, 1);
+      expect(jsonDecode(checkout.requestedOrder!.request), {
+        'asset': 'btc',
+        'fiat': 'aud',
+        'amount': 100,
+        'walletAddress': _testnet,
+      });
+      expect(checkout.presented, 1);
+      expect(checkout.presentedUrl, _sampleUrls[Asset.btc]);
+    },
+  );
+
+  testWidgets(
+    'Changing crypto updates the Tidal coin and preserves manual choices on edit and cancel',
+    (t) async {
+      final checkout = _Checkout();
+      await _show(t, checkout: checkout, width: 320, scale: 2);
+      final art = find.byType(TidalBuyWave);
+      await _tap(t, 'Max');
+      await _tap(t, 'Review purchase');
+      await _pickAsset(t, Asset.eth);
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
+      expect(find.text(_testnet), findsNothing);
+      await _tap(t, 'Review purchase');
+      await _tap(t, 'Ethereum');
+      expect(art, findsNothing);
+      await t.tap(find.byTooltip('Close asset list'));
+      await t.pumpAndSettle();
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
+      expect(t.widget<TidalBuyWave>(art).review, isTrue);
+      expect(find.text(r'A$10,000 AUD'), findsOneWidget);
+      expect(find.text(_address, findRichText: true), findsOneWidget);
+      await _tap(t, 'Edit');
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
+      expect(t.widget<TidalBuyWave>(art).review, isFalse);
+      expect(checkout.requests, 0);
+      await t.pumpWidget(const SizedBox.shrink());
+      expect(checkout.disposed, isTrue);
+      await _show(t);
+      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
+      expect(t.takeException(), isNull);
     },
   );
 
@@ -634,7 +757,7 @@ void main() {
         t.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
       );
-      await _tap(t, 'Edit amount');
+      await _tap(t, 'Edit');
       expect(find.text('Buy crypto'), findsOneWidget);
       expect(find.text('EUR'), findsOneWidget);
       await _tap(t, 'Review purchase');
@@ -668,7 +791,7 @@ void main() {
       await _enterAmount(t, '10000');
       await _tap(t, 'Review purchase');
       expect(find.text('${currency.symbol}10,000 $current'), findsOneWidget);
-      await _tap(t, 'Edit amount');
+      await _tap(t, 'Edit');
     }
     expect(gateway.requests, 0);
   });
@@ -684,7 +807,7 @@ void main() {
         await _tap(t, 'Review purchase');
         final amount = preset == 'Max' ? '10,000' : preset;
         expect(find.text('€$amount EUR'), findsOneWidget);
-        await _tap(t, 'Edit amount');
+        await _tap(t, 'Edit');
         expect(find.text('EUR'), findsOneWidget);
       }
       expect(gateway.requests, 0);
@@ -695,7 +818,9 @@ void main() {
     t,
   ) async {
     final gateway = _Checkout()..reply.complete(_maxUrl);
-    await _show(t, checkout: gateway);
+    final returns = <String?>[];
+    await _show(t, checkout: gateway, onCheckoutReturn: returns.add);
+    await _pickAsset(t, Asset.eth);
     await _enterAmount(t, '10000');
     await _tap(t, 'Review purchase');
     expect(find.text(r'A$10,000 AUD'), findsOneWidget);
@@ -712,7 +837,13 @@ void main() {
     expect(gateway.presented, 1);
     expect(gateway.presentedOrder!.request, gateway.requestedOrder!.request);
     expect(gateway.presentedUrl, _maxUrl);
-    expect(find.textContaining('Checkout closed.'), findsOneWidget);
+    expect(returns, [null]);
+    expect(find.textContaining('Checkout closed.'), findsNothing);
+    expect(find.text('Continue to MoonPay', skipOffstage: false), findsNothing);
+    expect(
+      find.text(_address, findRichText: true, skipOffstage: false),
+      findsNothing,
+    );
     expect(find.textContaining('https:'), findsNothing);
   });
 
@@ -721,6 +852,7 @@ void main() {
   ) async {
     final gateway = _Checkout()..reply.complete(_url);
     await _show(t, checkout: gateway);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Max');
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay');
@@ -756,7 +888,7 @@ void main() {
           reason: asset.symbol,
         );
         expect(find.text(usdtContract), findsNothing);
-        await _tap(t, 'Edit amount');
+        await _tap(t, 'Edit');
         expect(t.takeException(), isNull);
       }
       expect(gateway.requests, 0);
@@ -787,6 +919,7 @@ void main() {
     final gateway = _Checkout()..reply.complete(_url);
     String? current = _address;
     await _show(t, checkout: gateway, addressFor: (_) => current);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     expect(find.text(_address, findRichText: true), findsOneWidget);
     current = recipient[Asset.eth];
@@ -801,6 +934,7 @@ void main() {
     final gateway = _Checkout();
     String? current = _address;
     await _show(t, checkout: gateway, addressFor: (_) => current);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay', settle: false);
     expect(gateway.requestedOrder!.address, _address);
@@ -817,6 +951,7 @@ void main() {
     for (final asset in [Asset.btc, Asset.sol, Asset.xrp]) {
       final gateway = _Checkout()..reply.complete(_sampleUrls[asset]!);
       await _show(t, checkout: gateway);
+      if (asset == Asset.btc) await _pickAsset(t, Asset.eth);
       await _pickAsset(t, asset);
       await _tap(t, 'Review purchase');
       expect(gateway.requests, 0);
@@ -850,7 +985,9 @@ void main() {
     t,
   ) async {
     final gateway = _Checkout();
-    await _show(t, checkout: gateway);
+    final returns = <String?>[];
+    await _show(t, checkout: gateway, onCheckoutReturn: returns.add);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     expect(gateway.requests, 0);
     final open = t.widget<FilledButton>(find.byType(FilledButton)).onPressed!;
@@ -861,13 +998,20 @@ void main() {
     gateway.reply.complete(_url);
     await t.pumpAndSettle();
     expect(gateway.presented, 1);
-    expect(find.textContaining('Checkout closed.'), findsOneWidget);
+    expect(returns, [null]);
+    expect(find.textContaining('Checkout closed.'), findsNothing);
+    expect(find.text('Continue to MoonPay', skipOffstage: false), findsNothing);
+    expect(
+      find.text(_address, findRichText: true, skipOffstage: false),
+      findsNothing,
+    );
     expect(find.text('Payment sent'), findsNothing);
   });
   testWidgets('A stale tab cannot present a late signed checkout', (t) async {
     final gateway = _Checkout();
     var current = true;
     await _show(t, checkout: gateway, active: () => current);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay', settle: false);
     current = false;
@@ -880,6 +1024,7 @@ void main() {
   ) async {
     final gateway = _Checkout();
     await _show(t, checkout: gateway);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay', settle: false);
     await t.pumpWidget(const SizedBox());
@@ -894,6 +1039,7 @@ void main() {
   ) async {
     final gateway = _Checkout();
     await _show(t, checkout: gateway);
+    await _pickAsset(t, Asset.eth);
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay', settle: false);
     gateway.reply.complete(_url.replaceFirst(_address, '0x${'2' * 40}'));
@@ -909,7 +1055,7 @@ void main() {
       await _tap(t, '500');
       await _tap(t, 'Review purchase');
       expect(find.text(r'A$500 AUD'), findsOneWidget);
-      await _tap(t, 'Edit amount');
+      await _tap(t, 'Edit');
       await _tap(t, 'Max');
       await _tap(t, 'Review purchase');
       expect(find.text(r'A$10,000 AUD'), findsOneWidget);
@@ -937,15 +1083,13 @@ void main() {
         await t.pumpAndSettle();
         await _tap(t, 'Review purchase');
         expect(find.text(r'A$100 AUD'), findsOneWidget);
-        expect(
-          find.text(sender[Asset.eth]!, findRichText: true),
-          findsOneWidget,
-        );
-        for (final asset in Asset.values.where((a) => a != Asset.eth)) {
-          await _tap(t, 'Edit amount');
+        expect(find.text(samples.a, findRichText: true), findsOneWidget);
+        expect(find.text(_testnet, findRichText: true), findsOneWidget);
+        for (final asset in Asset.values.where((a) => a != Asset.btc)) {
+          await _tap(t, 'Edit');
           await _pickAsset(t, asset);
           await _tap(t, 'Review purchase');
-          final expected = asset == Asset.btc ? samples.a : sender[asset]!;
+          final expected = sender[asset]!;
           expect(find.text(expected, findRichText: true), findsOneWidget);
           expect(find.text(_address, findRichText: true), findsNothing);
         }
@@ -954,6 +1098,8 @@ void main() {
         await _tap(t, 'Buy');
         await t.pumpAndSettle();
         expect(find.text('Buy crypto'), findsOneWidget);
+        expect(find.text('Bitcoin'), findsOneWidget);
+        expect(find.text(_testnet), findsNothing);
         await t.tap(find.byTooltip('Lock'));
         await t.pumpAndSettle();
         expect(find.byType(BuySandbox), findsNothing);

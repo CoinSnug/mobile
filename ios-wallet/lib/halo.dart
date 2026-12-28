@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'coin_art.dart' show WelcomeArt;
 import 'finish.dart';
-import 'folio_settings.dart' show folioArt;
+import 'setup_art.dart';
 import 'inlay.dart' show inlayMark;
 import 'motion.dart' show Pace;
 
@@ -170,7 +170,7 @@ class HaloActions extends StatelessWidget {
 }
 
 /// A public, cancellable scene. It has no reference to any actual words,
-/// keys or wallet. The sweep is decorative, never an estimate of progress.
+/// keys or wallet. The artwork is decorative and never estimates progress.
 class HaloWait extends StatefulWidget {
   const HaloWait({super.key, required this.stage});
   final HaloStage stage;
@@ -184,15 +184,13 @@ class _HaloWaitState extends State<HaloWait>
     vsync: this,
     duration: const Duration(milliseconds: 2400),
   );
-  bool quiet = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    quiet = MediaQuery.disableAnimationsOf(context);
-    if (quiet) {
+    if (MediaQuery.disableAnimationsOf(context)) {
       clock.stop();
-      clock.value = .4;
+      clock.value = .25;
     } else if (!clock.isAnimating) {
       clock.repeat();
     }
@@ -206,18 +204,21 @@ class _HaloWaitState extends State<HaloWait>
 
   @override
   Widget build(BuildContext context) {
-    final (title, subtitle) = switch (widget.stage) {
+    final (title, subtitle, illustration) = switch (widget.stage) {
       HaloStage.creating => (
         'Creating your backup',
         'Your 24 words will appear here.\nHave a pen and paper ready.',
+        SetupIllustration.goldMosaic,
       ),
       HaloStage.restoring => (
         'Restoring your wallet',
         'Checking your recovery words on this iPhone.',
+        SetupIllustration.keyway,
       ),
       HaloStage.saving => (
         'Saving your wallet',
         'Your iPhone will ask you to confirm.',
+        SetupIllustration.billfold,
       ),
     };
     return LayoutBuilder(
@@ -243,53 +244,21 @@ class _HaloWaitState extends State<HaloWait>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox.square(
-                        dimension: diameter,
+                      SizedBox(
+                        width:
+                            diameter *
+                            SetupPainter.artWidth /
+                            SetupPainter.artHeight,
+                        height: diameter,
                         child: ExcludeSemantics(
-                          child: AnimatedBuilder(
-                            animation: clock,
-                            child: Image(
-                              image: widget.stage == HaloStage.creating
-                                  ? folioArt
-                                  : inlayMark,
-                              fit: BoxFit.contain,
-                              excludeFromSemantics: true,
-                              filterQuality: FilterQuality.medium,
+                          child: RepaintBoundary(
+                            key: const ValueKey('setup-illustration'),
+                            child: CustomPaint(
+                              painter: SetupPainter(illustration, clock.view),
+                              willChange: !MediaQuery.disableAnimationsOf(
+                                context,
+                              ),
                             ),
-                            builder: (_, icon) {
-                              final seconds = quiet
-                                  ? 1.0
-                                  : (clock
-                                                .lastElapsedDuration
-                                                ?.inMicroseconds ??
-                                            0) /
-                                        1000000;
-                              final v = quiet ? 1.0 : _phase(seconds, 0, .60);
-                              final rise = quiet
-                                  ? 0.0
-                                  : math.sin(clock.value * math.pi * 2);
-                              return CustomPaint(
-                                painter: _Orbit(
-                                  clock.value,
-                                  v,
-                                  widget.stage == HaloStage.restoring,
-                                ),
-                                child: Transform.translate(
-                                  offset: Offset(0, 13 * (1 - v) - 2 * rise),
-                                  child: Transform.scale(
-                                    scale:
-                                        (widget.stage == HaloStage.creating
-                                            ? .59
-                                            : .52) *
-                                        (.83 + .17 * v),
-                                    child: Opacity(
-                                      opacity: .30 + .70 * v,
-                                      child: icon,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
                           ),
                         ),
                       ),

@@ -996,13 +996,21 @@ enum EVMHistory {
             entries = items
         }
         guard entries.count <= size else { throw Failure.invalid }
-        if eth, entries.count == size, size == window,
+        if eth, entries.count == size, (size == window || (size == 128 && action != "tokentx")),
            let height = try? number((entries.first as? JSON)?["blockNumber"], upper: 99_999_999),
            entries.allSatisfy({ (try? number(($0 as? JSON)?["blockNumber"], upper: 99_999_999)) == height }) {
             // Re-read a dense block with more room for the full trace set.
             // Only the verification queue below is allowed to materialise rows.
-            return try await discover(client, network: network, address: address,
-                                      action: action, before: before, size: 128)
+            if size == window {
+                return try await discover(client, network: network, address: address,
+                                          action: action, before: before, size: 128)
+            }
+            // One final bounded native-only expansion. Keep the known
+            // hashes and an explicit gap if the provider caps its offset.
+            if let larger = try? await discover(client, network: network, address: address,
+                                                action: action, before: before, size: 256),
+               larger.list.count > size { return larger }
+            try Task.checkCancellation()
         }
         if !eth, entries.count == size, size == window,
            let stamp = try? number((entries.first as? JSON)?["timestamp"], upper: 4_102_444_800),
@@ -1054,50 +1062,105 @@ enum EVMHistory {
         return feed
     }
 
-    // One bounded discovery request when the normal ETH index fails. The
-    // Data API's evm_tx records use id and an ISO date, unlike txlist.
-    // Never follow a returned link or use these rows for amounts or status.
-    private static func recoverDirect(_ client: ChainClient, address: String, before: Int?) async throws -> [Candidate] {
+    // An apparently successful index can silently stop early. Cross-check
+    // only short/degraded native streams with one fixed Data API window.
+    // Ignore provider links. All candidates still go through evidence().
+    private static func supplement(_ client: ChainClient, source: ChainClient, address: String,
+                                   before: Int?, operations: Bool) async throws -> Feed {
         try Task.checkCancellation()
         let limit = 25
-        let path = mainnet + "address/" + address + "/transactions?categories=evm_tx&sort=desc&limit=\(limit)"
-        let end = before.map { "&blockNumberTo=\($0 + 1)" } ?? ""
-        guard let url = URL(string: path + end) else { throw Failure.invalid }
+        let clock = ISO8601DateFormatter()
+        var path = mainnet + "address/" + address
+        if operations {
+            path += "/internal-operations?sort=desc&limit=\(limit)"
+            if let before {
+                // This endpoint accepts exclusive UTC timestamps only. Use
+                // the exact inclusive cursor block from the checked RPC.
+                let key = "0x" + String(before, radix: 16)
+                let block = try object(await source.rpc("ETH", "eth_getBlockByNumber", [key, false]))
+                guard try quantity(block["number"]) == before else { throw Failure.invalid }
+                _ = try hex(block["hash"], count: 64)
+                let stamp = try quantity(block["timestamp"])
+                guard (1_438_269_973...4_102_444_800).contains(stamp) else { throw Failure.invalid }
+                path += "&timestampTo=" + clock.string(from: Date(timeIntervalSince1970: TimeInterval(stamp + 1)))
+            }
+        } else {
+            path += "/transactions?categories=evm_tx&sort=desc&limit=\(limit)"
+            if let before { path += "&blockNumberTo=\(before + 1)" }
+        }
+        guard let url = URL(string: path) else { throw Failure.invalid }
         let body = try object(await client.get(url))
         try Task.checkCancellation()
         guard body["error"] == nil, let entries = body["items"] as? [Any], entries.count <= limit
         else { throw Failure.invalid }
-        let clock = ISO8601DateFormatter()
         var items = [String:Candidate]()
         var conflicts = Set<String>()
+        var last: Int?
+        var feed = Feed()
         for entry in entries {
+            var parent: String?
             do {
                 let raw = try object(entry)
-                guard raw["type"] as? String == "evm_tx", raw["chainId"] as? String == "1",
+                guard raw["chainId"] as? String == "1",
                       raw["blockNumber"] is NSNumber, let time = raw["timestamp"] as? String,
-                      time.utf8.count <= 32 else { continue }
+                      time.utf8.count <= 32 else { throw Failure.invalid }
                 let height = try number(raw["blockNumber"], upper: 99_999_999)
-                let id = try hex(raw["id"], count: 64)
-                let block = try hex(raw["blockHash"], count: 64)
-                let from = try hex(raw["from"], count: 40)
-                let to = try recipient(raw["to"])
+                guard height <= (before ?? Int.max) else { continue }
+                if let last, height > last { feed.complete = false }
+                last = height
+                let id = try hex(raw[operations ? "txHash" : "id"], count: 64)
+                guard !conflicts.contains(id) else { continue }
+                parent = id
+                let block: String?
+                if operations { block = nil } else { block = try hex(raw["blockHash"], count: 64) }
                 // Block timestamps are whole seconds. Accept canonical UTC
                 // with or without zero milliseconds, rejecting invalid dates.
                 let utc = time.hasSuffix(".000Z") ? String(time.dropLast(5)) + "Z" : time
-                guard height <= (before ?? Int.max), from == address || to == address,
-                      !conflicts.contains(id), let date = clock.date(from: utc),
-                      clock.string(from: date) == utc else { continue }
+                guard let date = clock.date(from: utc), clock.string(from: date) == utc else { throw Failure.invalid }
                 let stamp = Int(date.timeIntervalSince1970)
-                guard (1_438_269_973...4_102_444_800).contains(stamp) else { continue }
+                guard (1_438_269_973...4_102_444_800).contains(stamp) else { throw Failure.invalid }
                 if let prior = items[id], prior.height != height || prior.block != block || prior.stamp != stamp {
-                    items[id] = nil
-                    conflicts.insert(id)
-                    continue
+                    throw Failure.invalid
                 }
-                items[id] = Candidate(id: id, stamp: stamp, height: height, block: block)
-            } catch { continue }
+                var candidate = items[id] ?? Candidate(id: id, stamp: stamp, height: height, block: block)
+                if operations {
+                    // A trace is index evidence, not a receipt log. Require a
+                    // successful operation and a successful parent in verify().
+                    guard let status = raw["status"] as? NSNumber, String(cString: status.objCType) == "c"
+                    else { throw Failure.invalid }
+                    if !status.boolValue { continue }
+                    let amount = try decimal(raw["value"])
+                    if amount == 0 { continue }
+                    let from = try hex(raw["from"], count: 40)
+                    let to = try hex(raw["to"], count: 40)
+                    guard from == address || to == address,
+                          let kind = raw["type"] as? String,
+                          ["call","create","create2","selfdestruct","suicide"].contains(kind.lowercased()),
+                          let index = raw["opIndex"] as? NSNumber, String(cString: index.objCType) != "c",
+                          let key = UInt32(index.stringValue), String(key) == index.stringValue
+                    else { throw Failure.invalid }
+                    candidate.traces.append(Trace(key: String(key), from: from, to: to, amount: amount))
+                } else {
+                    let from = try hex(raw["from"], count: 40)
+                    let to = try recipient(raw["to"])
+                    guard raw["type"] as? String == "evm_tx", from == address || to == address
+                    else { throw Failure.invalid }
+                }
+                items[id] = candidate
+            } catch {
+                feed.complete = false
+                if let parent { items[parent] = nil; conflicts.insert(parent) }
+            }
         }
-        return Array(items.values)
+        let token = (body["link"] as? JSON)?["nextToken"] as? String
+        if entries.count == limit || token?.isEmpty == false {
+            feed.boundary = last
+            if last == nil { feed.complete = false }
+            // Never add part of a split trace set to a wallet's net ETH.
+            if operations { items = items.filter { $0.value.height != last } }
+        }
+        feed.list = Array(items.values)
+        return feed
     }
 
     // The archive is used only when the primary has no response or has
@@ -1381,8 +1444,10 @@ enum EVMHistory {
         } else { bound = nil }
         let tip: Int, stamp: Int
         let verifier: ChainClient
+        let source: ChainClient
         do {
             (tip, stamp) = try await head(client, network: network)
+            source = client
             if eth, let recovery = client.ethRecovery {
                 verifier = resilient(client, fallback: recovery)
             } else {
@@ -1397,6 +1462,7 @@ enum EVMHistory {
             guard eth, let recovery = client.ethRecovery else { throw error }
             verifier = recovery()
             (tip, stamp) = try await head(verifier, network: network)
+            source = verifier
         }
 
         let actions = eth ? ["txlist","txlistinternal","tokentx"] : ["direct"]
@@ -1405,7 +1471,7 @@ enum EVMHistory {
         var items = [String:Candidate]()
         var conflicts = Set<String>()
         var responding = 0
-        var recoverETH = false
+        var crossChecks = [Bool]()
         await withTaskGroup(of: (String, Feed?).self) { group in
             for action in actions {
                 group.addTask {
@@ -1414,7 +1480,10 @@ enum EVMHistory {
                 }
             }
             for await (action, feed) in group {
-                if action == "txlist" && feed?.complete != true { recoverETH = true }
+                if (action == "txlist" || action == "txlistinternal") &&
+                   (feed?.complete != true || feed?.boundary == nil) {
+                    crossChecks.append(action == "txlistinternal")
+                }
                 guard let feed = feed else { complete = false; continue }
                 responding += 1
                 complete = complete && feed.complete
@@ -1437,12 +1506,38 @@ enum EVMHistory {
             }
         }
         try Task.checkCancellation()
-        // Supplement only missing hashes. A degraded index stays partial,
-        // even if all candidates on this page pass receipt verification.
-        if recoverETH, let extra = try? await recoverDirect(client, address: who, before: bound) {
-            if !extra.isEmpty { responding += 1 }
-            for item in extra where items[item.id] == nil && !conflicts.contains(item.id) {
-                items[item.id] = item
+        // Leave time for receipt checks even if the supplemental index is
+        // slow. A degraded primary stream stays partial for a later retry.
+        if !crossChecks.isEmpty {
+            let end = min(EthereumIndexQuota.deadline, DispatchTime.now().uptimeNanoseconds + 6_000_000_000)
+            await withTaskGroup(of: Feed?.self) { group in
+                for operations in crossChecks {
+                    group.addTask {
+                        await EthereumIndexQuota.$deadline.withValue(end) {
+                            try? await supplement(client, source: source, address: who, before: bound,
+                                                  operations: operations)
+                        }
+                    }
+                }
+                for await extra in group {
+                    guard let extra else { continue }
+                    if !extra.list.isEmpty { responding += 1 }
+                    complete = complete && extra.complete
+                    cutoff = max(cutoff, extra.boundary ?? 0)
+                    for item in extra.list where !conflicts.contains(item.id) {
+                        guard var existing = items[item.id] else { items[item.id] = item; continue }
+                        guard existing.height == item.height, existing.stamp == item.stamp,
+                              existing.block == nil || item.block == nil || existing.block == item.block else {
+                            complete = false
+                            continue
+                        }
+                        existing.block = existing.block ?? item.block
+                        // opIndex and traceId are unrelated identifiers.
+                        // Never combine both representations of one trace set.
+                        if existing.traces.isEmpty { existing.traces = item.traces }
+                        items[item.id] = existing
+                    }
+                }
             }
         }
         try Task.checkCancellation()

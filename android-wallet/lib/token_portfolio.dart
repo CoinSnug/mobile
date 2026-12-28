@@ -31,9 +31,11 @@ final class TokenPortfolio {
     required int today,
     required int days,
     required Map<String, Map<int, BigInt>> closes,
+    bool liveOnly = false,
   }) {
     final daily = {
-      for (var d = today - days; d < today; d++) d: FiatAmount.zero,
+      if (!liveOnly)
+        for (var d = today - days; d < today; d++) d: FiatAmount.zero,
     };
     var current = FiatAmount.zero, comparable = FiatAmount.zero;
     int included = 0, unavailable = 0, withoutHistory = 0;
@@ -56,6 +58,8 @@ final class TokenPortfolio {
       }
       current += value;
       if (value.n != BigInt.zero) included++;
+      // Do not walk every day of every ledger on intermediate RPC replies.
+      if (liveOnly) continue;
       final units = tokenHoldings(
         token: spec,
         observed: observed,

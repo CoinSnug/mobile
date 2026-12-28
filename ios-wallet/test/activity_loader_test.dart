@@ -846,6 +846,32 @@ void main() {
   );
 
   test(
+    'An unchanged ETH head resumes a deep repair without confirming unseen rows',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([100, 99], tip: 90, next: 'ETH.98'));
+      log.accept(eth([98, 97], tip: 90, next: 'ETH.96'), cursor: 'ETH.98');
+      log.accept(eth([96, 89], tip: 90), cursor: 'ETH.96');
+      log.accept(eth([100, 99], tip: 100, next: 'ETH.98'));
+      log.accept(eth([98, 97], tip: 100, next: 'ETH.96'), cursor: 'ETH.98');
+      expect(log.next, 'ETH.96');
+      log.accept(eth([100, 99], tip: 101, next: 'ETH.98'));
+      expect(log.next, 'ETH.96');
+      expect(log.reliable, isFalse);
+      expect(log.rows['ETH:${hash(96)}']!.missing, isTrue);
+      expect(log.rows['ETH:${hash(96)}']!.depth(log.tip), 0);
+      log.accept(eth([89], tip: 101, complete: false), cursor: 'ETH.96');
+      log.accept(eth([100, 99], tip: 101, next: 'ETH.98'));
+      expect(log.next, 'ETH.96');
+      expect(log.reliable, isFalse);
+      log.accept(eth([96, 89], tip: 101), cursor: 'ETH.96');
+      expect(log.rows['ETH:${hash(96)}']!.depth(log.tip), 6);
+      expect(log.reliable, isTrue);
+      expect(log.rows, hasLength(6));
+    },
+  );
+
+  test(
     'Truncated ETH refresh preserves both payments and retries instead of declaring the gap complete',
     () {
       final history = NetworkLog(Asset.eth);

@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/tidal.dart';
 import 'dart:async';
 
 import 'package:coinsnug_btc/artwork.dart';
@@ -45,11 +46,26 @@ Future<void> _wait(WidgetTester t, String label) async {
   expect(find.text(label), findsOneWidget);
 }
 
+// The first read is intentionally held. Allow the entrance to finish without
+// advancing a repeating loader all the way to the automatic lock.
+Future<void> _settle(WidgetTester t) async {
+  await t.pump();
+  if (find
+      .byType(SnugLoader)
+      .evaluate()
+      .any((e) => (e.widget as SnugLoader).stage == SendMotion.process)) {
+    await t.pump(const Duration(milliseconds: 900));
+    await t.pump(const Duration(milliseconds: 250));
+  } else {
+    await t.pumpAndSettle();
+  }
+}
+
 Future<void> _tap(WidgetTester t, Finder target) async {
   await t.ensureVisible(target);
-  await t.pumpAndSettle();
+  await _settle(t);
   await t.tap(target);
-  await t.pumpAndSettle();
+  await _settle(t);
 }
 
 // The real setup routes run with an in-memory vault and held network replies.
@@ -106,7 +122,7 @@ Future<_FirstRead> _begin(
     },
   );
   await t.pumpWidget(BitcoinApp(connect: () => client));
-  await t.pumpAndSettle();
+  await _settle(t);
   await _tap(t, find.text(restore ? 'Restore wallet' : 'Create wallet'));
   await _tap(t, find.byType(Checkbox));
   final dynamic home = _home(t);
@@ -116,7 +132,7 @@ Future<_FirstRead> _begin(
   } else {
     final show = find.text('Show recovery words');
     await t.ensureVisible(show);
-    await t.pumpAndSettle();
+    await _settle(t);
     await t.tap(show);
     await t.pump();
     await _wait(t, 'Write down all 24 words');
@@ -181,21 +197,65 @@ void main() {
     }
   });
   final android = TargetPlatformVariant.only(TargetPlatform.android);
+  for (final restoring in [false, true]) {
+    testWidgets(
+      '${restoring ? 'Restore' : 'Create'} plays Ripple only once while awaiting a first balance',
+      (t) async {
+        final client = await _begin(t, restore: restoring);
+        final water = find.byType(TidalBand);
+        final scene = t.widget<TidalBand>(water);
+        expect(scene.entrance, TidalEntrance.ripple);
+        expect(scene.clock.value, lessThan(.2));
+        final mark = find.byKey(const ValueKey('gold-thread-wordmark'));
+        expect(t.getCenter(mark).dy, lessThan(105));
+        expect(
+          find.text('Write down all 24 words', skipOffstage: false),
+          findsNothing,
+        );
+        expect(
+          find.text('Enter recovery words', skipOffstage: false),
+          findsNothing,
+        );
+        await t.pump(const Duration(milliseconds: 250));
+        expect(find.text('Receive').hitTestable(), findsNothing);
+        expect(find.text(restoring ? '— BTC' : '0 BTC'), findsOneWidget);
+        await t.pump(const Duration(milliseconds: 275));
+        expect(find.text('Receive').hitTestable(), findsOneWidget);
+        expect(mark, findsNothing);
+        expect(scene.clock.value, inExclusiveRange(.6, .9));
+        client.reply(count: restoring ? 1 : 0);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 460));
+        expect(scene.clock.value, 1);
+        expect(find.byKey(const ValueKey('tidal-surface')), findsOneWidget);
+        expect(find.text(restoring ? '0.001 BTC' : '0 BTC'), findsOneWidget);
+        expect(client.requests, hasLength(1));
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: android,
+    );
+  }
   testWidgets(
     'New wallet starts on zero on the very first dashboard frame, without a fake snapshot',
     (t) async {
       final client = await _begin(t);
       _unconfirmed(t);
-      await t.pumpAndSettle();
+      await _settle(t);
       _unconfirmed(t);
+      expect(
+        t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+        SendMotion.process,
+      );
       final position = t.getRect(find.byKey(const ValueKey('asset-list')));
       expect(t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).status, isEmpty);
       expect(client.writes, isEmpty);
       client.reply();
-      await t.pumpAndSettle();
+      await _settle(t);
       _assets();
+      expect(find.byType(SnugLoader), findsNothing);
       expect(find.text('0 BTC'), findsOneWidget);
-      expect(t.getRect(find.byKey(const ValueKey('asset-list'))), position);
+      final settled = t.getRect(find.byKey(const ValueKey('asset-list')));
+      expect(settled, position.translate(0, -24));
       expect(find.textContaining('Confirmed'), findsOneWidget);
       expect(client.writes, [0]);
       await t.pumpWidget(const SizedBox.shrink());
@@ -207,14 +267,14 @@ void main() {
     (t) async {
       final client = await _begin(t);
       client.requests.single.completeError(TimeoutException('Offline'));
-      await t.pumpAndSettle();
+      await _settle(t);
       _unconfirmed(t);
       await t.pump(const Duration(seconds: 5));
       expect(client.requests, hasLength(2));
       _unconfirmed(t);
       expect(client.writes, isEmpty);
       client.reply(count: 1);
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('0.001 BTC'), findsOneWidget);
       _assets();
       await _tap(t, find.text('Activity'));
@@ -224,7 +284,7 @@ void main() {
       expect(client.writes, [100000]);
       _home(t).sync();
       client.requests.last.completeError(TimeoutException('Offline again'));
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('0.001 BTC'), findsOneWidget);
       await _tap(t, find.text('Activity'));
       expect(find.text('Received'), findsOneWidget);
@@ -248,7 +308,7 @@ void main() {
       _unconfirmed(t);
       expect(client.requests, hasLength(1));
       client.reply(pending: 1);
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('0 BTC'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
       _assets();
@@ -262,7 +322,7 @@ void main() {
     'Restore never shows provisional zero or the empty illustration',
     (t) async {
       final client = await _begin(t, restore: true);
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('— BTC'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
       _assets();
@@ -270,7 +330,7 @@ void main() {
       expect(find.byType(FirstLookup), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
       client.reply(count: 1);
-      await t.pumpAndSettle();
+      await _settle(t);
       await _tap(t, find.text('Wallet'));
       expect(find.text('0.001 BTC'), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
@@ -289,12 +349,12 @@ void main() {
       client.requests.first.complete(
         history112(address: client.address, count: 1, pending: 0),
       );
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('— BTC'), findsOneWidget);
       expect(find.text('No payments yet'), findsNothing);
       expect(client.writes, isEmpty);
       client.reply(count: 2);
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('0.002 BTC'), findsOneWidget);
       await t.pumpWidget(const SizedBox.shrink());
     },
@@ -304,7 +364,7 @@ void main() {
     'Visibility and satoshi preferences still apply before the first read',
     (t) async {
       await _begin(t, preferences: 7);
-      await t.pumpAndSettle();
+      await _settle(t);
       expect(find.text('••••'), findsNWidgets(6));
       expect(find.text('No payments yet'), findsNothing);
       expect(find.text('0 sat'), findsNothing);

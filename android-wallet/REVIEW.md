@@ -1,8 +1,28 @@
-# CoinSnug for Android 12.8.9
+# CoinSnug for Android 12.8.27
 
-**1.0.81 (84) · com.coinsnug.wallet.bitcoin · Android 11 and later · 27 December 2026**
+**1.0.99 (102) · com.coinsnug.wallet.bitcoin · Android 11 and later · 28 December 2026**
 
-This update follows CoinSnug Android 12.6.3, version 1.0.59 (62). It retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. Earlier versions cannot interpret expanded pending records. Keep the original signing key.
+Use the [public build instructions](../BUILDING.md) for this source tree. This update retains the app ID, Android Keystore aliases, encrypted storage locations, Bitcoin derivation and existing receive address. Keep the installed app, original signing route and offline wallet backup. Do not uninstall, clear storage or downgrade. Earlier versions cannot interpret expanded pending records. Keep the original signing key.
+
+## What to verify in 12.8.27
+
+Use a separate test device or emulator with disposable data. Standard builds leave the Buy sandbox disabled. Test connected checkout separately. The Android code handles device authentication, system Back, screen protection, browser checkout, update policy and optional notifications.
+
+| Area | Expected result |
+| --- | --- |
+| Orbit | On an empty test device, launch and return from Recents. The coin passes behind the cards and then in front. Check both setup buttons. Back from either form returns to settled cards. Repeat with system animations disabled and verify the final pose appears immediately. |
+| Entry and setup | A lighter blue ribbon, Tidal crests on the blue cards and Manrope headings. The fingerprint control keeps its blue centre and gold ring. Check the backup, save and restore animations using disposable data. |
+| Dashboard | Gold Trail follows unlock. Ripple follows create or restore. The stack loader has its own space while connecting. Refresh uses the toolbar. The asset block moves back up when the connection completes. |
+| Prices and asset order | Funded assets sort by value in the selected fiat currency. Equal values and zeros follow the default order. With balances hidden the original order returns. Switch currencies and check the seven-day chart, including missing history and saved token details. |
+| BNB and dashboard stability | Tap BNB, ETH and BNB again during a refresh. Check the visible logo, balance, chart and Receive network together. No filled price placeholder or stray splash should appear. Hold a row while locking, then unlock. Old gestures must leave the new visit untouched. |
+| Send and Receive | Check both illustrated backgrounds. Use fixtures for the camera, fee, preparing, checking, process and sent phases. Confirm Stardust on preparation and Satin on checking. Cancel before any real payment. |
+| Activity | Check an incoming pending ETH transfer, an outgoing confirmation, delayed indexing, pagination and partial history. A pending row requires matching evidence. Its availability depends on the provider. It never increases the available balance. Check SOL and token amount formatting against full receipt precision. |
+| Settings | Open the Tidal menu, change a display preference and inspect the notification controls. Visit Wallet options and both deletion warnings on a disposable fixture. Leave the confirmation empty and choose Keep wallet. |
+| Private Buy | Start at Bitcoin, review another asset, open the browser and close it without paying. Unlock if asked. Expect Wallet. Reopen Buy to find a clean Bitcoin amount screen. Test Back, a failed browser launch and a late callback. |
+
+The Android Activity reader supplements ETH discovery in the foreground. Optional background alerts retain their enrollment and delivery rules. Android protects the app window and ends the native wallet session on stop.
+
+During a pull to refresh, verify the toolbar stays visible. Check the balance position after scrolling stops, then lock before the refresh completes. The late reply must leave the wallet locked.
 
 ## Accounts, approvals and storage
 
@@ -14,7 +34,7 @@ Every payment, return, cancellation and trust-line change uses its own device co
 
 Open Activity to see all supported accounts, filter and search, load older pages, inspect a receipt or open its network explorer. ETH history checks direct and internal flows, contract activity and Ethereum USDT logs. Android uses Routescan for discovery, PublicNode and dRPC for transaction evidence, Binplorer and BNB Chain for BNB, Solana RPC for signatures and account changes, and Ripple for validated XRP activity. Standard token histories and recovery use additional public network services disclosed under Privacy. Coverage depends on provider availability. Older activity or a provider disagreement can leave gaps. A stored row is a display aid and never establishes final payment status.
 
-Returning to Activity restores the selected filters, range, position and displayed rows within that visit. The dashboard and Activity can refresh independently of transaction list changes. The next online unlock can display saved public history as **Last seen** until checked. Offline unlock retains Bitcoin activity and pauses background alerts. Charts use UTC closes and label partial coverage. One observation makes a dated point without a return percentage. With no usable observations the labelled illustration remains. A transient failure can show **Last verified history** for the current wallet, date, currency and range.
+Returning to Activity restores the selected filters, range, position and displayed rows within that visit. The dashboard and Activity can refresh independently of transaction list changes. The next online unlock can display saved public history as **Last seen** until checked. Offline unlock retains Bitcoin activity and pauses background alerts. Charts use UTC closes and label partial coverage. One observation makes a dated point without a return percentage. With no usable observations the grid is empty. Missing dates remain gaps. An incomplete data set has no return percentage. A transient failure can show **Last verified history** for the current wallet, date, currency and range.
 
 **Recover funds** checks an unresolved transaction. Bitcoin returns and Ethereum or BNB replacement transactions are offered only where supported after the required checks. A replacement spends a fee if confirmed and can lose the race to the original. Solana and XRP check expiry and network evidence. A timeout alone never releases a payment. No confirmed transaction can be reversed by this feature.
 
@@ -22,15 +42,15 @@ Returning to Activity restores the selected filters, range, position and display
 
 The lock screen has no connection or address-reuse notice. Open the shield marked **Privacy and support** to read the policy before unlocking, or open **Privacy policy** in Settings. The policy describes automatic connections, what is shared and the privacy consequences of address reuse, custom token lookups, explorer links and notifications. Private sandbox builds also explain checkout data. The direct build describes the check at coinsnug.com.
 
-The app checks local storage before choosing a screen. With a stored wallet, Silk Wave plays for 1.70 seconds on startup and on return from the background. With an empty vault, Coin Drop plays for 1.70 seconds and leads to wallet setup. When storage is unavailable, the app offers a retry. It never treats an unreadable record as an empty wallet.
+The app checks local storage before choosing a screen. With a stored wallet, Silk Wave plays for 1.70 seconds on startup and on return from the background. With an empty vault, Orbit plays for 1.70 seconds on launch and return, leading to the Create and Restore buttons. When storage is unavailable, the app offers a retry. It never treats an unreadable record as an empty wallet.
 
 A manual lock from the dashboard or Settings and an idle lock clear the active wallet before the 0.90-second Tuck animation. Silk Wave and Tuck both end on **Wallet locked**. The fingerprint and **Unlock wallet** label form one control. Cancelling authentication leaves the lock screen available for another attempt. Reduce motion skips the animation. Version information is available in **Wallet options**, **Privacy and support** and Settings. Wallet options also provides offline access and the existing deletion checks.
 
 ## Design and fiat estimates
 
-The lock, entry and wallet artwork uses the same inlaid emblem as iOS 12.8.9. Gold Thread runs for 0.85 seconds when a wallet opens or a payment returns to the dashboard. Gold Trace runs for 0.65 seconds from the dashboard to Send or Receive. Both respect the motion settings.
+The blue cards on lock and setup share the Tidal crest. The 0.85-second entrance uses Gold Trail on unlock and Ripple after creation or restoration. Returning from payment uses the payment result instead of replaying the unlock animation. Gold Trace runs for 0.65 seconds from the dashboard to Send or Receive. Both respect the motion settings.
 
-USD is the default. AUD and EUR are available under Settings → Fiat currency. Android stores the currency separately from the six existing display flags. A visible, online dashboard requests public BTC rates from Coinbase over HTTPS. Coinbase receives the IP and public BTC rate request. The selected currency, wallet address, keys and balances stay out of the request. The app computes estimates locally and drops stale quotes. Fiat never enters Bitcoin payment arithmetic.
+USD is the default. AUD and EUR are available under Settings → Fiat currency. Android stores the currency separately from the six existing display flags. A visible, online dashboard requests public BTC rates from Coinbase over HTTPS. Coinbase receives the IP and public BTC rate request. That request contains no wallet address, keys or balances. The seven-day chart requests public hourly data from Coinbase or Kraken. A saved token can request history from DefiLlama using its network, public token identifier and currency. The app computes estimates locally and drops stale quotes. Fiat never enters Bitcoin payment arithmetic.
 
 ## Optional confirmation alerts
 
@@ -72,7 +92,7 @@ A failed or unknown Play response leaves the wallet offline with **Check again**
 
 ## Android installation channels
 
-- **Private USB.** The launcher and native build both opt in to the single-use review decision. Android can label ADB installs as OTHER. This case requires the Android shell as initiator and a shell or absent installer. A targeted package visibility query is limited to this APK. For older or unspecified metadata, the previous shell-or-absent rule remains in place. A known distribution version, an update owner or system app flags block the local exception. A Play failure never grants an exception. Keep this build private.
+- **Private USB.** The Flutter and native builds both opt in to the single-use review decision. Android can label ADB installs as OTHER. This case requires the Android shell as initiator and a shell or absent installer. A targeted package visibility query is limited to this APK. For older or unspecified metadata, the previous shell-or-absent rule remains in place. A known distribution version, an update owner or system app flags block the local exception. A Play failure never grants an exception. Keep this build private.
 - **Direct APK.** The dedicated signed APK checks the app identifier, version and installed signing certificate against the certificate chosen at build time. It requests a single plain-text minimum version from https://coinsnug.com/api/android/version using system HTTPS trust without redirects. The website sees the request and IP address. The request includes no wallet address, device identifier or installed version. Malformed replies, timeouts and failed checks keep the wallet offline. The legacy update link opens the Android availability page only after user action. No Play account or shell metadata is needed. Check an out-of-band signing fingerprint for a first install. An embedded certificate check alone cannot establish publisher identity.
 - **Google Play.** Play bundles reject both APK flags and use Play’s update response. Both distribution modes preserve the existing minimum-version record. Only release APK tasks may select the direct or USB mode, and the two flags are mutually exclusive.
 
@@ -80,7 +100,7 @@ The direct minimum is a compatibility decision served over HTTPS. It does not au
 
 ## MoonPay
 
-Connected tests require a separately configured private build. See [build scope](../BUILDING.md#checkout-scope). The Buy tab is optional, with no production purchase mode. The Android browser handles the complete sign-in flow. Opening another activity still locks the wallet and a return never confirms a purchase. Only the signed query for a validated test order can enter the browser host. Every sign-in option is subject to provider availability. Review-only routes never send an order. Do not share a configured private APK.
+Bitcoin is the default on each new visit. Leaving checkout dismisses the review and returns to Wallet after authentication if required. Connected tests require a separately configured private build. See [build scope](../BUILDING.md#checkout-scope). The Buy tab is optional, with no production purchase mode. The Android browser handles the complete sign-in flow. Opening another activity still locks the wallet and a return never confirms a purchase. Only the signed query for a validated test order can enter the browser host. Every sign-in option is subject to provider availability. Review-only routes never send an order. Do not share a configured private APK.
 
 ## Retest before distribution
 
@@ -89,7 +109,7 @@ Complete the notification permission, offline, motion, currency and payment case
 
 Use a spare Android phone with a disposable empty wallet. No real transfer is needed.
 
-1. Verify package ID, build 84, signing certificate and target API 36. Upgrade from build 62 through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
+1. Verify package ID, build 102, signing certificate and target API 36. Upgrade a disposable installation from a previous build through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
 2. Cancel an unlock. No wallet or update lookup should run. Unlock normally and check that the dashboard connects without a second connection prompt. Test offline unlock separately, background during the update check, screen lock, recents, process death and a rapid second unlock. Old callbacks must have no effect.
 3. Check Keystore and camera behaviour on a physical phone. Test interrupted approvals and a failed backup check with disposable data. Run device-credential changes only on a dedicated throwaway fixture. Confirm secrets and private UI stay out of captures, logs and backups.
 4. On a Play internal track, test a current, outdated, unavailable and freshly upgraded build. Check that the version requirement survives a restart and an offline launch. Confirm the store link opens the correct listing. Verify recovery remains available. Review transport with controlled test endpoints, including invalid chains and redirects. Do not send real addresses to test services.
@@ -98,7 +118,7 @@ Use a spare Android phone with a disposable empty wallet. No real transfer is ne
 
 ## Reproduce the checks
 
-Use Python 3.9 or later for the Android scripts and the exact Flutter SDK on PATH. Run from this app directory. The optional local Core command requires the trusted Bitcoin Core 29.0 executables in the specified directory. It starts an isolated, temporary regtest with public networking disabled.
+Use Python 3.10 or later and the Flutter SDK specified in [Build and review](../BUILDING.md). Run from this app directory. The optional local Core command requires the trusted Bitcoin Core 29.0 executables in the specified directory. It starts an isolated, temporary regtest with public networking disabled.
 
 ```text
 python -IB tools/check_android.py --sdk
@@ -107,7 +127,7 @@ flutter --no-version-check analyze --no-pub
 flutter --no-version-check test --no-pub --concurrency=2
 flutter --no-version-check test --no-pub --dart-define=COINSNUG_LOCAL_REVIEW=true test/connection_test.dart
 flutter --no-version-check test --no-pub --dart-define=COINSNUG_DIRECT_APK=true test/connection_test.dart
-flutter --no-version-check test --no-pub --dart-define=COINSNUG_LOCAL_REVIEW=true --dart-define=COINSNUG_BUY_SANDBOX=true --dart-define=COINSNUG_PRIVATE_TEST=true test/connection_test.dart test/moonpay_test.dart test/portfolio_activity_test.dart test/portfolio_graph_test.dart
+flutter --no-version-check test --no-pub --dart-define=COINSNUG_LOCAL_REVIEW=true --dart-define=COINSNUG_BUY_SANDBOX=true --dart-define=COINSNUG_PRIVATE_TEST=true test/connection_test.dart test/moonpay_test.dart test/moonpay_return_test.dart test/portfolio_activity_test.dart test/portfolio_graph_test.dart
 python -IB tools/verify_android_payments.py
 python -IB tools/verify_android_payments.py --core /path/to/bitcoin-29.0/bin
 ```

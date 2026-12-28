@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:coinsnug_btc/choice_art.dart';
 import 'package:coinsnug_btc/fiat.dart' show FiatSource;
+import 'package:coinsnug_btc/price_week.dart' show WeekSource;
 import 'package:coinsnug_btc/entry_screen.dart' show EntryScreen;
 import 'package:coinsnug_btc/halo.dart' show HaloExit;
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ class MotionFixture {
   Future<void> start(
     WidgetTester t, {
     FiatSource Function()? prices,
+    WeekSource Function()? weeks,
     bool checkUpdates = false,
     bool systemQuiet = false,
     bool savedQuiet = false,
@@ -82,6 +84,7 @@ class MotionFixture {
         child: app.BitcoinApp(
           connect: () => service,
           prices: prices,
+          weeks: weeks,
           checkUpdates: checkUpdates,
           launchReady: launchReady,
         ),
@@ -114,7 +117,7 @@ class MotionFixture {
     expect(screen.departing, tucking ? HaloExit.seal : null);
     final wave = !empty && !tucking;
     final illustration = empty
-        ? 'coin-drop'
+        ? 'setup-orbit'
         : tucking
         ? 'tuck'
         : 'silk-wave';
@@ -131,10 +134,36 @@ class MotionFixture {
     expect(art.silkWave, wave);
     expect(art.progress, closeTo(progress, .0001));
     expect(
+      find.byKey(const ValueKey('setup-orbit-coin'), skipOffstage: false),
+      empty ? findsOneWidget : findsNothing,
+    );
+    expect(
       find.byKey(const ValueKey('button-quiet')),
       empty ? findsNothing : findsOneWidget,
     );
     expect(find.text('locked'), empty ? findsNothing : findsOneWidget);
+  }
+
+  // Coordinates are in the original 393 × 852 illustration, independent of
+  // safe areas or any translation applied to the whole page on Back.
+  void orbit(WidgetTester t, Offset expected, {bool? behind}) {
+    final coin = t.widget<Positioned>(
+      find.byKey(const ValueKey('setup-orbit-coin')),
+    );
+    expect(coin.left! + coin.width! / 2, closeTo(expected.dx, .1));
+    expect(coin.top! + coin.height! / 2, closeTo(expected.dy, .1));
+    if (behind == null) return;
+    final artwork = find.descendant(
+      of: find.byType(ChoiceArt),
+      matching: find.byType(Image),
+    );
+    const back = AssetImage('assets/entry/choice-setup-back.png');
+    const front = AssetImage('assets/entry/choice-setup-front.png');
+    const seal = AssetImage('assets/entry/choice-coin.png');
+    expect(
+      t.widgetList<Image>(artwork).map((w) => w.image),
+      orderedEquals(behind ? [seal, back, front] : [back, front, seal]),
+    );
   }
 
   void covered(WidgetTester t) {
@@ -278,9 +307,19 @@ void main() {
       await f.unlock(t);
       await t.pump();
       expect(f.cues, ['HapticFeedbackType.successNotification']);
-      final y = t.getTopLeft(find.text('Send')).dy;
+      // Gold trail draws first. Send starts at 295 ms and travels up
+      // and to the right before Receive joins it at 378 ms.
+      final send = find.text('Send');
+      final origin = t.getTopLeft(send);
       await t.pump(const Duration(milliseconds: 260));
-      expect(t.getTopLeft(find.text('Send')).dy, lessThan(y));
+      expect(t.getTopLeft(send), origin);
+      expect(send.hitTestable(), findsNothing);
+      await t.pump(const Duration(milliseconds: 90));
+      final moving = t.getTopLeft(send);
+      expect(moving.dy, lessThan(origin.dy));
+      expect(moving.dx, greaterThan(origin.dx));
+      expect(send.hitTestable(), findsOneWidget);
+      expect(find.text('Receive').hitTestable(), findsNothing);
       await t.pumpAndSettle();
       await t.tap(find.text('Wallet'));
       await t.pumpAndSettle();

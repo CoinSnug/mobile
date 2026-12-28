@@ -32,13 +32,13 @@ Widget _view({
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: StatefulBuilder(
           builder: (context, update) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
             child: Column(
               children: [
                 BitcoinPanel(
                   asset: selected,
-                  unlocked: false,
                   value: balances[selected],
                   fiatValue: balances[selected] == null ? '—' : '31.25',
                   fiatCode: 'AUD',
@@ -75,6 +75,104 @@ void main() {
     }
   });
 
+  testWidgets('A BNB press can outlive its row without touching a dead view', (
+    t,
+  ) async {
+    t.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 1400);
+    addTearDown(t.view.reset);
+    for (final cancel in [true, false]) {
+      await t.pumpWidget(_view());
+      final row = _button(Asset.bnb);
+      final ink = find.descendant(of: row, matching: find.byType(InkWell));
+      final material = find.descendant(of: row, matching: find.byType(Material));
+      expect(t.widget<Material>(material).clipBehavior, Clip.antiAlias);
+      expect(t.widget<InkWell>(ink).splashFactory, NoSplash.splashFactory);
+      final press = await t.startGesture(t.getCenter(row));
+      await t.pump(const Duration(milliseconds: 30));
+      await t.pumpWidget(const SizedBox.shrink());
+      await press.moveBy(const Offset(1, 1));
+      if (cancel) {
+        await press.cancel();
+      } else {
+        await press.up();
+      }
+      await t.pump();
+      expect(t.takeException(), isNull);
+    }
+  });
+
+  for (final reduce in [false, true]) {
+    testWidgets('Asset gap tracks visible work only, Reduce Motion = $reduce', (
+      t,
+    ) async {
+      final rows = find.byKey(const ValueKey('asset-list'));
+      final stack = find.byType(SnugLoader);
+      Future<void> show(String? stage) => t.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reduce),
+          child: MaterialApp(
+            theme: Snug.theme(),
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(disableAnimations: reduce),
+                child: SingleChildScrollView(
+                  child: AssetRows(
+                    selected: Asset.btc,
+                    balances: _balances,
+                    concealed: false,
+                    onSelect: (_) {},
+                    progressLabel: stage,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await show(null);
+      await t.pumpAndSettle();
+      final initial = t.getRect(rows);
+      expect(initial.top, 16);
+      await show('Connecting wallet');
+      await t.pump(const Duration(milliseconds: 159));
+      expect(t.getRect(rows), initial);
+      await show(null);
+      await t.pump(const Duration(milliseconds: 120));
+      expect(t.getRect(rows), initial);
+      expect(stack, findsNothing);
+      await show('Connecting wallet');
+      await t.pump(const Duration(milliseconds: 160));
+      await t.pump(const Duration(milliseconds: 108));
+      final middle = t.getRect(rows);
+      if (reduce) {
+        expect(middle.top, 40);
+      } else {
+        expect(middle.top, inExclusiveRange(18, 38));
+      }
+      expect(t.getCenter(stack).dy, closeTo(middle.top / 2, .01));
+      await t.pump(const Duration(milliseconds: 140));
+      expect(t.getRect(rows), initial.translate(0, 24));
+      expect(t.getCenter(stack).dy, 20);
+      final loaderState = t.state(stack);
+      await show('Processing payment');
+      expect(t.state(stack), same(loaderState));
+      expect(t.getRect(rows), initial.translate(0, 24));
+      await show(null);
+      expect(stack, findsNothing);
+      await t.pump(const Duration(milliseconds: 108));
+      if (reduce) {
+        expect(t.getRect(rows), initial);
+      } else {
+        expect(t.getRect(rows).top, inExclusiveRange(18, 38));
+      }
+      await t.pumpAndSettle();
+      expect(t.getRect(rows), initial);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   test('Dashboard token amounts truncate exact digits without losing dust', () {
     const large = '9007199254740993123456789012345';
     for (final (raw, shown) in [
@@ -91,6 +189,28 @@ void main() {
       ('$large.9000100099', '$large.90001'),
     ]) {
       expect(dashboardTokenAmount(raw), shown, reason: raw);
+    }
+  });
+
+  test('Activity truncates at eight places unless the amount is smaller', () {
+    const large = '9007199254740993123456789012345';
+    for (final (raw, shown) in [
+      ('0', '0'),
+      ('0.000000000000', '0'),
+      ('0.00003', '0.00003'),
+      ('-0.000051', '-0.000051'),
+      ('1.999999999999999999', '1.99999999'),
+      ('-12.123456789', '-12.12345678'),
+      ('700.000000001', '700'),
+      ('-0.120000009', '-0.12'),
+      ('0.00000001', '0.00000001'),
+      ('0.0000000199999', '0.00000001'),
+      ('0.0000000099999', '0.0000000099999'),
+      ('-0.0000000001', '-0.0000000001'),
+      ('0.${'0' * 254}1', '0.${'0' * 254}1'),
+      ('$large.9000100099', '$large.90001'),
+    ]) {
+      expect(activityRowAmount(raw), shown, reason: raw);
     }
   });
 
@@ -151,12 +271,12 @@ void main() {
         }
         expect(t.takeException(), isNull);
       }
-      await expectLater(t, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(t, meetsGuideline(androidTapTargetGuideline));
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
     });
   }
 
-  testWidgets('Hide removes amounts from text and VoiceOver immediately', (
+  testWidgets('Hide removes amounts from text and TalkBack immediately', (
     t,
   ) async {
     await t.pumpWidget(_view(initial: Asset.eth));

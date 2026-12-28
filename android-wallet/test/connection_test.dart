@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:coinsnug_btc/finish.dart' show SnugLoader, SendMotion;
 import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
@@ -125,7 +126,11 @@ void main() {
       );
       Future<void> press(Finder item) async {
         await t.ensureVisible(item);
-        await t.pumpAndSettle();
+        if (find.byType(SnugLoader).evaluate().isNotEmpty) {
+          await t.pump();
+        } else {
+          await t.pumpAndSettle();
+        }
         await t.tap(item);
         await t.pumpAndSettle();
       }
@@ -191,7 +196,15 @@ void main() {
               .isNotEmpty)
             break;
         }
-        await t.pumpAndSettle();
+        // Let the entrance complete, without advancing the outstanding
+        // update or USB permission check to its timeout.
+        if ((delayedCases.contains(scenario) && calls.length == 1) ||
+            (review && scenario.startsWith('grant'))) {
+          await t.pump(const Duration(milliseconds: 900));
+          await t.pump(const Duration(milliseconds: 250));
+        } else {
+          await t.pumpAndSettle();
+        }
         expect(find.text(failed ? 'Unlock wallet' : 'Receive'), findsOneWidget);
         expect(find.text('Connect for this unlock'), findsNothing);
         expect(find.text('Connect unlisted build'), findsNothing);
@@ -250,7 +263,14 @@ void main() {
       } else if (delayedCases.contains(scenario)) {
         expect(calls, ['check']);
         expect(network.events, isEmpty);
-        expect(find.text('Connecting…'), findsOneWidget);
+        expect(find.text('Connecting…'), findsNothing);
+        expect(find.textContaining('Last check'), findsNothing);
+        expect(
+          t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+          SendMotion.process,
+        );
+        expect(find.bySemanticsLabel('Connecting wallet'), findsOneWidget);
+        expect(find.bySemanticsLabel('Processing payment'), findsNothing);
         sendEnabled(false);
         if (scenario == 'lock' || scenario == 'reopen') {
           await lock();
@@ -399,6 +419,7 @@ void main() {
           sendEnabled(true);
         }
       }
+      expect(find.bySemanticsLabel('Connecting wallet'), findsNothing);
       expect(network.events, isNot(contains('post')));
       await t.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));

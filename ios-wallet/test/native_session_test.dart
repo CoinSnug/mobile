@@ -711,6 +711,176 @@ void main() {
     Future<void> settle() => Future<void>.delayed(Duration.zero);
 
     test(
+      'ETH settlement saves actual gas and amount without an Activity visit',
+      () async {
+        final w = _Wallet();
+        final id = _id(Asset.eth);
+        w.holds['ETH'] = id;
+        final from = '0x${'1' * 40}', to = '0x${'2' * 40}';
+        final hash = '0x${'c' * 64}';
+        final transaction = {
+          'from': from,
+          'to': to,
+          'blockNumber': '0x9',
+          'blockHash': hash,
+          'transactionIndex': '0x0',
+        };
+        final methods = <String>[];
+        final rpc = NativeRpc(
+          post: (_, request) async {
+            final method = request['method'] as String;
+            methods.add(method);
+            return {
+              'jsonrpc': '2.0',
+              'id': request['id'],
+              'result': switch (method) {
+                'eth_chainId' => '0x1',
+                'eth_getBalance' => '0x10',
+                'eth_blockNumber' => '0xa',
+                'eth_getTransactionByHash' => {
+                  ...transaction,
+                  'hash': id,
+                  'chainId': '0x1',
+                  'nonce': '0x7',
+                  'value': '0x64',
+                },
+                'eth_getTransactionReceipt' => {
+                  ...transaction,
+                  'transactionHash': id,
+                  'status': '0x1',
+                  'gasUsed': '0x5208',
+                  'effectiveGasPrice': '0x2',
+                },
+                'eth_getBlockByNumber' => {
+                  'number': '0x9',
+                  'hash': hash,
+                  'timestamp': '0x6553f100',
+                  'transactions': [id],
+                },
+                _ => null,
+              },
+            };
+          },
+        );
+        final s = NativeSession(
+          'owner',
+          {Asset.eth: from, Asset.usdt: from},
+          _channel,
+          () => rpc,
+          () {},
+        );
+        addTearDown(s.close);
+        await s.restore();
+        s.online();
+        await settle();
+        expect(w.holds, isEmpty);
+        expect(s.statusFor(Asset.eth, id), NativeStatus.success);
+        expect(s.ethLog.hasSnapshot, isFalse);
+        expect(w.activityWrites, 1);
+        final saved = s.savedActivity.single;
+        expect(saved.saved, isTrue);
+        expect(saved.id, id);
+        expect(saved.displayAmount, BigInt.from(100));
+        expect(saved.fee, BigInt.from(42000));
+        expect(saved.peer, to);
+        expect(methods, isNot(contains('eth_sendRawTransaction')));
+      },
+    );
+
+    test(
+      'A finalized ETH receipt survives lock when the index missed the send',
+      () async {
+        final w = _Wallet();
+        final s = await w.open();
+        final m = row(Asset.eth, delta: BigInt.from(-307));
+        await s.reserve(_plan(Asset.eth, nonce: 0), m.id);
+        s.submitted(Asset.eth, m.id);
+        s.finishAttempt(Asset.eth);
+        s.rememberFinalizedEther(
+          row(Asset.eth, delta: BigInt.from(-310)),
+          finalizedTip: 90,
+        );
+        expect(s.savedActivity, isEmpty);
+        s.rememberFinalizedEther(m, finalizedTip: 90);
+        s.rememberFinalizedEther(m, finalizedTip: 91);
+        await settle();
+        expect(w.activityWrites, 1);
+        expect(s.ethLog.hasSnapshot, isFalse);
+        expect(s.balance(Asset.eth), BigInt.from(693));
+        expect(s.pending.single.id, m.id);
+        expect(s.statusFor(Asset.eth, m.id), NativeStatus.pending);
+        w.net.receipt = NativeStatus.success;
+        expect(await s.checkStatus(Asset.eth), NativeStatus.success);
+        expect(s.pending, isEmpty);
+        s.close();
+        final reopened = await w.open();
+        await reopened.loadActivity();
+        reopened.ethLog.accept(page([]));
+        List<Movement> list() =>
+            ledgerRows(PaymentLog.empty, [reopened.ethLog], reopened);
+        expect(list().single.sameFacts(m), isTrue);
+        expect(list().single.saved, isTrue);
+        expect(list().single.depth(500), 0);
+        expect(reopened.statusFor(Asset.eth, m.id), isNull);
+        reopened.ethLog.accept(page([m]));
+        expect(list().single.saved, isFalse);
+        expect(list().single.depth(100), 11);
+      },
+    );
+
+    test(
+      'ETH receipt cache rejects temporary, cross-asset and late observations',
+      () async {
+        final w = _Wallet();
+        final s = await w.open();
+        final m = row(Asset.eth);
+        s.rememberFinalizedEther(m, finalizedTip: 89);
+        for (final candidate in [
+          row(Asset.bnb),
+          row(Asset.usdt),
+          row(Asset.eth, height: 0),
+          row(Asset.eth, delta: -m.fee),
+          row(
+            Asset.eth,
+            token: const TokenSpec(
+              network: Asset.eth,
+              address: '0x1111111111111111111111111111111111111111',
+              symbol: 'LOCAL',
+              decimals: 18,
+            ),
+          ),
+          m.unverified(),
+          Movement.decode(Asset.eth, m.snapshot(), saved: true),
+        ]) {
+          s.rememberFinalizedEther(candidate, finalizedTip: 100);
+        }
+        expect(s.savedActivity, isEmpty);
+        s.close();
+        s.rememberFinalizedEther(m, finalizedTip: 100);
+        await settle();
+        expect(w.activityWrites, 0);
+      },
+    );
+
+    test(
+      'A direct ETH receipt cannot overwrite an indexed net amount',
+      () async {
+        final w = _Wallet();
+        final s = await w.open();
+        final indexed = row(Asset.eth, delta: BigInt.from(-250));
+        s.ethLog.accept(page([indexed]));
+        await settle();
+        s.rememberFinalizedEther(
+          row(Asset.eth, delta: BigInt.from(-307)),
+          finalizedTip: 100,
+        );
+        await settle();
+        expect(s.savedActivity.single.sameFacts(indexed), isTrue);
+        expect(w.activityWrites, 1);
+      },
+    );
+
+    test(
       'reopening restores four networks, paired ETH and USDT, and exact issued units for display only',
       () async {
         final w = _Wallet()..tokens.add(issued);

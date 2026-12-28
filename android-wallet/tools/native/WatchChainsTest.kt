@@ -360,6 +360,8 @@ private class EvmFixture(val kind: String = "mixed", val size: Int = 3, val bnb:
             proxy++
             return JSONObject().put("jsonrpc", "2.0").put("result", receipt(1))
         }
+        if (url.contains("/internal-operations?") || (url.contains("categories=evm_tx") && kind != "data"))
+            return JSONObject().put("items", JSONArray())
         if (url.contains("categories=evm_tx")) {
             recovered = true
             val raw = JSONObject().put("type", "evm_tx").put("chainId", "1").put("id", hashId(1))
@@ -414,7 +416,100 @@ private class EvmFixture(val kind: String = "mixed", val size: Int = 3, val bnb:
     }
 }
 
+// A second index can fill a gap, but cannot provide payment or fee status.
+private fun dataItem(i: Int) = JSONObject().put("chainId", "1").put("type", "evm_tx")
+    .put("blockNumber", i).put("blockHash", hashId(200 + i)).put("id", hashId(i))
+    .put("from", evmPeer).put("to", evmAddress).put("status", false).put("value", "9999999")
+    .put("timestamp", java.time.Instant.ofEpochSecond(stamp + i).toString())
+
+private fun operation(i: Int, index: Int = 0, amount: String = "70") = dataItem(i)
+    .put("type", "CALL").put("txHash", hashId(i)).put("from", contract).put("opIndex", index)
+    .put("value", amount).put("status", true)
+
+private class SupplementFixture(
+    private val direct: List<JSONObject> = emptyList(),
+    private val operations: List<JSONObject> = emptyList(),
+    private val primary: EvmFixture = EvmFixture("ordinary", 0),
+    private val internalOnly: Boolean = false,
+    private val failed: Int? = null
+) : Fixture() {
+    var directPage: String? = null
+    var operationsPage: String? = null
+    var budget = 0L
+    override fun bounded(millis: Long): ChainClient {
+        budget = millis
+        return this
+    }
+
+    override fun get(url: String): Any {
+        val items = when {
+            "/transactions?" in url -> { directPage = url; direct }
+            "/internal-operations?" in url -> { operationsPage = url; operations }
+            else -> return primary.get(url)
+        }
+        return JSONObject().put("items", JSONArray(items))
+            .put("link", JSONObject().put("next", "https://example.invalid/do-not-follow"))
+    }
+
+    override fun rpc(method: String, args: List<Any>, alternate: Boolean): Any {
+        if (method == "eth_getBlockByNumber" && args.first() != "finalized") {
+            val number = args.first() as String
+            val i = number.drop(2).toInt(16)
+            return JSONObject().put("hash", hashId(200 + i)).put("number", number)
+                .put("timestamp", "0x" + (stamp + i).toString(16))
+        }
+        val response = primary.rpc(method, args, alternate)
+        if (internalOnly && response is JSONObject && method in listOf("eth_getTransactionByHash", "eth_getTransactionReceipt")) {
+            response.put("to", contract)
+            if (failed != null && args.single() == hashId(failed)) response.put("status", "0x0")
+        }
+        return response
+    }
+}
+
+private fun supplementalTests() {
+    fun read(f: SupplementFixture, cursor: String? = null) = WatchEvm(f, "ETH", evmAddress).read(cursor)
+    val direct = SupplementFixture(listOf(dataItem(3), dataItem(2), dataItem(2)))
+    val page = read(direct)
+    check(page.complete && page.rows.map { it.height } == listOf(3L, 2L))
+    check(page.rows.all { it.delta == "1" && !it.failed } && direct.budget == 6000L)
+    val short = read(SupplementFixture(listOf(dataItem(2), dataItem(1)), primary = EvmFixture("ordinary", 1)))
+    check(short.complete && short.rows.map { it.id } == listOf(hashId(2), hashId(1)))
+    val boundary = read(SupplementFixture(listOf(dataItem(3)) + List(24) { dataItem(2) }))
+    check(boundary.rows.single().id == hashId(3) && boundary.next == "ETH.2")
+    val older = SupplementFixture(listOf(dataItem(2)))
+    check(read(older, boundary.next).rows.single().id == hashId(2))
+    check(older.directPage?.endsWith("&blockNumberTo=3") == true)
+    check(older.operationsPage?.endsWith("&timestampTo=2023-11-14T22:13:23Z") == true)
+    val full = SupplementFixture(primary = EvmFixture("ordinary", 12))
+    check(read(full).rows.size == 6 && full.directPage == null)
+    val background = SupplementFixture(listOf(dataItem(1)))
+    check(WatchEvm(background, "ETH", evmAddress, foreground = false).read(null).rows.isEmpty())
+    check(background.operationsPage == null && background.directPage == null)
+
+    val traces = SupplementFixture(operations = listOf(operation(3), operation(3),
+        operation(3, 1, "3"), operation(2), operation(1).put("status", false)), internalOnly = true, failed = 2)
+    val traced = read(traces)
+    check(traced.rows.single().delta == "73" && traced.rows.single().peer == contract)
+    val repeated = read(SupplementFixture(operations = listOf(operation(1)), primary = EvmFixture("mixed")))
+    check(repeated.rows.single { it.id == hashId(1) }.delta == "123456789012345678901234")
+    val conflict = read(SupplementFixture(operations = listOf(operation(3), operation(3, amount = "71")), internalOnly = true))
+    check(!conflict.complete && conflict.rows.isEmpty())
+    for ((key, value) in listOf("type" to "delegatecall", "chainId" to "56", "opIndex" to true,
+        "status" to 1, "to" to evmPeer, "timestamp" to "bad")) {
+        val bad = read(SupplementFixture(operations = listOf(operation(1).put(key, value)), internalOnly = true))
+        check(!bad.complete && bad.rows.isEmpty())
+    }
+    val split = read(SupplementFixture(operations = listOf(operation(3)) + List(24) { operation(2, it) },
+        internalOnly = true))
+    check(split.next == "ETH.2" && split.rows.single().id == hashId(3))
+    val dense = WatchEvm(EvmFixture("dense", 129), "ETH", evmAddress).read(null)
+    check(dense.complete && dense.rows.map { it.id } == (1..6).map(::hashId))
+    check(dense.next == "ETH.100." + hashId(6))
+}
+
 private fun evmTests() {
+    supplementalTests()
     val mixed = WatchEvm(EvmFixture(), "ETH", evmAddress).read(null)
     check(mixed.complete && mixed.rows.size == 4)
     val internal = mixed.rows.single { it.id == hashId(1) }

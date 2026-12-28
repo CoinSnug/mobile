@@ -103,6 +103,7 @@ extension _Timeline on PortfolioActivityState {
 
   String _group(Movement m, DateTime now) {
     if (m.missing) return 'Unverified';
+    if (_liveEther(m)?.pending == true) return 'Pending';
     final date = _timestamp(m);
     if (date == null)
       return m.height == 0 ? 'Pending review' : 'Date unavailable';
@@ -148,6 +149,7 @@ extension _Timeline on PortfolioActivityState {
       widget.session.activityOffset = 0;
     }
     _update(() => asset = next);
+    if (next == Asset.eth || next == null) unawaited(_pollEther());
     if (next?.feeAsset == Asset.eth && online) {
       final eth = logs[Asset.eth]!;
       // A page of incoming USDT may have no ETH rows and vice versa.
@@ -602,7 +604,7 @@ extension _Timeline on PortfolioActivityState {
     );
   }
 
-  Widget _timeline(List<Movement> all) {
+  Widget _timeline(List<Movement> all, List<Movement> ledger) {
     final query = _query.text.trim().toLowerCase();
     final shown = filteredRows(all, asset, outgoing: outgoing)
         .where(
@@ -698,7 +700,7 @@ extension _Timeline on PortfolioActivityState {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _chart(all.where((m) => !m.saved).toList()),
+                  _chart(ledger.where((m) => !m.saved).toList()),
                   const SizedBox(height: 9),
                   _tools(
                     online && (retry.isNotEmpty || tokenRetry)

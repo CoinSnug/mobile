@@ -186,6 +186,40 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   }, variant: ios);
 
+  testWidgets(
+    'A long dashboard keeps its spring through release and returns to the top',
+    (t) async {
+      final wallet = _Wallet(2);
+      await wallet.open(t);
+      t.view.physicalSize = const Size(750, 1470);
+      await t.pumpAndSettle();
+      final scroll = position(t);
+      expect(scroll.maxScrollExtent, greaterThan(0));
+      final list = find.byKey(const ValueKey('asset-list'));
+      final start = t.getRect(list);
+      final lock = t.getRect(find.byTooltip('Lock'));
+      final finger = await t.startGesture(const Offset(190, 220));
+      for (var i = 0; i < 25; i++) {
+        final before = scroll.pixels;
+        await _move(t, finger, 1, 16);
+        expect(scroll.pixels, lessThanOrEqualTo(before + .01));
+        expect(t.getRect(find.byTooltip('Lock')), lock);
+      }
+      expect(scroll.pixels, lessThan(-75));
+      expect(wallet.service.events, ['read']);
+      await finger.up();
+      await t.pump();
+      expect(scroll.pixels, lessThan(-75));
+      await t.pumpAndSettle();
+      expect(scroll.pixels, closeTo(0, .01));
+      expect(t.getRect(list).top, closeTo(start.top, .01));
+      expect(t.getRect(find.byTooltip('Lock')), lock);
+      expect(wallet.service.events, ['read', 'read']);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: ios,
+  );
+
   testWidgets('A bottom swipe reaches USDT on a small phone at 200% text', (
     t,
   ) async {

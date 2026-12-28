@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
-
 import 'inlay.dart';
+import 'send_motion.dart';
+export 'send_motion.dart' show SendMotion;
 import 'snug_icons.dart';
 export 'snug_icons.dart';
 
@@ -316,8 +316,9 @@ class PressScale extends StatefulWidget {
 class _PressState extends State<PressScale> {
   int? pointer;
   Offset origin = Offset.zero;
+  Rect bounds = Rect.zero;
   void up(PointerEvent event) {
-    if (pointer == event.pointer) setState(() => pointer = null);
+    if (mounted && pointer == event.pointer) setState(() => pointer = null);
   }
 
   @override
@@ -332,7 +333,12 @@ class _PressState extends State<PressScale> {
     final down = motion && pointer != null;
     return Listener(
       onPointerDown: (e) {
-        if (motion && widget.enabled && pointer == null) {
+        if (mounted && motion && widget.enabled && pointer == null) {
+          // The hit path may survive the row. Never ask a detached context
+          // for its size when a subsequent move or cancel arrives.
+          final box = context.findRenderObject();
+          if (box is! RenderBox || !box.attached || !box.hasSize) return;
+          bounds = Offset.zero & box.size;
           origin = e.localPosition;
           setState(() => pointer = e.pointer);
         }
@@ -340,8 +346,9 @@ class _PressState extends State<PressScale> {
       onPointerCancel: up,
       onPointerUp: up,
       onPointerMove: (e) {
+        if (!mounted || e.pointer != pointer) return;
         if ((e.localPosition - origin).distance > 12 ||
-            !(Offset.zero & context.size!).contains(e.localPosition))
+            !bounds.contains(e.localPosition))
           up(e);
       },
       child: AnimatedScale(
@@ -389,9 +396,30 @@ class _PressState extends State<PressScale> {
 }
 
 class SnugLoader extends StatefulWidget {
-  const SnugLoader({super.key, this.size = 24, this.label = 'Loading'});
-  final String label;
-  final double size;
+  const SnugLoader({super.key, double size = 24, String label = 'Loading'})
+    : _size = size,
+      _label = label,
+      stage = null,
+      onReveal = null,
+      immediate = false;
+  const SnugLoader.send(
+    SendMotion motion, {
+    super.key,
+    String? label,
+    this.immediate = false,
+    this.onReveal,
+  }) : stage = motion,
+       _size = 0,
+       _label = label;
+
+  final SendMotion? stage;
+  final bool immediate;
+  // Reserve dashboard space only if the delayed indicator actually appears.
+  final VoidCallback? onReveal;
+  final String? _label;
+  final double _size;
+  String get label => _label ?? stage!.label;
+  double get size => stage?.frame.height ?? _size;
   @override
   State<SnugLoader> createState() => _LoaderState();
 }
@@ -399,7 +427,7 @@ class SnugLoader extends StatefulWidget {
 class _LoaderState extends State<SnugLoader>
     with SingleTickerProviderStateMixin {
   late final AnimationController turn;
-  late final Timer delay;
+  Timer? delay;
   bool visible = false;
   bool motion = false;
   bool enter = true;
@@ -409,15 +437,37 @@ class _LoaderState extends State<SnugLoader>
     super.initState();
     turn = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1540),
+      duration: Duration(milliseconds: widget.stage?.milliseconds ?? 1540),
     );
+    // Direct manipulation needs feedback on the first drag frame.
+    // didChangeDependencies starts the clock if motion is enabled.
+    if (widget.immediate) {
+      visible = true;
+      enter = false;
+      return;
+    }
     // Delay only the indicator. A cached response shouldn't flash a spinner.
     delay = Timer(const Duration(milliseconds: 160), () {
       if (!mounted) return;
       setState(() => visible = true);
+      widget.onReveal?.call();
       syncMotion();
     });
   }
+
+  @override
+  void didUpdateWidget(SnugLoader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.stage == widget.stage) return;
+    turn
+      ..stop()
+      ..duration = Duration(milliseconds: widget.stage?.milliseconds ?? 1540)
+      ..value = 0;
+    syncMotion();
+  }
+
+  bool get _large =>
+      widget.stage == SendMotion.prepare || widget.stage == SendMotion.check;
 
   void syncMotion() {
     if (!visible) return;
@@ -442,7 +492,7 @@ class _LoaderState extends State<SnugLoader>
 
   @override
   void dispose() {
-    delay.cancel();
+    delay?.cancel();
     turn.dispose();
     super.dispose();
   }
@@ -451,8 +501,9 @@ class _LoaderState extends State<SnugLoader>
   Widget build(BuildContext context) => Center(
     widthFactor: 1,
     heightFactor: 1,
-    child: SizedBox.square(
-      dimension: widget.size,
+    child: SizedBox(
+      width: widget.stage?.frame.width ?? widget.size,
+      height: widget.size,
       child: !visible
           ? null
           : Semantics(
@@ -462,16 +513,30 @@ class _LoaderState extends State<SnugLoader>
                 key: ValueKey(enter),
                 tween: Tween(begin: enter ? 0 : 1, end: 1),
                 duration: enter
-                    ? const Duration(milliseconds: 210)
+                    ? Duration(milliseconds: _large ? 310 : 210)
                     : Duration.zero,
-                curve: const Cubic(.22, .78, .24, 1),
+                curve: _large
+                    ? const Cubic(.333, 1, .667, 1)
+                    : const Cubic(.22, .78, .24, 1),
                 child: RepaintBoundary(
-                  child: CustomPaint(painter: _Mark(turn, motion)),
+                  child: CustomPaint(
+                    painter: widget.stage == null
+                        ? _Mark(turn, motion)
+                        : SendPainter(widget.stage!, turn, motion),
+                  ),
                 ),
                 builder: (_, t, child) => Opacity(
                   opacity: t,
                   alwaysIncludeSemantics: true,
-                  child: Transform.scale(scale: .92 + t * .08, child: child),
+                  child: _large
+                      ? Transform.translate(
+                          offset: Offset(0, 5 * (1 - t)),
+                          child: Transform.scale(
+                            scale: .73 + .27 * t + .046 * math.sin(math.pi * t),
+                            child: child,
+                          ),
+                        )
+                      : Transform.scale(scale: .92 + t * .08, child: child),
                 ),
               ),
             ),

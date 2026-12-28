@@ -269,17 +269,29 @@ class NetworkLog {
         )) {
       ok = false;
     }
+    // Replaying the same verified Ethereum head must not reset repair to
+    // page two on every refresh. A missing tail remains unverified until
+    // its exact cursor is read. Never promote an unseen pending receipt.
+    final repairingEther =
+        network == Asset.eth &&
+        !complete &&
+        _ranges.isNotEmpty &&
+        _ranges.first.used.isNotEmpty &&
+        next != null &&
+        rows.values.any((m) => m.asset == Asset.eth && !m.feeOnly && m.missing);
     if (retained &&
         cursor == null &&
         ok &&
         _head != null &&
         !unavailable &&
-        complete &&
+        (complete || repairingEther) &&
         block >= tip &&
         _headEnd == end &&
         _head!.length == fresh.length &&
         fresh.entries.every((e) => _head![e.key]?.sameFacts(e.value) == true) &&
-        !rows.values.any((m) => m.missing || m.height > tip)) {
+        !rows.values.any(
+          (m) => m.height > tip || m.missing && !repairingEther,
+        )) {
       tip = block;
       remember?.call(const []);
       return;
@@ -594,8 +606,15 @@ List<Movement> reconcileActivity(
       failed: failed,
       local: true,
     );
-    rows.putIfAbsent(m.key, () => m);
-    if (!failed && !released && state != NativeStatus.success)
+    final ether = a == Asset.eth && record.token == null;
+    final indexed = rows[m.key];
+    final settled = failed || released || state == NativeStatus.success;
+    // A head page can move a prior ETH receipt outside its range. Its
+    // missing marker must not mask a definitive local settlement.
+    if (indexed == null || ether && indexed.missing && settled) {
+      rows[m.key] = m;
+    }
+    if (!settled && !(ether && indexed != null && indexed.height > 0))
       unresolved.add(m.key);
   }
   // Never replace a new observation, an unsettled local transaction or

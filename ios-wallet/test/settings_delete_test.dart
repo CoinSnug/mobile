@@ -124,8 +124,19 @@ void main() {
           );
           await t.pump();
         }
-        await t.pumpAndSettle();
-        await press('Settings');
+        if (path == _Path.slowRefresh) {
+          // The held first read keeps the Stack moving until we navigate.
+          // Let the entrance finish without advancing to the idle lock.
+          await t.pump(const Duration(milliseconds: 900));
+          await t.pump(const Duration(milliseconds: 250));
+          expect(find.bySemanticsLabel('Connecting wallet'), findsOneWidget);
+          await t.tap(find.text('Settings'));
+          await t.pumpAndSettle();
+          expect(find.bySemanticsLabel('Connecting wallet'), findsNothing);
+        } else {
+          await t.pumpAndSettle();
+          await press('Settings');
+        }
         await press('Review backup');
         await press('Wallet format');
         expect(find.text(vector.a), findsOneWidget);

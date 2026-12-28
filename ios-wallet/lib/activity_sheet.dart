@@ -529,6 +529,7 @@ extension _ActivitySheet on PortfolioActivityState {
     final record = _record(m);
     final status = _status(m, record);
     final depth = _depth(m);
+    final ether = _liveEther(m);
     final failed = status == NativeStatus.failed;
     final released = status == NativeStatus.released;
     final token = a == Asset.usdt;
@@ -571,6 +572,19 @@ extension _ActivitySheet on PortfolioActivityState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _receiptHero(m, status),
+        if (ether != null && !ether.finalized)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              ether.pending
+                  ? 'Incoming ETH spotted by a network provider. The amount can change or disappear before confirmation.'
+                  : record != null && _held(record)
+                  ? 'Included in an Ethereum block. The spending hold stays in place until finality.'
+                  : 'Included in an Ethereum block. Awaiting finality.',
+              textAlign: TextAlign.center,
+              style: _muted,
+            ),
+          ),
         if (online && (checkable || _checks[m.key] != null)) ...[
           const SizedBox(height: 10),
           _receiptCheck(m, status),
@@ -649,7 +663,7 @@ extension _ActivitySheet on PortfolioActivityState {
             _property(
               m.missing || m.saved
                   ? 'Last change'
-                  : m.local
+                  : m.local || ether?.pending == true
                   ? 'Expected change'
                   : 'Wallet change',
               change,

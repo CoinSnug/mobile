@@ -2,14 +2,51 @@
 // directory. The in-memory test service and mocked vault never use a phone,
 // wallet file or Bitcoin network. This file is outside the production library.
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:coinsnug_btc/assets.dart';
+import 'package:coinsnug_btc/fiat.dart';
+import 'package:coinsnug_btc/price_week.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'motion122_test.dart' show MotionFixture;
+
+// Exercise the price-line layout using synthetic quotes in the optional
+// offline capture. No account or market data is fetched for these frames.
+class _SamplePrices implements FiatSource, WeekSource {
+  @override
+  Future<FiatRates> read() async => FiatRates.decode(
+    '{"data":{"currency":"BTC","rates":{"USD":"50000","AUD":"75000","EUR":"45000"}}}',
+  );
+
+  @override
+  Future<WeekHistory?> load(
+    Asset asset,
+    FiatCurrency currency,
+    int hour, {
+    TokenSpec? token,
+  }) async {
+    if (asset != Asset.btc || currency != FiatCurrency.usd || token != null) {
+      return null;
+    }
+    return WeekHistory(
+      hour,
+      currency,
+      List<double>.generate(
+        169,
+        (i) =>
+            47800.0 + 12.5 * i + 440 * math.sin(i / 9) + 190 * math.sin(i / 3),
+      ),
+    );
+  }
+
+  @override
+  void close() {}
+}
 
 Future<void> save(Directory output, String name, ui.Image image) async {
   final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
@@ -64,7 +101,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
 
   label('CoinSnug for Android', 58, 51, 38, const Color(0xff101932));
   label(
-    '12.4   /   Sample wallet   /   390 dp',
+    '12.8.27   /   Sample wallet   /   390 dp',
     w - 58,
     51,
     21,
@@ -102,7 +139,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
   final picture = recorder.endRecording();
   final image = await picture.toImage((w * 2).round(), (h * 2).round());
   try {
-    await save(output, 'CoinSnug-Android-12.4', image);
+    await save(output, 'CoinSnug-Android-12.8.27', image);
   } finally {
     image.dispose();
     picture.dispose();
@@ -119,16 +156,19 @@ void main() {
           .load();
     }
     await (FontLoader(
+      'Manrope',
+    )..addFont(rootBundle.load('assets/Manrope_700Bold.ttf'))).load();
+    await (FontLoader(
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
   testWidgets(
-    'Android 12.4 offline screen review at 390 dp',
+    'Android 12.8.27 offline screen review at 390 dp',
     (t) async {
       final output = Directory(Platform.environment['COINSNUG_FRAMES']!);
       expect(output.listSync(), isEmpty);
       final f = MotionFixture();
-      await f.start(t);
+      await f.start(t, prices: _SamplePrices.new, weeks: _SamplePrices.new);
       const edge = FakeViewPadding(top: 56, bottom: 40);
       t.view
         ..devicePixelRatio = 2
@@ -176,8 +216,13 @@ void main() {
       await capture('lock');
       await f.unlock(t);
       await capture('wallet');
+      expect(find.byKey(const ValueKey('price-sparkline')), findsOneWidget);
       await t.tap(find.text('Send'));
       await capture('send');
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Receive'));
+      await capture('receive');
       await t.tap(find.byType(BackButton));
       await t.pumpAndSettle();
       await t.tap(find.text('Activity'));

@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-
 import 'package:flutter/widgets.dart';
 
 /// Only the independent decorative layers. Never captures or reads the wallet.
@@ -21,8 +20,6 @@ class ChoiceArt extends StatelessWidget {
   static const setupAssets = [
     'assets/entry/choice-setup-back.png',
     'assets/entry/choice-setup-front.png',
-    'assets/entry/choice-mark.png',
-    'assets/entry/choice-drop.png',
     'assets/entry/choice-coin.png',
   ];
   static const lockedAssets = [
@@ -41,7 +38,7 @@ class ChoiceArt extends StatelessWidget {
             clipBehavior: Clip.none,
             fit: StackFit.expand,
             children: !locked
-                ? _drop(p * 1.70)
+                ? _orbit(p * 1.70)
                 : silkWave && p < 1
                 ? _wave(p * 1.70)
                 : _tuck(p * .90),
@@ -51,146 +48,74 @@ class ChoiceArt extends StatelessWidget {
     );
   }
 
-  List<Widget> _drop(double t) {
-    final launch = _flow(t, .047, .42, 2.23);
-    final fall = math.pow(_unit(t, .385, .823), 2.22).toDouble();
-    final roll = _ease(t, .115, .834);
-    final radius =
-        31.1 + 15.9 * _smooth(t, .074, .43) - 19 * _smooth(t, .428, .843);
-    final x =
-        219.96 -
-        18.46 * _smooth(t, .076, .81) +
-        25 * math.sin(2 * math.pi * roll) * math.sin(math.pi * roll);
-    final y =
-        408.24 - 141.3 * launch + 114.56 * fall - 6.2 * _pulse(t, .824, .973);
-    final spread = _flow(t, .19, .718, 2.43);
-    final markAlpha = 1 - _smooth(t, .068, .603);
-    final contact = _pulse(t, .80, .984);
-    final back = 1 - _smooth(t, .305, .877);
-    final front = 1 - _flow(t, .334, 1.009, 3.27);
-    final land = _smooth(t, .813, .976);
-    final turn = roll * 2 * math.pi;
-    final tilt = -.29 * math.sin(math.pi * _smooth(t, .1, .811));
-    final facing = math.cos(turn).abs();
+  // Orbit is driven entirely by the entry clock. Coming back from a setup
+  // form or using Reduce Motion supplies the settled pose directly.
+  List<Widget> _orbit(double t) {
+    final back = 1 - _flow(t, .186, .926, 2.34);
+    final front = 1 - _flow(t, .308, 1.017, 2.42);
+    final position = _OrbitPoint.at(t);
+    final trail = t < 1.132 ? _orbitSamples(t, position) : null;
+    final coin = _place(
+      key: const ValueKey('setup-orbit-coin'),
+      x: position.center.dx,
+      y: position.center.dy,
+      width: 96,
+      height: 96,
+      scale: 1 +
+          (.27 * position.depth - .025) * position.spread +
+          .43 * (1 - _flow(t, 0, .33, 3.3)),
+      roll: position.roll,
+      alpha: 1,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _sprite(setupAssets.last),
+          if (t > .905 && t < 1.28)
+            _paint((c) {
+              c.translate(48, 48);
+              c.clipPath(
+                Path()..addOval(const Rect.fromLTRB(-28, -28, 28, 28)),
+              );
+              _gloss(c, _unit(t, .905, 1.28), 44, strength: .50);
+            }),
+        ],
+      ),
+    );
 
     return [
-      if (markAlpha > 0) ...[
-        _paint((c) => _rings(c, t, spread, markAlpha)),
-        _place(
-          x: 196.5 - 18 * spread,
-          y: 426 + 17 * spread,
-          width: 210,
-          height: 210,
-          scale: 1 + 175 * spread / 210,
-          roll: .75 * spread,
-          alpha: markAlpha,
-          child: _sprite(setupAssets[2]),
-        ),
-      ],
+      if (trail != null)
+        _paint((c) {
+          if (t < 1.02) _orbitRings(c, t);
+          _orbitTrail(c, t, trail, near: false);
+        }),
+      if (!position.near) coin,
       _card(
         front: false,
-        x: 155 - 129 * back,
-        y: 370 + 52 * back + 4 * contact,
-        scale: 1.11 - .244 * back,
-        roll: -.282 - .61 * back,
-        yaw: .887 * back,
-        pitch: -.39 * back,
-        alpha: _smooth(t, .254, .526),
-        light: _unit(t, .489, .923),
+        x: 155 + 55 * back,
+        y: 370 + 44 * back,
+        roll: -.282 - 1.1 * back,
+        yaw: 1.31 * back,
+        pitch: -.42 * back,
+        scale: 1.11 - .45 * back,
+        alpha: _smooth(t, .185, .404),
+        light: _unit(t, .361, .811),
       ),
       _card(
         front: true,
-        x: 241 + 169 * front,
-        y: 389 + 39 * front + 6.2 * contact,
-        scale: 1.14 - .18 * front,
-        roll: .146 + .579 * front - .027 * contact,
-        yaw: -1.067 * front,
-        pitch: -.55 * front,
-        alpha: _smooth(t, .339, .596),
-        dots: _unit(t, .538, .879),
-        light: _unit(t, .771, 1.262),
+        x: 241 - 52 * front,
+        y: 389 - 51 * front,
+        roll: .146 + .92 * front,
+        yaw: -1.3 * front,
+        pitch: .31 * front,
+        scale: 1.14 - .41 * front,
+        alpha: _smooth(t, .314, .574),
+        dots: _unit(t, .506, .876),
+        light: _unit(t, .542, .927),
       ),
-      if (t < 1.276) _paint((c) => _trails(c, t, x, y, radius, roll)),
-      _place(
-        x: x,
-        y: y,
-        width: 96,
-        height: 96,
-        scale: radius / 28,
-        alpha: land,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _sprite(setupAssets[4]),
-            if (t > .977 && t < 1.315)
-              _paint((c) {
-                c.translate(48, 48);
-                c.clipPath(
-                  Path()..addOval(const Rect.fromLTRB(-28, -28, 28, 28)),
-                );
-                _gloss(c, _unit(t, .977, 1.315), 46);
-              }),
-          ],
-        ),
-      ),
-      if (land < 1)
-        _place(
-          x: x,
-          y: y,
-          width: 96,
-          height: 96,
-          scale: radius / 47,
-          roll: tilt,
-          alpha: 1 - land,
-          child: Stack(
-            fit: StackFit.expand,
-            clipBehavior: Clip.none,
-            children: [
-              _paint((c) => _edge(c, turn)),
-              // Rotate the printed face about the vertical diameter. The
-              // reeded edge remains visible even when the face is edge on.
-              Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..setEntry(0, 0, math.max(.001, facing))
-                  ..setEntry(
-                    1,
-                    0,
-                    .255 * math.sin(turn) * (math.cos(turn) < 0 ? -1 : 1),
-                  )
-                  ..setEntry(
-                    0,
-                    3,
-                    6 * math.sin(turn) * (math.cos(turn) < 0 ? -1 : 1),
-                  ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _sprite(setupAssets[3]),
-                    _paint((c) {
-                      c.translate(48, 48);
-                      c.clipPath(
-                        Path()..addOval(const Rect.fromLTRB(-45, -45, 45, 45)),
-                      );
-                      _gloss(
-                        c,
-                        .5 + .52 * math.sin(turn),
-                        70,
-                        strength: .26 * (1 - facing),
-                      );
-                      _stamp(
-                        c,
-                        _smooth(facing, .11, .7) * _smooth(t, .464, .629),
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      if (t > .783 && t < 1.044)
-        _paint((c) => _glint(c, 186, 359, 16, _pulse(t, .783, 1.044))),
+      if (trail != null) _paint((c) => _orbitTrail(c, t, trail, near: true)),
+      if (position.near) coin,
+      if (t > .911 && t < 1.232)
+        _paint((c) => _orbitGlint(c, _pulse(t, .911, 1.232))),
     ];
   }
 
@@ -308,8 +233,9 @@ class ChoiceArt extends StatelessWidget {
               Offset(px, py),
               5.53 * (1 - .28 * k),
               Paint()
-                ..color = Color(i == 5 ? 0xfff1ae2f : 0xff0e1b38)
-                    .withValues(alpha: alpha),
+                ..color = Color(
+                  i == 5 ? 0xfff1ae2f : 0xff0e1b38,
+                ).withValues(alpha: alpha),
             );
           }
         }),
@@ -334,7 +260,11 @@ class ChoiceArt extends StatelessWidget {
     final images = locked ? lockedAssets : setupAssets;
     final face = images[front ? 1 : 0];
     final side = math.sin(yaw).abs() + math.sin(pitch).abs();
+    // Orbit uses the studio's orthographic card projection. The locked
+    // entrance retains the existing camera distance and highlights.
     return _place(
+      key: locked ? null : ValueKey(face),
+      perspective: locked,
       x: x,
       y: y,
       width: 224,
@@ -394,8 +324,9 @@ class ChoiceArt extends StatelessWidget {
                         Offset(p * 5.0, 0),
                         1.32,
                         Paint()
-                          ..color = const Color(0xff8298cd)
-                              .withValues(alpha: u),
+                          ..color = const Color(
+                            0xff8298cd,
+                          ).withValues(alpha: u),
                       );
                     }
                     c.restore();
@@ -419,10 +350,17 @@ class ChoiceArt extends StatelessWidget {
               c.drawRect(
                 _edgeBox.outerRect,
                 Paint()
-                  ..color = const Color(0xff08123c)
-                      .withValues(alpha: .34 * shade),
+                  ..color = const Color(
+                    0xff08123c,
+                  ).withValues(alpha: .34 * shade),
               );
-              _gloss(c, light, 147, strength: .27 * math.sin(math.pi * light));
+              final strength = locked ? .27 : (front ? .61 : .31);
+              _gloss(
+                c,
+                light,
+                147,
+                strength: strength * math.sin(math.pi * light),
+              );
             }),
         ],
       ),
@@ -465,6 +403,8 @@ Widget _sprite(String path) => Image.asset(
 );
 
 Widget _place({
+  Key? key,
+  bool perspective = true,
   required double x,
   required double y,
   required double width,
@@ -477,11 +417,12 @@ Widget _place({
   double pitch = 0,
 }) {
   final projection = Matrix4.identity()
-    ..setEntry(3, 2, -1 / 715)
+    ..setEntry(3, 2, perspective ? -1 / 715 : 0.0)
     ..rotateZ(roll)
     ..rotateX(pitch)
     ..rotateY(yaw);
   return Positioned(
+    key: key,
     left: x - width / 2,
     top: y - height / 2,
     width: width,
@@ -558,85 +499,160 @@ void _gloss(Canvas c, double fraction, double extent, {double strength = .54}) {
   c.restore();
 }
 
-void _rings(Canvas c, double t, double spread, double alpha) {
-  _lamp(c, const Offset(196.5, 435), 250, const Color(0xff739bff), alpha * .38);
-  c.translate(196.5, 426);
-  c.rotate(.23 + t * .61);
-  c.scale(1, .88);
-  for (int i = 0; i < 12; i++) {
-    final radius = 115 + 7.75 * i + 109 * spread;
-    final line = _band(
-      const Offset(-188, -63),
-      const Offset(163, 111),
-      i == 3
-          ? const [
-              Color(0x00edb950),
-              Color(0xffd1962b),
-              Color(0xaaffdaa8),
-              Color(0x20ffc773),
-            ]
-          : const [
-              Color(0x32366bff),
-              Color(0x856392ff),
-              Color(0x26ffffff),
-              Color(0x67325be7),
-            ],
-    );
-    line.color = const Color(0xffffffff)
-        .withValues(alpha: alpha * (.82 - .06 * i));
-    c.drawCircle(Offset.zero, radius, _line(line, .74));
+// Sample the same inclined ellipse for the coin and all five trailing lines.
+// The sign of the depth puts each piece of the arc on the correct side of
+// the cards, even when a frame is skipped during an app switch.
+const _orbitCenter = Offset(201.5, 381.5);
+const _inclination = -.29;
+final _orbitCos = math.cos(_inclination);
+final _orbitSin = math.sin(_inclination);
+
+Offset _tiltOrbit(double x, double y) =>
+    Offset(x * _orbitCos - y * _orbitSin, x * _orbitSin + y * _orbitCos);
+
+class _OrbitPoint {
+  const _OrbitPoint(this.center, this.step, this.depth, this.spread, this.roll);
+
+  final Offset center, step;
+  final double depth, spread, roll;
+  bool get near => depth >= 0;
+
+  factory _OrbitPoint.at(double t) {
+    if (t >= 1.011) {
+      return const _OrbitPoint(_orbitCenter, Offset.zero, 1, 0, 0);
+    }
+    final phase = _unit(t, -.05, 1.02);
+    final angle = 1.31 + 6.56 * (.62 * phase + .38 * _smooth(t, -.05, 1.02));
+    final depth = math.sin(angle);
+    final spread = (.11 + .89 * _flow(t, -.028, .423, 2.24)) *
+        (1 - _smooth(t, .632, 1.011));
+    final x = spread * math.cos(angle);
+    final y = spread * depth;
+    final center = _orbitCenter +
+        _tiltOrbit(156 * x, 87 * y) +
+        Offset(0, 24 * (1 - _flow(t, 0, .27, 3.3)));
+    return _OrbitPoint(center, _tiltOrbit(x, .5 * y), depth, spread, .37 * x);
   }
 }
 
-void _trails(Canvas c, double t, double x, double y, double r, double roll) {
-  final centre = Offset(x, y);
-  final alpha = _pulse(t, .111, .816);
-  _lamp(c, centre, 117, const Color(0xffffe595), .55 * alpha);
-  if (alpha > .001) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(.39);
-    for (int i = 0; i < 3; i++) {
-      final line = _band(Offset(-r, -21), Offset(r, 10), const [
-        Color(0x00f5ac23),
-        Color(0xb9efa727),
-        Color(0x19ffd874),
-      ])..color = const Color(0xffffffff).withValues(alpha: alpha);
-      c.drawArc(
-        Rect.fromCenter(
-          center: Offset.zero,
-          width: 2 * (r + 8 + i * 7),
-          height: 2 * (r + 7 + i * 9),
-        ),
-        roll * 5 + i * .53,
-        3.16,
-        false,
-        _line(line, 1.3 - i * .31),
-      );
+// The studio uses a 425 ms tail. Sample by elapsed time rather than frame
+// count so 60 Hz and 120 Hz displays get the same arc and fade.
+const _segments = 51;
+final _orbitWeights = List<double>.generate(
+  _segments + 1,
+  (i) => math.pow(i / _segments, 1.1).toDouble(),
+  growable: false,
+);
+
+List<_OrbitPoint?> _orbitSamples(double t, _OrbitPoint coin) =>
+    List<_OrbitPoint?>.generate(_segments + 1, (j) {
+      if (j == _segments) return coin;
+      final time = t - .425 * (1 - j / _segments);
+      return time < 0 ? null : _OrbitPoint.at(time);
+    }, growable: false);
+
+void _orbitRings(Canvas c, double t) {
+  final a = (1 - _smooth(t, .672, 1.02)) * _smooth(t, -.02, .25);
+  final scale = .68 + .32 * _flow(t, 0, .5, 3.3);
+  _lamp(c, _orbitCenter, 170, const Color(0xff609cff), .27 * a);
+  c.save();
+  c.translate(_orbitCenter.dx, _orbitCenter.dy);
+  c.rotate(_inclination);
+  for (var i = 0; i < 4; i++) {
+    final radius = (152 + 8 * i) * scale;
+    final ink = _band(const Offset(-170, 0), const Offset(170, 0), [
+      const Color(0x004e91ff),
+      i == 1 ? _tone(const Color(0xffeca12e), a * 179 / 255)
+          : _tone(const Color(0xff5393f7), a * 161 / 255),
+      _tone(_white, a),
+      _tone(const Color(0xff5185e8), a * 178 / 255),
+      _tone(const Color(0xff4879ee), a * 23 / 255),
+    ]);
+    c.drawOval(
+      Rect.fromCenter(
+        center: Offset.zero,
+        width: 2 * radius,
+        height: 2 * radius * (.53 + .026 * i),
+      ),
+      _line(ink, i == 1 ? 1.3 : .78),
+    );
+  }
+  c.restore();
+}
+
+void _orbitTrail(
+  Canvas c,
+  double t,
+  List<_OrbitPoint?> samples, {
+  required bool near,
+}) {
+  const colors = [
+    Color(0xff7db2ff),
+    Color(0xffffcf4d),
+    Color(0xffe79a13),
+    _white,
+    Color(0xff7db2ff),
+  ];
+  final a = (1 - _smooth(t, .847, 1.132)) * _smooth(t, -.014, .18);
+  final ink = Paint()..strokeCap = StrokeCap.round;
+  final spark = Paint();
+  for (var m = -2; m <= 2; m++) {
+    ink.strokeWidth = m == 0 ? 2.8 : 1.07;
+    spark.color = _tone(m.isEven ? const Color(0xffffb423) : _white, a);
+    Offset? previous;
+    for (var j = 0; j <= _segments; j++) {
+      final sample = samples[j];
+      if (sample == null || sample.near != near) {
+        previous = null;
+        continue;
+      }
+      final u = j / _segments;
+      final point = sample.center + sample.step * (m * (4.2 + 4.7 * (1 - u)));
+      if (previous != null) {
+        ink.color = _tone(colors[m + 2], a * _orbitWeights[j]);
+        c.drawLine(previous, point, ink);
+      }
+      if (m != 0 && j % 4 == 0 && j < 42) {
+        final jitter = math.sin(j * 1223.67 + m * 32.32);
+        c.drawCircle(
+          point.translate(6 * jitter, 8 * jitter),
+          math.max(.4, (1.22 + .55 * jitter) * u),
+          spark,
+        );
+      }
+      previous = point;
     }
+  }
+  final coin = samples.last!;
+  if (coin.near == near && coin.spread > 0) {
+    _lamp(c, coin.center, 66, const Color(0xffffd868), .55 * coin.spread);
+  }
+}
+
+void _orbitGlint(Canvas c, double alpha) {
+  c.translate(185, 359);
+  c.rotate(-.36);
+  const size = 18.0;
+  _lamp(c, Offset.zero, size * 1.38, const Color(0xffffb714), .67 * alpha);
+  _lamp(c, Offset.zero, size * .56, const Color(0xfffff29b), alpha);
+  c.save();
+  for (final length in [1.0, .68]) {
+    c.save();
+    c.scale(.08, length);
+    _lamp(c, Offset.zero, size * 1.48, _white, alpha);
     c.restore();
+    c.rotate(math.pi / 2);
   }
-  if (t < .819) return;
-  final wave = 1 - _unit(t, .819, 1.276);
-  final k = 1 - wave * wave;
-  for (int i = 0; i < 4; i++) {
-    final f = i / 3;
-    final radius = 27.7 + 71.3 * k + f * (1 + 27.2 * k);
-    final line =
-        _band(
-            Offset(201.5 - radius, 381.5 - radius),
-            Offset(201.5 + radius, 381.5 + radius),
-            const [
-              Color(0x16ffd873),
-              Color(0x90eea01a),
-              Color(0x4df8d47d),
-              Color(0x26ffd973),
-            ],
-          )
-          ..color = const Color(0xffffffff)
-              .withValues(alpha: .88 * (1 - _smooth(t, .819, 1.276)));
-    c.drawCircle(const Offset(201.5, 381.5), radius, _line(line, 1 - f * .6));
-  }
+  c.restore();
+  const r = size * .87;
+  final star = Path()
+    ..moveTo(0, -r)
+    ..quadraticBezierTo(.05 * r, -.05 * r, .74 * r, 0)
+    ..quadraticBezierTo(.05 * r, .05 * r, 0, r)
+    ..quadraticBezierTo(-.05 * r, .05 * r, -.74 * r, 0)
+    ..quadraticBezierTo(-.05 * r, -.05 * r, 0, -r)
+    ..close();
+  c.drawPath(star, Paint()..color = _tone(_white, alpha));
 }
 
 void _glint(Canvas c, double x, double y, double r, double alpha) {
@@ -655,79 +671,6 @@ void _glint(Canvas c, double x, double y, double r, double alpha) {
     Offset.zero,
     r * .085,
     Paint()..color = const Color(0xfffffff3).withValues(alpha: alpha),
-  );
-}
-
-void _edge(Canvas c, double turn) {
-  final facing = math.cos(turn).abs();
-  final depth = math.sin(turn).abs();
-  c.save();
-  c.translate(50, 55);
-  c.scale(.28 + .72 * facing, .98);
-  _lamp(c, Offset.zero, 60, const Color(0xff603914), .38);
-  c.restore();
-  if (depth < .001) return;
-  c.translate(48, 48);
-  final half = 45 * facing + 6 * depth;
-  final body = Path()
-    ..addRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTRB(-half, -46, half, 46),
-        Radius.elliptical(45 * facing, 46),
-      ),
-    );
-  c.drawPath(
-    body,
-    _band(const Offset(0, -46), const Offset(0, 46), const [
-      Color(0xffd6790f),
-      Color(0xfffcda91),
-      Color(0xffb36909),
-      Color(0xffeda038),
-      Color(0xffa35406),
-      Color(0xffca7911),
-      Color(0xffffd890),
-      Color(0xffad5102),
-    ]),
-  );
-  if (depth < .33) return;
-  c.clipPath(body);
-  final ribs = Paint()
-    ..color = const Color(0xff813905).withValues(alpha: .36 * depth)
-    ..strokeWidth = .66;
-  for (int i = -30; i <= 30; i++) {
-    final y = 46 * math.sin(i * .052);
-    c.drawLine(Offset(-half, y), Offset(half, y), ribs);
-  }
-}
-
-void _stamp(Canvas c, double alpha) {
-  if (alpha <= 0) return;
-  c.scale(2);
-  c.translate(-12, -12);
-  final ink = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeJoin = StrokeJoin.round
-    ..strokeCap = StrokeCap.round
-    ..color = const Color(0xff552604).withValues(alpha: alpha)
-    ..strokeWidth = 1.86;
-  c.drawPath(
-    Path()
-      ..moveTo(2.7, 9)
-      ..quadraticBezierTo(2.7, 6.6, 4.65, 6.04)
-      ..lineTo(15.3, 2.85)
-      ..quadraticBezierTo(17.55, 2.14, 17.6, 4.6)
-      ..lineTo(17.6, 7.3)
-      ..addRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(2.55, 7.5, 18.9, 13.55),
-          const Radius.circular(3.42),
-        ),
-      )
-      ..moveTo(9.03, 14.25)
-      ..lineTo(14.97, 14.25)
-      ..moveTo(12, 11.28)
-      ..lineTo(12, 17.22),
-    ink,
   );
 }
 
@@ -753,14 +696,15 @@ List<int> _triangleIndices() {
 }
 
 final _waveColors = List.generate(_waveRows + 1, (i) {
+  // Tidal colours apply only to the silk behind the locked wallet.
   const palette = [
-    Color(0xff122ba6),
-    Color(0xff2038d9),
-    Color(0xff2a59ff),
-    Color(0xff6293ff),
-    Color(0xffb8d9ff),
-    Color(0xff547afa),
-    Color(0xff1937d6),
+    Color(0xff6499f0),
+    Color(0xff83bbff),
+    Color(0xff9fc5ff),
+    Color(0xffc5deff),
+    Color(0xfff0f8ff),
+    Color(0xffbce4ff),
+    Color(0xff689ef8),
   ];
 
   final v = (i / _waveRows) * (palette.length - 1);

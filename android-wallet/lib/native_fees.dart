@@ -236,7 +236,12 @@ extension _NativePricing on _Home {
         ? '${a.format(input)} + $fee'
         : a.format(input + q.fee);
 
-    Widget row(String label, String? value, {bool strong = false}) => Padding(
+    Widget row(
+      String label,
+      String? value, {
+      bool strong = false,
+      bool loading = false,
+    }) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: OverflowBar(
         alignment: MainAxisAlignment.spaceBetween,
@@ -251,7 +256,10 @@ extension _NativePricing on _Home {
               fontSize: 14.5,
             ),
           ),
-          QuotedValue(value ?? '—', strong: strong),
+          if (loading)
+            const SnugLoader.send(SendMotion.fee)
+          else
+            QuotedValue(value ?? '—', strong: strong),
         ],
       ),
     );
@@ -313,7 +321,8 @@ extension _NativePricing on _Home {
                 : token
                 ? 'Maximum ETH fee'
                 : 'Estimated fee',
-            _quoting ? 'Checking…' : fee,
+            fee,
+            loading: _quoting,
           ),
           const SizedBox(height: 6),
           Container(

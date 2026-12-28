@@ -42,7 +42,6 @@ void main() {
               child: Column(
                 children: [
                   BitcoinPanel(
-                    unlocked: false,
                     value: value,
                     concealed: false,
                     status: status,

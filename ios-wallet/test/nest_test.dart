@@ -31,7 +31,7 @@ void main() {
     variant: ios,
   );
 
-  testWidgets('Coin Drop gates both setup actions at 1170 ms', (t) async {
+  testWidgets('Orbit gates both setup actions at 1170 ms', (t) async {
     final f = MotionFixture();
     await f.start(t, empty: true);
     await t.pump();
@@ -53,6 +53,11 @@ void main() {
       await t.pump(Duration(milliseconds: ms - previous));
       previous = ms;
       f.entry(t, empty: true, progress: ms / 1700);
+      // Sample the chosen orbit on both sides of the cards and at rest.
+      if (ms == 250) f.orbit(t, const Offset(95.55, 427.59));
+      if (ms == 500) f.orbit(t, const Offset(174.69, 298.72), behind: true);
+      if (ms == 750) f.orbit(t, const Offset(318.12, 358.14), behind: false);
+      if (ms >= 1040) f.orbit(t, const Offset(201.5, 381.5), behind: false);
       for (final label in ['Create wallet', 'Restore wallet']) {
         expect(
           find.text(label).hitTestable(),

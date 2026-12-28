@@ -1,4 +1,4 @@
-import 'package:coinsnug_btc/coin_art.dart';
+import 'package:coinsnug_btc/transfer_art.dart';
 import 'package:coinsnug_btc/qr.dart';
 import 'package:coinsnug_btc/ripple.dart';
 import 'package:flutter/material.dart';
@@ -63,10 +63,10 @@ void main() {
 
         await tap(find.text('Send'));
         expect(find.byType(RippleAmount), findsOneWidget);
-        expect(find.byType(WalletArt), findsOneWidget);
+        expect(find.byType(TransferArt), findsOneWidget);
         expect(t.getRect(amount).bottom, lessThan(t.getRect(address).top));
         expect(
-          t.getRect(find.byType(WalletArt)).bottom,
+          t.getRect(find.byType(TransferArt)).bottom,
           lessThanOrEqualTo(t.getRect(find.text('Bitcoin address')).top + .1),
         );
         expect(find.byTooltip('Paste address'), findsNothing);

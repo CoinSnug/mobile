@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/finish.dart' show SnugLoader, SendMotion;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -394,7 +395,12 @@ void main() {
         await tap(scan);
         if (mode == 'cancel') {
           await t.pump(const Duration(milliseconds: 300));
+          expect(
+            t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+            SendMotion.camera,
+          );
           await press('Cancel');
+          expect(find.bySemanticsLabel('Starting camera'), findsNothing);
           await t.pump(const Duration(milliseconds: 150));
           expect(address(), vector.a);
         } else {

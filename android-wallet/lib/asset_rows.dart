@@ -1,12 +1,59 @@
 import 'package:coinsnug_btc/wallet_material.dart';
 
 import 'assets.dart';
+import 'fiat.dart';
 import 'finish.dart';
 import 'gold_thread.dart';
 
-/// Shorten a token's exact decimal string only for the dashboard. Issued
-/// currencies may have negative balances and extremely small fractions.
-String dashboardTokenAmount(String amount) {
+// The original immutable order also breaks ties. Never sort the shared enum
+// or persist which assets this wallet holds.
+const defaultDashboardOrder = Asset.values;
+
+List<Asset> dashboardAssetOrder(
+  Map<Asset, BigInt?> balances,
+  FiatRates? rates,
+  FiatCurrency currency,
+) {
+  final funded = <Asset, FiatAmount?>{};
+  for (final asset in defaultDashboardOrder) {
+    final units = balances[asset];
+    if (units != null && units > BigInt.zero) {
+      funded[asset] = rates?.holdingValue(asset, units, currency);
+    }
+  }
+  if (funded.isEmpty) return defaultDashboardOrder;
+
+  final ranked = funded.keys.toList()
+    ..sort((a, b) {
+      final left = funded[a], right = funded[b];
+      // Unpriced holdings follow priced ones, ahead of zero or unknown rows.
+      // Don't compare unlike coin counts or round to the displayed precision.
+      if (left == null && right != null) return 1;
+      if (left != null && right == null) return -1;
+      if (left != null && right != null) {
+        final byValue = (right.n * left.d).compareTo(left.n * right.d);
+        if (byValue != 0) return byValue;
+      }
+      return a.index.compareTo(b.index);
+    });
+  return [
+    ...ranked,
+    for (final asset in defaultDashboardOrder)
+      if (!funded.containsKey(asset)) asset,
+  ];
+}
+
+/// Dashboard balances indicate amounts smaller than the display precision.
+String dashboardTokenAmount(String amount) =>
+    _shortAmount(amount, exactWhenTiny: false);
+
+/// Activity rows show the actual transfer when eight places would show zero.
+String activityRowAmount(String amount) =>
+    _shortAmount(amount, exactWhenTiny: true);
+
+// Work on the exact decimal digits. Tokens may have up to 255 decimal places
+// and issued currencies may have negative balances.
+String _shortAmount(String amount, {required bool exactWhenTiny}) {
   final point = amount.indexOf('.');
   if (point < 0) return amount;
   final whole = amount.substring(0, point);
@@ -17,6 +64,7 @@ String dashboardTokenAmount(String amount) {
   if (digits.isNotEmpty) return '$whole.$digits';
   if (whole != '0' && whole != '-0') return whole;
   if (!fraction.contains(RegExp('[1-9]'))) return '0';
+  if (exactWhenTiny) return amount;
   return whole == '-0' ? '>-0.00000001' : '<0.00000001';
 }
 
@@ -29,45 +77,103 @@ class AssetRows extends StatelessWidget {
     required this.balances,
     required this.concealed,
     required this.onSelect,
+    this.order = defaultDashboardOrder,
+    this.progressLabel,
   });
 
   final Asset selected;
+  final List<Asset> order;
   final Map<Asset, String> balances;
   final bool concealed;
   final ValueChanged<Asset>? onSelect;
+  final String? progressLabel;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Semantics(
-      key: const ValueKey('asset-list'),
-      container: true,
-      explicitChildNodes: true,
-      label: 'Assets',
-      child: SnugSurface(
-        padding: const EdgeInsets.all(5),
-        child: Column(
-          children: [
-            for (final asset in Asset.values)
-              GoldReveal(
-                switch (asset) {
-                  Asset.btc => GoldPart.row0,
-                  Asset.eth => GoldPart.row1,
-                  Asset.sol => GoldPart.row2,
-                  Asset.bnb || Asset.xrp || Asset.usdt => GoldPart.row3,
-                },
-                child: _AssetButton(
-                  asset: asset,
-                  selected: selected == asset,
-                  amount: concealed ? null : balances[asset] ?? '—',
-                  onPressed: onSelect == null ? null : () => onSelect!(asset),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _AssetGap(progressLabel),
+      Semantics(
+        key: const ValueKey('asset-list'),
+        container: true,
+        explicitChildNodes: true,
+        label: 'Assets',
+        child: SnugSurface(
+          padding: const EdgeInsets.all(5),
+          child: Column(
+            children: [
+              for (final asset in concealed ? defaultDashboardOrder : order)
+                GoldReveal(
+                  switch (asset) {
+                    Asset.btc => GoldPart.row0,
+                    Asset.eth => GoldPart.row1,
+                    Asset.sol => GoldPart.row2,
+                    Asset.bnb || Asset.xrp || Asset.usdt => GoldPart.row3,
+                  },
+                  key: ValueKey(asset),
+                  child: _AssetButton(
+                    asset: asset,
+                    selected: selected == asset,
+                    amount: concealed ? null : balances[asset] ?? '—',
+                    onPressed: onSelect == null ? null : () => onSelect!(asset),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
+    ],
   );
+}
+
+/// Reserve a real row between the shortcuts and assets. The stack and its
+/// accessible label leave immediately on completion. The empty space closes
+/// independently, so refresh in the toolbar never shifts the list.
+class _AssetGap extends StatefulWidget {
+  const _AssetGap(this.label);
+  final String? label;
+
+  @override
+  State<_AssetGap> createState() => _AssetGapState();
+}
+
+class _AssetGapState extends State<_AssetGap> {
+  bool expanded = false;
+
+  @override
+  void didUpdateWidget(_AssetGap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.label == null) expanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = widget.label;
+    final still =
+        MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled;
+    // A 40 pt slot leaves the sixth asset icon above the bottom rail on
+    // an 852 pt phone. Use up to 16 more points on taller displays.
+    final room = (MediaQuery.sizeOf(context).height - 812).clamp(40.0, 56.0);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 16, end: expanded ? room : 16),
+      duration: still ? Duration.zero : const Duration(milliseconds: 220),
+      curve: Curves.easeInOutCubic,
+      builder: (_, gap, child) => SizedBox(
+        height: gap,
+        child: Center(child: child),
+      ),
+      child: label == null
+          ? null
+          : IgnorePointer(
+              child: SnugLoader.send(
+                SendMotion.process,
+                label: label,
+                onReveal: () => setState(() => expanded = true),
+              ),
+            ),
+    );
+  }
 }
 
 class _AssetButton extends StatelessWidget {
@@ -124,8 +230,14 @@ class _AssetButton extends StatelessWidget {
           ),
           child: Material(
             color: Colors.transparent,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onPressed,
+              // PressScale and the selected tint provide feedback. Keep
+              // ink inside this row even when live balances reorder it.
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: const Color(0x0b2745ba),
               borderRadius: radius,
               excludeFromSemantics: true,
               child: ConstrainedBox(
@@ -295,7 +407,9 @@ class _CoinPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (!size.isFinite || size.isEmpty) return;
     canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.scale(size.width / 36, size.height / 36);
     const centre = Offset(18, 18);
     final (top, bottom) = switch (asset) {

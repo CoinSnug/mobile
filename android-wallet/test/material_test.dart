@@ -1,7 +1,7 @@
+import 'package:coinsnug_btc/tidal.dart';
 import 'package:coinsnug_btc/artwork.dart';
 import 'package:coinsnug_btc/inlay.dart' show inlayMark;
 import 'package:coinsnug_btc/motion.dart' show wordmark;
-
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:coinsnug_btc/coin_art.dart';
@@ -235,7 +235,6 @@ void main() {
             child: SizedBox(
               width: width - 40,
               child: BitcoinPanel(
-                unlocked: true,
                 value: value,
                 concealed: hidden,
                 status: hidden
@@ -253,6 +252,71 @@ void main() {
         ),
       ),
     ),
+  );
+
+  testWidgets(
+    'The gold bead and falling drop land on one identical Tidal surface',
+    (t) async {
+      final key = GlobalKey();
+      Future<_Frame> frame(TidalEntrance entry, int ms) async {
+        await t.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(),
+            child: Center(
+              child: SizedBox(
+                width: 393,
+                height: 238,
+                child: RepaintBoundary(
+                  key: key,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: TidalBand(
+                      entrance: entry,
+                      clock: AlwaysStoppedAnimation(ms / 850),
+                      drift: false,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        return _capture(t, key, pixelRatio: 2);
+      }
+
+      int gold(_Frame image, Rect area) {
+        final bytes = image._region(area);
+        var count = 0;
+        for (int i = 0; i < bytes.length; i += 4) {
+          if (bytes[i] > 200 && bytes[i] - bytes[i + 2] > 70) count++;
+        }
+        return count;
+      }
+
+      const above = Rect.fromLTRB(.4, 0, .6, .56);
+      const left = Rect.fromLTRB(0, .64, .4, .96);
+      final bead = await frame(TidalEntrance.goldTrail, 265);
+      final drop = await frame(TidalEntrance.ripple, 265);
+      expect(gold(bead, left), greaterThan(350));
+      expect(gold(bead, above), 0);
+      expect(gold(drop, above), greaterThan(400));
+      expect(gold(drop, left), 0);
+      final wave = await frame(TidalEntrance.goldTrail, 850);
+      final other = await frame(TidalEntrance.ripple, 850);
+      expect(listEquals(wave.rgba, other.rgba), isTrue);
+      expect(gold(wave, left), greaterThan(80));
+      expect(gold(wave, above), 0);
+      for (int n = 0; n < 10; n++) {
+        final pixels = wave._region(
+          Rect.fromLTRB(n / 10, .59, (n + 1) / 10, .945),
+        );
+        var blue = 0;
+        for (int i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 2] - pixels[i] > 32) blue++;
+        }
+        expect(blue, greaterThan(100));
+      }
+    },
   );
 
   testWidgets('Stillwater strands span the display below a clear balance', (
@@ -303,7 +367,7 @@ void main() {
 
   for (final reduce in [false, true]) {
     testWidgets(
-      'Stillwater glints only once, independent of balance refresh. Reduced motion $reduce',
+      'Tidal drifts continuously without moving balances. Reduced motion $reduce',
       (t) async {
         final boundary = GlobalKey();
         Widget build(String amount) => RepaintBoundary(
@@ -311,7 +375,7 @@ void main() {
           child: scene(amount, reduce: reduce),
         );
         Future<_Frame> capture() async {
-          final rect = t.getRect(find.byType(WalletArt));
+          final rect = t.getRect(find.byType(TidalBand));
           final image = await _capture(t, boundary);
           return _Frame(
             rect.width.round(),
@@ -342,7 +406,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 720));
         final resting = await capture();
         expect(listEquals(first.amount, lit.amount), isTrue);
-        expect(listEquals(first.wave, resting.wave), isTrue);
+        expect(listEquals(first.wave, resting.wave), reduce);
         expect(listEquals(lit.wave, resting.wave), reduce);
         expect(t.binding.hasScheduledFrame, isFalse);
         await t.pumpWidget(build('0.00187432 BTC'));
@@ -351,7 +415,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 480));
         final refreshed = await capture();
         expect(listEquals(resting.amount, refreshed.amount), isFalse);
-        expect(listEquals(resting.wave, refreshed.wave), isTrue);
+        expect(listEquals(resting.wave, refreshed.wave), reduce);
         expect(t.binding.hasScheduledFrame, isFalse);
       },
     );

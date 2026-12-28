@@ -100,7 +100,7 @@ class LaunchFrame extends StatelessWidget {
           final ms = clock.value * Pace.launch.inMilliseconds;
           final wait = ms < 1170;
           // Blend the native-matched first frame into the blue silk only.
-          // A storage check, a prompt and Coin Drop have their own covers.
+          // A storage check, a prompt and Orbit have their own covers.
           final opacity = silkWave
               ? 1.0 - Pace.smooth(ms, 5, 145)
               : covered

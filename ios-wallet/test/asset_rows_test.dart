@@ -39,7 +39,6 @@ Widget _view({
               children: [
                 BitcoinPanel(
                   asset: selected,
-                  unlocked: false,
                   value: balances[selected],
                   fiatValue: balances[selected] == null ? '—' : '31.25',
                   fiatCode: 'AUD',
@@ -75,6 +74,104 @@ void main() {
           .load();
     }
   });
+
+  testWidgets('A BNB press can outlive its row without touching a dead view', (
+    t,
+  ) async {
+    t.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 1400);
+    addTearDown(t.view.reset);
+    for (final cancel in [true, false]) {
+      await t.pumpWidget(_view());
+      final row = _button(Asset.bnb);
+      final ink = find.descendant(of: row, matching: find.byType(InkWell));
+      final material = find.descendant(of: row, matching: find.byType(Material));
+      expect(t.widget<Material>(material).clipBehavior, Clip.antiAlias);
+      expect(t.widget<InkWell>(ink).splashFactory, NoSplash.splashFactory);
+      final press = await t.startGesture(t.getCenter(row));
+      await t.pump(const Duration(milliseconds: 30));
+      await t.pumpWidget(const SizedBox.shrink());
+      await press.moveBy(const Offset(1, 1));
+      if (cancel) {
+        await press.cancel();
+      } else {
+        await press.up();
+      }
+      await t.pump();
+      expect(t.takeException(), isNull);
+    }
+  });
+
+  for (final reduce in [false, true]) {
+    testWidgets('Asset gap tracks visible work only, Reduce Motion = $reduce', (
+      t,
+    ) async {
+      final rows = find.byKey(const ValueKey('asset-list'));
+      final stack = find.byType(SnugLoader);
+      Future<void> show(String? stage) => t.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reduce),
+          child: MaterialApp(
+            theme: Snug.theme(),
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(disableAnimations: reduce),
+                child: SingleChildScrollView(
+                  child: AssetRows(
+                    selected: Asset.btc,
+                    balances: _balances,
+                    concealed: false,
+                    onSelect: (_) {},
+                    progressLabel: stage,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await show(null);
+      await t.pumpAndSettle();
+      final initial = t.getRect(rows);
+      expect(initial.top, 16);
+      await show('Connecting wallet');
+      await t.pump(const Duration(milliseconds: 159));
+      expect(t.getRect(rows), initial);
+      await show(null);
+      await t.pump(const Duration(milliseconds: 120));
+      expect(t.getRect(rows), initial);
+      expect(stack, findsNothing);
+      await show('Connecting wallet');
+      await t.pump(const Duration(milliseconds: 160));
+      await t.pump(const Duration(milliseconds: 108));
+      final middle = t.getRect(rows);
+      if (reduce) {
+        expect(middle.top, 40);
+      } else {
+        expect(middle.top, inExclusiveRange(18, 38));
+      }
+      expect(t.getCenter(stack).dy, closeTo(middle.top / 2, .01));
+      await t.pump(const Duration(milliseconds: 140));
+      expect(t.getRect(rows), initial.translate(0, 24));
+      expect(t.getCenter(stack).dy, 20);
+      final loaderState = t.state(stack);
+      await show('Processing payment');
+      expect(t.state(stack), same(loaderState));
+      expect(t.getRect(rows), initial.translate(0, 24));
+      await show(null);
+      expect(stack, findsNothing);
+      await t.pump(const Duration(milliseconds: 108));
+      if (reduce) {
+        expect(t.getRect(rows), initial);
+      } else {
+        expect(t.getRect(rows).top, inExclusiveRange(18, 38));
+      }
+      await t.pumpAndSettle();
+      expect(t.getRect(rows), initial);
+      await t.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   test('Dashboard token amounts truncate exact digits without losing dust', () {
     const large = '9007199254740993123456789012345';

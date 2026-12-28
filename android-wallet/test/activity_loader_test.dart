@@ -75,20 +75,23 @@ void main() {
     log = r.log;
   });
 
-  test('Initial load reaches twenty or more SOL movements despite an older chart cutoff', () async {
-    r.queue.addAll([
-      _page(List.generate(12, (i) => 100 - i), next: 89),
-      _page(List.generate(12, (i) => 88 - i), next: 77),
-    ]);
-    await r.fetch(auto: true);
-    expect(r.requests, [null, _id(89)]);
-    expect(log.rows, hasLength(24));
-    expect(log.next, _id(77));
-    expect(log.reliable, isTrue);
-    expect(log.busy, isFalse);
-    expect(log.canLoadMore, isTrue);
-    expect(log.retrying, isFalse);
-  });
+  test(
+    'Initial load reaches twenty or more SOL movements despite an older chart cutoff',
+    () async {
+      r.queue.addAll([
+        _page(List.generate(12, (i) => 100 - i), next: 89),
+        _page(List.generate(12, (i) => 88 - i), next: 77),
+      ]);
+      await r.fetch(auto: true);
+      expect(r.requests, [null, _id(89)]);
+      expect(log.rows, hasLength(24));
+      expect(log.next, _id(77));
+      expect(log.reliable, isTrue);
+      expect(log.busy, isFalse);
+      expect(log.canLoadMore, isTrue);
+      expect(log.retrying, isFalse);
+    },
+  );
 
   test(
     'Sparse signatures advance without spinning or assuming no activity',
@@ -147,30 +150,33 @@ void main() {
     },
   );
 
-  test('A gap stops automatic requests. Later verified rows stay visible until retry fills it', () async {
-    r.queue.addAll([
-      _page([100, 99], next: 99),
-      _page([98, 96, 95], next: 98, ok: false),
-    ]);
-    await r.fetch(auto: true);
-    expect(r.requests, [null, _id(99)]);
-    expect(log.rows, hasLength(5));
-    expect(log.next, _id(98));
-    expect(log.reliable, isFalse);
-    r.queue.add(_page([96, 95], next: 98, ok: false));
-    await r.fetch(older: true);
-    expect(log.next, _id(98));
-    expect(log.unavailable, isFalse);
-    r.queue.add(_page([97, 96, 95], next: 95));
-    await r.fetch(older: true);
-    expect(r.requests, [null, _id(99), _id(98), _id(98)]);
-    expect(
-      log.rows.keys,
-      unorderedEquals([for (var i = 95; i <= 100; i++) _key(i)]),
-    );
-    expect(log.next, _id(95));
-    expect(log.reliable, isTrue);
-  });
+  test(
+    'A gap stops automatic requests. Later verified rows stay visible until retry fills it',
+    () async {
+      r.queue.addAll([
+        _page([100, 99], next: 99),
+        _page([98, 96, 95], next: 98, ok: false),
+      ]);
+      await r.fetch(auto: true);
+      expect(r.requests, [null, _id(99)]);
+      expect(log.rows, hasLength(5));
+      expect(log.next, _id(98));
+      expect(log.reliable, isFalse);
+      r.queue.add(_page([96, 95], next: 98, ok: false));
+      await r.fetch(older: true);
+      expect(log.next, _id(98));
+      expect(log.unavailable, isFalse);
+      r.queue.add(_page([97, 96, 95], next: 95));
+      await r.fetch(older: true);
+      expect(r.requests, [null, _id(99), _id(98), _id(98)]);
+      expect(
+        log.rows.keys,
+        unorderedEquals([for (var i = 95; i <= 100; i++) _key(i)]),
+      );
+      expect(log.next, _id(95));
+      expect(log.reliable, isTrue);
+    },
+  );
 
   test(
     'Load older around a persistent gap without falsely completing the chart',
@@ -209,41 +215,47 @@ void main() {
     },
   );
 
-  test('Failed older reads retry the interrupted cursor without discarding verified rows', () async {
-    r.queue.addAll([
-      _page([80, 79], next: 79),
-      Exception('read failed'),
-    ]);
-    await r.fetch(auto: true);
-    expect(log.unavailable, isTrue);
-    expect(log.rows, hasLength(2));
-    expect(log.retrying, isTrue);
-    r.queue.add(_page([78, 77]));
-    await r.fetch(older: true);
-    expect(r.requests, [null, _id(79), _id(79)]);
-    expect(log.unavailable, isFalse);
-    expect(log.rows, hasLength(4));
-    expect(log.complete, isTrue);
-  });
+  test(
+    'Failed older reads retry the interrupted cursor without discarding verified rows',
+    () async {
+      r.queue.addAll([
+        _page([80, 79], next: 79),
+        Exception('read failed'),
+      ]);
+      await r.fetch(auto: true);
+      expect(log.unavailable, isTrue);
+      expect(log.rows, hasLength(2));
+      expect(log.retrying, isTrue);
+      r.queue.add(_page([78, 77]));
+      await r.fetch(older: true);
+      expect(r.requests, [null, _id(79), _id(79)]);
+      expect(log.unavailable, isFalse);
+      expect(log.rows, hasLength(4));
+      expect(log.complete, isTrue);
+    },
+  );
 
-  test('Disjoint head refresh retains old pages, then reconnects at a finalized signature', () async {
-    log.accept(_page([90, 89], next: 89));
-    log.accept(_page([88, 87], next: 87), cursor: _id(89));
-    r.queue.add(_page([94, 93], next: 93));
-    await r.fetch();
-    expect(log.rows, hasLength(6));
-    expect(log.reliable, isFalse);
-    expect(log.next, _id(93));
-    r.queue.add(_page([92, 91, 90], next: 90));
-    await r.fetch(older: true);
-    expect(log.rows, hasLength(8));
-    expect(log.reliable, isTrue);
-    expect(log.next, _id(87));
-    r.queue.add(_page([95, 94, 93], next: 93));
-    await r.fetch();
-    expect(log.rows, hasLength(9));
-    expect(log.next, _id(87));
-  });
+  test(
+    'Disjoint head refresh retains old pages, then reconnects at a finalized signature',
+    () async {
+      log.accept(_page([90, 89], next: 89));
+      log.accept(_page([88, 87], next: 87), cursor: _id(89));
+      r.queue.add(_page([94, 93], next: 93));
+      await r.fetch();
+      expect(log.rows, hasLength(6));
+      expect(log.reliable, isFalse);
+      expect(log.next, _id(93));
+      r.queue.add(_page([92, 91, 90], next: 90));
+      await r.fetch(older: true);
+      expect(log.rows, hasLength(8));
+      expect(log.reliable, isTrue);
+      expect(log.next, _id(87));
+      r.queue.add(_page([95, 94, 93], next: 93));
+      await r.fetch();
+      expect(log.rows, hasLength(9));
+      expect(log.next, _id(87));
+    },
+  );
 
   test(
     'Confirmed rows cannot be promoted by a later tip if they disappeared',
@@ -313,23 +325,26 @@ void main() {
     },
   );
 
-  test('Lamports stay exact across incoming, outgoing, fee-only and fee-offset receipts', () {
-    for (final (delta, fee, display, outgoing) in [
-      ('1', '0', '1', false),
-      ('18446744073709551615', '0', '18446744073709551615', false),
-      ('-5001', '5000', '1', true),
-      ('-5000', '5000', '5000', true),
-      ('-4999', '5000', '1', false),
-      ('0', '5000', '5000', false),
-      ('1', '5000', '5001', false),
-    ]) {
-      final m = Movement.decode(Asset.sol, _item(90, delta: delta, fee: fee));
-      expect(m.displayAmount, BigInt.parse(display));
-      expect(m.delta, BigInt.parse(delta));
-      expect(m.outgoing, outgoing);
-    }
-    expect(Asset.sol.format(BigInt.one, places: 9), '0.000000001 SOL');
-  });
+  test(
+    'Lamports stay exact across incoming, outgoing, fee-only and fee-offset receipts',
+    () {
+      for (final (delta, fee, display, outgoing) in [
+        ('1', '0', '1', false),
+        ('18446744073709551615', '0', '18446744073709551615', false),
+        ('-5001', '5000', '1', true),
+        ('-5000', '5000', '5000', true),
+        ('-4999', '5000', '1', false),
+        ('0', '5000', '5000', false),
+        ('1', '5000', '5001', false),
+      ]) {
+        final m = Movement.decode(Asset.sol, _item(90, delta: delta, fee: fee));
+        expect(m.displayAmount, BigInt.parse(display));
+        expect(m.delta, BigInt.parse(delta));
+        expect(m.outgoing, outgoing);
+      }
+      expect(Asset.sol.format(BigInt.one, places: 9), '0.000000001 SOL');
+    },
+  );
 
   test('SOL local and indexed IDs merge once and use exact wallet changes', () {
     log.accept(_page([90]));
@@ -354,61 +369,70 @@ void main() {
     expect(rows.single.delta, BigInt.one);
   });
 
-  test('Destination tag and sequence survive unverified receipt display and reject bad metadata', () {
-    final data = {
-      ..._item(90),
-      'asset': 'XRP',
-      'id': 'A' * 64,
-      'tag': 0,
-      'nonce': 12,
-    };
-    final m = Movement.decode(Asset.xrp, data).unverified();
-    expect(m.tag, 0);
-    expect(m.nonce, 12);
-    expect(m.id, 'A' * 64);
-    for (final invalid in [
-      {...data, 'tag': -1},
-      {...data, 'nonce': 0},
-      {...data, 'nonce': 0x100000000},
-      {...data, 'tag': '0'},
-    ]) {
-      expect(() => Movement.decode(Asset.xrp, invalid), throwsFormatException);
-    }
-    expect(
-      () => Movement.decode(Asset.sol, {..._item(1), 'tag': 0}),
-      throwsFormatException,
-    );
-  });
-  test('Joined views receive each page and the final idle state without restarting', () async {
-    final first = Completer<Object>();
-    final second = Completer<Object>();
-    r.queue.addAll([first.future, second.future]);
-    final owner = r.fetch(auto: true);
-    final updates = <(int, bool)>[];
-    var done = false;
-    final joined = log.load(
-      read: (_) async => throw StateError('Unexpected duplicate read'),
-      active: () => true,
-      changed: () => updates.add((log.rows.length, log.busy)),
-      cutoff: 0,
-    );
-    unawaited(
-      joined.then((_) {
-        done = true;
-      }),
-    );
-    expect(identical(joined, owner), isTrue);
-    first.complete(_page([100], next: 100));
-    await Future<void>.delayed(Duration.zero);
-    expect(r.requests, [null, _id(100)]);
-    expect(done, isFalse);
-    expect(updates, [(1, true)]);
-    second.complete(_page([99]));
-    await Future.wait([owner, joined]);
-    expect(updates, [(1, true), (2, true), (2, false)]);
-    expect(r.changes, 4);
-    expect(done, isTrue);
-  });
+  test(
+    'Destination tag and sequence survive unverified receipt display and reject bad metadata',
+    () {
+      final data = {
+        ..._item(90),
+        'asset': 'XRP',
+        'id': 'A' * 64,
+        'tag': 0,
+        'nonce': 12,
+      };
+      final m = Movement.decode(Asset.xrp, data).unverified();
+      expect(m.tag, 0);
+      expect(m.nonce, 12);
+      expect(m.id, 'A' * 64);
+      for (final invalid in [
+        {...data, 'tag': -1},
+        {...data, 'nonce': 0},
+        {...data, 'nonce': 0x100000000},
+        {...data, 'tag': '0'},
+      ]) {
+        expect(
+          () => Movement.decode(Asset.xrp, invalid),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => Movement.decode(Asset.sol, {..._item(1), 'tag': 0}),
+        throwsFormatException,
+      );
+    },
+  );
+  test(
+    'Joined views receive each page and the final idle state without restarting',
+    () async {
+      final first = Completer<Object>();
+      final second = Completer<Object>();
+      r.queue.addAll([first.future, second.future]);
+      final owner = r.fetch(auto: true);
+      final updates = <(int, bool)>[];
+      var done = false;
+      final joined = log.load(
+        read: (_) async => throw StateError('Unexpected duplicate read'),
+        active: () => true,
+        changed: () => updates.add((log.rows.length, log.busy)),
+        cutoff: 0,
+      );
+      unawaited(
+        joined.then((_) {
+          done = true;
+        }),
+      );
+      expect(identical(joined, owner), isTrue);
+      first.complete(_page([100], next: 100));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.requests, [null, _id(100)]);
+      expect(done, isFalse);
+      expect(updates, [(1, true)]);
+      second.complete(_page([99]));
+      await Future.wait([owner, joined]);
+      expect(updates, [(1, true), (2, true), (2, false)]);
+      expect(r.changes, 4);
+      expect(done, isTrue);
+    },
+  );
 
   test(
     'Closing the original view cannot suppress a replacement view’s receipt',
@@ -540,16 +564,19 @@ void main() {
     },
   );
 
-  test('A partial refresh retains confirmed-only rows without silently finalizing them', () {
-    log.accept(_page([102, 100], tip: 100));
-    log.accept(_page([100], tip: 110, ok: false));
-    final last = log.rows[_key(102)]!;
-    expect(last.missing, isTrue);
-    expect(last.depth(log.tip), 0);
-    log.accept(_page([102, 100], tip: 111));
-    expect(log.rows[_key(102)]!.depth(log.tip), 10);
-    expect(log.reliable, isTrue);
-  });
+  test(
+    'A partial refresh retains confirmed-only rows without silently finalizing them',
+    () {
+      log.accept(_page([102, 100], tip: 100));
+      log.accept(_page([100], tip: 110, ok: false));
+      final last = log.rows[_key(102)]!;
+      expect(last.missing, isTrue);
+      expect(last.depth(log.tip), 0);
+      log.accept(_page([102, 100], tip: 111));
+      expect(log.rows[_key(102)]!.depth(log.tip), 10);
+      expect(log.reliable, isTrue);
+    },
+  );
 
   test('A non-Solana head does not retry or join a busy read', () async {
     final other = NetworkLog(Asset.xrp);
@@ -599,31 +626,38 @@ void main() {
     ],
   };
 
-  test('ETH pages load beyond the selected chart and count distinct hashes, not paired gas rows', () async {
-    final log = NetworkLog(Asset.eth);
-    final calls = <String?>[];
-    final queue = [
-      for (int i = 100; i > 76; i -= 6)
-        eth(List.generate(6, (j) => i - j), next: 'ETH.${i - 6}', paired: true),
-    ];
-    await log.load(
-      active: () => true,
-      changed: () {},
-      cutoff: 1800000000,
-      auto: true,
-      read: (cursor) async {
-        calls.add(cursor);
-        return queue.removeAt(0);
-      },
-    );
-    expect(calls, [null, 'ETH.94', 'ETH.88', 'ETH.82']);
-    expect(log.next, 'ETH.76');
-    expect(log.reliable, isTrue);
-    expect(log.rows.length, 48);
-    expect(filteredRows(log.rows.values.toList(), null), hasLength(24));
-    expect(filteredRows(log.rows.values.toList(), Asset.eth), hasLength(24));
-    expect(filteredRows(log.rows.values.toList(), Asset.usdt), hasLength(24));
-  });
+  test(
+    'ETH pages load beyond the selected chart and count distinct hashes, not paired gas rows',
+    () async {
+      final log = NetworkLog(Asset.eth);
+      final calls = <String?>[];
+      final queue = [
+        for (int i = 100; i > 76; i -= 6)
+          eth(
+            List.generate(6, (j) => i - j),
+            next: 'ETH.${i - 6}',
+            paired: true,
+          ),
+      ];
+      await log.load(
+        active: () => true,
+        changed: () {},
+        cutoff: 1800000000,
+        auto: true,
+        read: (cursor) async {
+          calls.add(cursor);
+          return queue.removeAt(0);
+        },
+      );
+      expect(calls, [null, 'ETH.94', 'ETH.88', 'ETH.82']);
+      expect(log.next, 'ETH.76');
+      expect(log.reliable, isTrue);
+      expect(log.rows.length, 48);
+      expect(filteredRows(log.rows.values.toList(), null), hasLength(24));
+      expect(filteredRows(log.rows.values.toList(), Asset.eth), hasLength(24));
+      expect(filteredRows(log.rows.values.toList(), Asset.usdt), hasLength(24));
+    },
+  );
 
   testWidgets(
     'ETH retries an interrupted second page using its exact block and hash before loading older receipts',
@@ -662,87 +696,99 @@ void main() {
     },
   );
 
-  test('ETH can keep browsing beyond a gap without extending the chart or losing its retry', () {
-    final log = NetworkLog(Asset.eth);
-    log.accept(eth([100, 98], complete: false, next: 'ETH.97'));
-    expect(log.canSkipGap, isTrue);
-    log.accept(eth([97, 96], next: 'ETH.95'), cursor: 'ETH.97');
-    log.accept(eth([95, 94]), cursor: 'ETH.95');
-    expect(log.next, isNull);
-    expect(log.retrying, isTrue);
-    expect(log.canSkipGap, isFalse);
-    expect(log.rows, hasLength(6));
-    expect(
-      chartStart(
-        today: 20000,
-        rows: log.rows.values.toList(),
-        observed: {
-          for (final a in Asset.values)
-            a: a == Asset.eth ? BigInt.from(6) : BigInt.zero,
-        },
-        logs: [log],
-        bitcoinReady: true,
-      ),
-      isNull,
-    );
-    log.accept(eth([100, 99, 98], next: 'ETH.97'));
-    expect(log.reliable, isTrue);
-    expect(log.rows, hasLength(7));
-    expect(log.next, isNull);
-    expect(log.retrying, isFalse);
-  });
+  test(
+    'ETH can keep browsing beyond a gap without extending the chart or losing its retry',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([100, 98], complete: false, next: 'ETH.97'));
+      expect(log.canSkipGap, isTrue);
+      log.accept(eth([97, 96], next: 'ETH.95'), cursor: 'ETH.97');
+      log.accept(eth([95, 94]), cursor: 'ETH.95');
+      expect(log.next, isNull);
+      expect(log.retrying, isTrue);
+      expect(log.canSkipGap, isFalse);
+      expect(log.rows, hasLength(6));
+      expect(
+        chartStart(
+          today: 20000,
+          rows: log.rows.values.toList(),
+          observed: {
+            for (final a in Asset.values)
+              a: a == Asset.eth ? BigInt.from(6) : BigInt.zero,
+          },
+          logs: [log],
+          bitcoinReady: true,
+        ),
+        isNull,
+      );
+      log.accept(eth([100, 99, 98], next: 'ETH.97'));
+      expect(log.reliable, isTrue);
+      expect(log.rows, hasLength(7));
+      expect(log.next, isNull);
+      expect(log.retrying, isFalse);
+    },
+  );
 
-  test('An ETH refresh cannot regress the tip, erase a finalized tail, or confirm a missing pending transfer', () {
-    final log = NetworkLog(Asset.eth);
-    log.accept(eth([102, 100, 99], tip: 100, next: 'ETH.98'));
-    expect(() => log.accept(eth([98], tip: 99)), throwsFormatException);
-    expect(() => log.accept(eth([], tip: 103)), throwsFormatException);
-    log.accept(eth([105], tip: 104, next: 'ETH.104', complete: false));
-    expect(log.rows['ETH:${hash(102)}']!.missing, isTrue);
-    expect(log.rows['ETH:${hash(102)}']!.depth(log.tip), 0);
-    expect(log.rows, hasLength(4));
-    expect(log.reliable, isFalse);
-    log.accept(eth([105, 104, 100], tip: 105, next: 'ETH.99'));
-    expect(log.rows.containsKey('ETH:${hash(102)}'), isFalse);
-    expect(log.rows.containsKey('ETH:${hash(99)}'), isTrue);
-    expect(log.next, 'ETH.98');
-    expect(log.reliable, isTrue);
-  });
-
-  test('A complete trace may refine a provisional ETH amount but conflicting finalized results fail atomically', () {
-    final log = NetworkLog(Asset.eth);
-    log.accept(eth([90], complete: false));
-    log.accept(eth([90], amount: '12'));
-    final key = 'ETH:${hash(90)}';
-    expect(log.rows[key]!.delta, BigInt.from(12));
-    log.accept(eth([90], complete: false));
-    expect(log.rows[key]!.delta, BigInt.from(12));
-    expect(
-      () => log.accept(eth([91, 90], amount: '99')),
-      throwsFormatException,
-    );
-    expect(log.rows, hasLength(1));
-    expect(log.rows[key]!.delta, BigInt.from(12));
-  });
-
-  test('Malformed ETH continuations, duplicate IDs and cursor loops never advance a page', () {
-    final log = NetworkLog(Asset.eth);
-    log.accept(eth([100], next: 'ETH.99'));
-    log.accept(eth([99], next: 'ETH.98'), cursor: 'ETH.99');
-    for (final bad in [
-      eth([98], next: 'ETH.99'),
-      eth([98], next: 'ETH.99', complete: false),
-      eth([98, 98]),
-      {
-        ...eth([98]),
-        'older': 'unexpected',
-      },
-    ]) {
-      expect(() => log.accept(bad, cursor: 'ETH.98'), throwsFormatException);
-      expect(log.rows, hasLength(2));
+  test(
+    'An ETH refresh cannot regress the tip, erase a finalized tail, or confirm a missing pending transfer',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([102, 100, 99], tip: 100, next: 'ETH.98'));
+      expect(() => log.accept(eth([98], tip: 99)), throwsFormatException);
+      expect(() => log.accept(eth([], tip: 103)), throwsFormatException);
+      log.accept(eth([105], tip: 104, next: 'ETH.104', complete: false));
+      expect(log.rows['ETH:${hash(102)}']!.missing, isTrue);
+      expect(log.rows['ETH:${hash(102)}']!.depth(log.tip), 0);
+      expect(log.rows, hasLength(4));
+      expect(log.reliable, isFalse);
+      log.accept(eth([105, 104, 100], tip: 105, next: 'ETH.99'));
+      expect(log.rows.containsKey('ETH:${hash(102)}'), isFalse);
+      expect(log.rows.containsKey('ETH:${hash(99)}'), isTrue);
       expect(log.next, 'ETH.98');
-    }
-  });
+      expect(log.reliable, isTrue);
+    },
+  );
+
+  test(
+    'A complete trace may refine a provisional ETH amount but conflicting finalized results fail atomically',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([90], complete: false));
+      log.accept(eth([90], amount: '12'));
+      final key = 'ETH:${hash(90)}';
+      expect(log.rows[key]!.delta, BigInt.from(12));
+      log.accept(eth([90], complete: false));
+      expect(log.rows[key]!.delta, BigInt.from(12));
+      expect(
+        () => log.accept(eth([91, 90], amount: '99')),
+        throwsFormatException,
+      );
+      expect(log.rows, hasLength(1));
+      expect(log.rows[key]!.delta, BigInt.from(12));
+    },
+  );
+
+  test(
+    'Malformed ETH continuations, duplicate IDs and cursor loops never advance a page',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([100], next: 'ETH.99'));
+      log.accept(eth([99], next: 'ETH.98'), cursor: 'ETH.99');
+      for (final bad in [
+        eth([98], next: 'ETH.99'),
+        eth([98], next: 'ETH.99', complete: false),
+        eth([98, 98]),
+        {
+          ...eth([98]),
+          'older': 'unexpected',
+        },
+      ]) {
+        expect(() => log.accept(bad, cursor: 'ETH.98'), throwsFormatException);
+        expect(log.rows, hasLength(2));
+        expect(log.next, 'ETH.98');
+      }
+    },
+  );
 
   testWidgets('Lock cancels ETH backoff and blocks late page publication', (
     t,
@@ -779,35 +825,67 @@ void main() {
     expect(log.rows, isEmpty);
   });
 
-  test('Refreshing ETH must reread pending rows beyond the initial page before confirming them', () {
-    final log = NetworkLog(Asset.eth);
-    log.accept(eth([107, 106], tip: 100, next: 'ETH.105'));
-    log.accept(eth([105, 104, 100], tip: 100), cursor: 'ETH.105');
-    expect(log.rows['ETH:${hash(105)}']!.depth(log.tip), 0);
-    log.accept(eth([107, 106], tip: 109, next: 'ETH.105'));
-    final old = log.rows['ETH:${hash(105)}']!;
-    expect(old.missing, isTrue);
-    expect(old.depth(log.tip), 0);
-    expect(log.next, 'ETH.105');
-    expect(log.reliable, isFalse);
-    log.accept(eth([105, 100], tip: 109), cursor: 'ETH.105');
-    expect(log.rows['ETH:${hash(105)}']!.depth(log.tip), 5);
-    expect(log.rows.containsKey('ETH:${hash(104)}'), isFalse);
-    expect(log.reliable, isTrue);
-  });
+  test(
+    'Refreshing ETH must reread pending rows beyond the initial page before confirming them',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([107, 106], tip: 100, next: 'ETH.105'));
+      log.accept(eth([105, 104, 100], tip: 100), cursor: 'ETH.105');
+      expect(log.rows['ETH:${hash(105)}']!.depth(log.tip), 0);
+      log.accept(eth([107, 106], tip: 109, next: 'ETH.105'));
+      final old = log.rows['ETH:${hash(105)}']!;
+      expect(old.missing, isTrue);
+      expect(old.depth(log.tip), 0);
+      expect(log.next, 'ETH.105');
+      expect(log.reliable, isFalse);
+      log.accept(eth([105, 100], tip: 109), cursor: 'ETH.105');
+      expect(log.rows['ETH:${hash(105)}']!.depth(log.tip), 5);
+      expect(log.rows.containsKey('ETH:${hash(104)}'), isFalse);
+      expect(log.reliable, isTrue);
+    },
+  );
 
-  test('Truncated ETH refresh preserves both payments and retries instead of declaring the gap complete', () {
-    final history = NetworkLog(Asset.eth);
-    history.accept(eth([90]));
-    history.accept(eth([100]));
-    expect(history.rows, hasLength(2));
-    expect(history.reliable, isFalse);
-    expect(history.retrying, isTrue);
-    history.accept(eth([100, 90]));
-    expect(history.reliable, isTrue);
-    final version = history.revision;
-    history.accept(eth([100, 90], tip: 510));
-    expect(history.revision, version);
-    expect(history.tip, 510);
-  });
+  test(
+    'An unchanged ETH head resumes a deep repair without confirming unseen rows',
+    () {
+      final log = NetworkLog(Asset.eth);
+      log.accept(eth([100, 99], tip: 90, next: 'ETH.98'));
+      log.accept(eth([98, 97], tip: 90, next: 'ETH.96'), cursor: 'ETH.98');
+      log.accept(eth([96, 89], tip: 90), cursor: 'ETH.96');
+      log.accept(eth([100, 99], tip: 100, next: 'ETH.98'));
+      log.accept(eth([98, 97], tip: 100, next: 'ETH.96'), cursor: 'ETH.98');
+      expect(log.next, 'ETH.96');
+      log.accept(eth([100, 99], tip: 101, next: 'ETH.98'));
+      expect(log.next, 'ETH.96');
+      expect(log.reliable, isFalse);
+      expect(log.rows['ETH:${hash(96)}']!.missing, isTrue);
+      expect(log.rows['ETH:${hash(96)}']!.depth(log.tip), 0);
+      log.accept(eth([89], tip: 101, complete: false), cursor: 'ETH.96');
+      log.accept(eth([100, 99], tip: 101, next: 'ETH.98'));
+      expect(log.next, 'ETH.96');
+      expect(log.reliable, isFalse);
+      log.accept(eth([96, 89], tip: 101), cursor: 'ETH.96');
+      expect(log.rows['ETH:${hash(96)}']!.depth(log.tip), 6);
+      expect(log.reliable, isTrue);
+      expect(log.rows, hasLength(6));
+    },
+  );
+
+  test(
+    'Truncated ETH refresh preserves both payments and retries instead of declaring the gap complete',
+    () {
+      final history = NetworkLog(Asset.eth);
+      history.accept(eth([90]));
+      history.accept(eth([100]));
+      expect(history.rows, hasLength(2));
+      expect(history.reliable, isFalse);
+      expect(history.retrying, isTrue);
+      history.accept(eth([100, 90]));
+      expect(history.reliable, isTrue);
+      final version = history.revision;
+      history.accept(eth([100, 90], tip: 510));
+      expect(history.revision, version);
+      expect(history.tip, 510);
+    },
+  );
 }

@@ -9,6 +9,7 @@ class _TokenPanel extends StatefulWidget {
     required this.concealed,
     required this.motion,
     required this.prices,
+    required this.weeks,
     required this.currency,
     required this.rates,
     required this.close,
@@ -19,6 +20,7 @@ class _TokenPanel extends StatefulWidget {
   });
   final TokenSession session;
   final TokenPriceFeed? prices;
+  final WeekSource Function()? weeks;
   final FiatRates? rates;
   final FiatCurrency currency;
   final bool concealed;
@@ -547,6 +549,14 @@ class _TokenPanelState extends State<_TokenPanel> {
 
   List<Widget> _details(WatchedToken token) {
     final preview = widget.detail == null;
+    final market =
+        preview ||
+            widget.concealed ||
+            _confirm ||
+            widget.weeks == null ||
+            !store.connected
+        ? null
+        : store.spec(token);
     final reading = preview ? _checked : store.reading(token);
     final estimate = widget.concealed || preview
         ? null
@@ -681,6 +691,47 @@ class _TokenPanelState extends State<_TokenPanel> {
               ],
             );
           },
+        ),
+        const SizedBox(height: 14),
+      ],
+      if (market != null) ...[
+        WeekView(
+          open: widget.weeks,
+          asset: market.network,
+          token: market,
+          currency: widget.currency,
+          quoteLoading: widget.prices?.loading == true,
+          spot: widget.prices
+              ?.quote(token)
+              ?.unitPrice(market, widget.rates, widget.currency),
+          builder: (week, loading) => SnugSurface(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 17),
+            radius: 20,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${token.symbol} / ${widget.currency.code}',
+                        style: ink,
+                      ),
+                      const SizedBox(height: 4),
+                      const Text('Price over 7 days', style: _caption),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: SizedBox(
+                    height: 132,
+                    child: PriceLine(week: week, loading: loading),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         const SizedBox(height: 14),
       ],

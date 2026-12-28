@@ -25,6 +25,16 @@ final class TokenQuote {
   final int? decimals;
   final bool _inXrp;
 
+  /// A chart must never pair two different tokens sharing a ticker.
+  double? unitPrice(TokenSpec token, FiatRates? rates, FiatCurrency currency) {
+    if (token.id != id || (decimals != null && token.decimals != decimals)) {
+      return null;
+    }
+    final fx = FiatRates.tokenConversion(rates, currency, fromXrp: _inXrp);
+    if (fx == null) return null;
+    return (_price.n * fx.$1) / (_price.d * fx.$2);
+  }
+
   /// The dashboard and Activity must agree even for sub-cent balances.
   FiatAmount? amount(
     TokenReading reading,
@@ -65,8 +75,9 @@ final class _Fraction {
     if (raw is! num && raw is! String) return null;
     final s = raw.toString();
     if (s.length > 64) return null;
-    final match = RegExp(r'^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$')
-        .firstMatch(s);
+    final match = RegExp(
+      r'^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$',
+    ).firstMatch(s);
     if (match == null) return null;
     final digits = match[2] ?? '';
     final scale = digits.length - int.parse(match[3] ?? '0');
@@ -81,10 +92,8 @@ final class _Fraction {
   }
 }
 
-typedef MarketRequest = Future<Object?> Function(
-  Uri url,
-  Map<String, Object?>? body,
-);
+typedef MarketRequest =
+    Future<Object?> Function(Uri url, Map<String, Object?>? body);
 
 /// A market response is independent of the RPC clients used for payments.
 /// A missing price never implies a zero balance or a stablecoin peg.
@@ -395,13 +404,21 @@ final class TokenPriceFeed {
     _stop = null;
     _pending = null;
     stop?.complete();
-    client?.close();
+    try {
+      client?.close();
+    } catch (_) {
+      // A failed price connection must not interrupt dashboard teardown.
+    }
   }
 
   Timer? _refresh, _cooldown;
   bool _closed = false;
   TokenQuote? quote(WatchedToken token) => _quotes[token.id];
   bool get loading => _pending != null;
+  // The dashboard can display each quote as it arrives. The portfolio
+  // curve needs a single coherent end point for a multi-quote refresh.
+  bool get chartWaiting =>
+      loading && (_tokens.length > 1 || _quotes.length < _tokens.length);
 
   void track(List<WatchedToken> tokens) {
     if (_closed || identical(tokens, _tokens)) return;
@@ -455,7 +472,8 @@ final class TokenPriceFeed {
     } finally {
       if (_stop == stop) {
         _cancel();
-        if (!_closed && _quotes.length < _tokens.length) _changed();
+        if (!_closed && (_tokens.length > 1 || _quotes.length < _tokens.length))
+          _changed();
       }
     }
   }

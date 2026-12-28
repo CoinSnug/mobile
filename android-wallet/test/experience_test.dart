@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/finish.dart' show SnugLoader, SendMotion;
 import 'dart:async';
 
 import 'package:coinsnug_btc/wallet_material.dart';
@@ -7,7 +8,6 @@ import 'package:coinsnug_btc/main.dart';
 import 'package:coinsnug_btc/bitcoin_activity.dart';
 
 import 'fixtures112.dart';
-
 import 'package:coinsnug_btc/bitcoin_address.dart';
 
 import 'flow_test.dart' show Offline;
@@ -398,7 +398,12 @@ void main() {
         await tap(scan);
         if (mode == 'cancel') {
           await t.pump(const Duration(milliseconds: 300));
+          expect(
+            t.widget<SnugLoader>(find.byType(SnugLoader)).stage,
+            SendMotion.camera,
+          );
           await press('Cancel');
+          expect(find.bySemanticsLabel('Starting camera'), findsNothing);
           await t.pump(const Duration(milliseconds: 150));
           expect(address(), vector.a);
         } else {

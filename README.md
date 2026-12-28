@@ -4,12 +4,16 @@ CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP and USDT on Ethere
 
 | Platform | Source milestone | App version (build) | Native code | Minimum OS |
 | --- | --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.8.9](android-wallet/REVIEW.md) | 1.0.81 (84) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.8.10](ios-wallet/REVIEW.md) | 1.0.82 (85) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.8.27](android-wallet/REVIEW.md) | 1.0.99 (102) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.8.27](ios-wallet/REVIEW.md) | 1.0.99 (102) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
 > **For source review.** These apps can access mainnet. Use disposable wallets on empty test devices. Never enter real recovery words or send funds to any example address. An independent security review is pending.
 
 [Changes](CHANGELOG.md) · [Build and review](BUILDING.md) · [Source snapshot](SNAPSHOT.md) · [Report a security issue](SECURITY.md)
+
+## Changes in 12.8.27
+
+Both apps use the Orbit animation on launch and return when no wallet is stored. Saved wallets keep their existing lock screen. The dashboard adds seven-day price charts and sorts funded assets by fiat value. The [changelog](CHANGELOG.md) covers Ethereum activity, checkout return and changes to the payment screens.
 
 ## Explore the source
 
@@ -17,10 +21,11 @@ Each folder contains its own Flutter project and locked dependencies. Select one
 
 | Review area | Files |
 | --- | --- |
-| Setup and unlocking | `lib/main.dart`, `lib/entry_screen.dart`, `lib/wallet.dart` |
+| Setup and unlocking | `lib/main.dart`, `lib/entry_screen.dart`, `lib/choice_art.dart`, `lib/wallet.dart` |
+| Dashboard and price history | `lib/price_line.dart`, `lib/price_week.dart`, `lib/week_feed.dart` |
 | Payments and recovery | `lib/pending_sends.dart`, `lib/payment_log.dart`, `lib/activity_recovery.dart` |
 | Custom assets | `lib/token_sheet.dart`, `lib/token_payments.dart`, `lib/token_history.dart` |
-| Activity and portfolio history | `lib/activity_feed.dart`, `lib/portfolio_activity.dart` |
+| Activity and portfolio history | `lib/activity_feed.dart`, `lib/eth_activity.dart`, `lib/portfolio_activity.dart` |
 | Optional checkout preview | `lib/buy_sandbox.dart` |
 | Tests | `test/` in each project, plus [Android native tests](android-wallet/tools/native/) and [iPhone native tests](ios-wallet/ios/RunnerTests/) |
 

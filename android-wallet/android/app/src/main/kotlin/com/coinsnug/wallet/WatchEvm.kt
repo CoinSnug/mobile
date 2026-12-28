@@ -10,7 +10,10 @@ import org.json.JSONObject
  * canonical transaction and receipt are required before making a payment row.
  * A malformed event or temporarily pruned item cannot discard its siblings.
  */
-internal class WatchEvm(private val client: ChainClient, private val network: String, address: String) {
+internal class WatchEvm(
+    private val client: ChainClient, private val network: String, address: String,
+    private val foreground: Boolean = true
+) {
     companion object {
         private const val TETHER = "0xdac17f958d2ee523a2206206994597c13d831ec7"
         private const val TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -81,13 +84,21 @@ internal class WatchEvm(private val client: ChainClient, private val network: St
                 "&showZeroValues=true" + (before?.let { "&timestamp=$it" } ?: "")
             (client.get(url) as JSONArray).values(size)
         }
-        if (entries.size == WINDOW && size == WINDOW) {
+        if (entries.size == size && (size == WINDOW ||
+                (foreground && eth && size == 128 && action != "tokentx"))) {
             val dense = optionalRead {
                 val field = if (eth) "blockNumber" else "timestamp"
                 entries.map { positive((it as JSONObject).get(field), if (eth) MAX_BLOCK else MAX_TIME) }
                     .distinct().size == 1
             }
-            if (dense == true) return discover(action, before, if (eth) 128 else 50)
+            if (dense == true) {
+                if (size == WINDOW) return discover(action, before, if (eth) 128 else 50)
+                // One bounded expansion for native ETH. On a capped or failed
+                // request retain the original hashes and explicit gap.
+                val larger = optionalRead { discover(action, before, 256) }
+                if (larger != null && larger.items.size > size) return larger
+                client.checkActive()
+            }
         }
         val items = mutableListOf<Candidate>()
         var complete = true
@@ -131,38 +142,96 @@ internal class WatchEvm(private val client: ChainClient, private val network: St
         return Feed(items, complete, previous.takeIf { entries.size == size && it != Long.MAX_VALUE })
     }
 
-    // A single additional discovery route for direct transfers if the normal
-    // index fails. Never follow an index's links or use it as a status check.
-    private fun recoverDirect(before: Long?): List<Candidate> {
-        val url = MAINNET + "address/$who/transactions?categories=evm_tx&sort=desc&limit=25" +
-            (before?.let { "&blockNumberTo=${it + 1}" } ?: "")
-        val response = client.get(url) as JSONObject
+    // Check short or degraded foreground indexes, including apparently
+    // successful empty pages. Only the fixed API below is queried. Never
+    // follow links from a response or use its amounts for direct payments.
+    private fun supplement(source: ChainClient, before: Long?, operations: Boolean): Feed {
+        source.checkActive()
+        val limit = 25
+        val url = MAINNET + "address/$who/" + if (!operations) {
+            "transactions?categories=evm_tx&sort=desc&limit=$limit" +
+                (before?.let { "&blockNumberTo=${it + 1}" } ?: "")
+        } else {
+            // Internal operations use an exclusive time cursor. Derive it
+            // from the exact inclusive block on the identified network.
+            val suffix = if (before == null) "" else {
+                val key = "0x" + before.toString(16)
+                val head = source.rpc("eth_getBlockByNumber", listOf(key, false), alternate) as JSONObject
+                require(quantity(head.get("number")) == before)
+                hex(head.get("hash"), 64)
+                val at = quantity(head.get("timestamp"))
+                require(at in MIN_TIME..MAX_TIME)
+                "&timestampTo=" + Instant.ofEpochSecond(at + 1)
+            }
+            "internal-operations?sort=desc&limit=$limit$suffix"
+        }
+        val response = source.get(url) as JSONObject
+        source.checkActive()
         require(!response.has("error"))
+        val entries = response.getJSONArray("items").values(limit)
         val items = mutableMapOf<String, Candidate>()
         val conflicts = mutableSetOf<String>()
-        for (raw in response.getJSONArray("items").values(25)) {
-            optionalRead {
+        var previous: Long? = null
+        var complete = true
+        for (raw in entries) {
+            var parent: String? = null
+            val accepted = optionalRead {
                 val tx = raw as JSONObject
-                require(tx.get("type") == "evm_tx" && tx.get("chainId") == "1" && tx.get("blockNumber") is Number)
+                require(tx.get("chainId") == "1" && tx.get("blockNumber") is Number)
                 val height = positive(tx.get("blockNumber"), MAX_BLOCK)
-                val id = hex(tx.get("id"), 64)
-                val block = hex(tx.get("blockHash"), 64)
-                val from = hex(tx.get("from"), 40)
-                val to = recipient(tx.get("to"))
-                require(height <= (before ?: Long.MAX_VALUE) && (from == who || to == who) && id !in conflicts)
+                if (before != null && height > before) return@optionalRead true
+                if (height > (previous ?: Long.MAX_VALUE)) complete = false
+                previous = height
+                val id = hex(tx.get(if (operations) "txHash" else "id"), 64)
+                if (id in conflicts) return@optionalRead true
+                parent = id
+                val block = if (operations) null else hex(tx.get("blockHash"), 64)
                 val text = tx.get("timestamp") as String
                 require(text.length <= 32)
                 val utc = if (text.endsWith(".000Z")) text.dropLast(5) + "Z" else text
                 val stamp = Instant.parse(utc)
-                require(stamp.toString() == utc && stamp.epochSecond in MIN_TIME..MAX_TIME)
-                val candidate = Candidate(id, stamp.epochSecond, height, block)
-                if (items[id] != null && items[id] != candidate) {
-                    items.remove(id)
-                    conflicts.add(id)
-                } else items[id] = candidate
+                require(stamp.nano == 0 && stamp.toString() == utc && stamp.epochSecond in MIN_TIME..MAX_TIME)
+                val candidate = items[id] ?: Candidate(id, stamp.epochSecond, height, block)
+                require(candidate.height == height && candidate.stamp == stamp.epochSecond && candidate.block == block)
+                if (operations) {
+                    // Trace evidence is considered only when its own status
+                    // and the independently fetched parent receipt succeed.
+                    if (!(tx.get("status") as Boolean)) return@optionalRead true
+                    val value = tx.get("value") as String
+                    require(decimalPattern.matches(value))
+                    val amount = value.toBigInteger()
+                    if (amount.signum() == 0) return@optionalRead true
+                    val from = hex(tx.get("from"), 40)
+                    val to = hex(tx.get("to"), 40)
+                    require((from == who || to == who) && (tx.get("type") as String).lowercase() in traceTypes)
+                    val index = tx.get("opIndex")
+                    require(index is Int || index is Long)
+                    val key = index.toString()
+                    require(key.toLong() in 0L..4294967295L)
+                    val trace = Trace(key, from, to, amount)
+                    val existing = candidate.traces.firstOrNull { it.key == key }
+                    require(existing == null || existing == trace)
+                    if (existing == null) items[id] = candidate.copy(traces = candidate.traces + trace)
+                } else {
+                    val from = hex(tx.get("from"), 40)
+                    val to = recipient(tx.get("to"))
+                    require(tx.get("type") == "evm_tx" && (from == who || to == who))
+                    items[id] = candidate
+                }
+                true
+            }
+            if (accepted != true) {
+                complete = false
+                parent?.let { items.remove(it); conflicts.add(it) }
             }
         }
-        return items.values.toList()
+        val token = response.optJSONObject("link")?.opt("nextToken") as? String
+        val more = entries.size == limit || !token.isNullOrEmpty()
+        val boundary = previous.takeIf { more }
+        if (more && boundary == null) complete = false
+        // Never include half a trace set when the last block was split.
+        val rows = items.values.filterNot { operations && it.height == boundary }
+        return Feed(rows, complete, boundary)
     }
 
     private data class Head(val tip: Long, val time: Long)
@@ -352,10 +421,39 @@ internal class WatchEvm(private val client: ChainClient, private val network: St
             }
         }
         client.checkActive()
-        if (eth && feeds.first()?.complete != true) {
-            val recovery = optionalRead { recoverDirect(bound) }.orEmpty()
-            if (recovery.isNotEmpty()) responding++
-            for (item in recovery) if (item.id !in conflicts && item.id !in items) items[item.id] = item
+        if (eth) {
+            val checks = mutableListOf<Boolean>()
+            if (feeds[0]?.complete != true || (foreground && feeds[0]?.boundary == null)) checks.add(false)
+            if (foreground && (feeds[1]?.complete != true || feeds[1]?.boundary == null)) checks.add(true)
+            if (checks.isNotEmpty()) {
+                // Preserve the existing scheduled notification request set.
+                // Only foreground Activity consults short or empty windows.
+                val source = if (foreground) client.bounded(6000L) else client
+                val extras = checks.parallelRead(source) { supplement(source, bound, it) }
+                for (extra in extras.filterNotNull()) {
+                    if (extra.items.isNotEmpty()) responding++
+                    if (foreground) {
+                        complete = complete && extra.complete
+                        cutoff = maxOf(cutoff, extra.boundary ?: 0)
+                    }
+                    for (item in extra.items) {
+                        if (item.id in conflicts) continue
+                        val old = items[item.id]
+                        if (old == null) { items[item.id] = item; continue }
+                        if (!foreground) continue
+                        if (old.height != item.height || old.stamp != item.stamp ||
+                            (old.block != null && item.block != null && old.block != item.block)) {
+                            complete = false
+                            continue
+                        }
+                        // The two APIs have different trace identifiers.
+                        // Keep one complete representation of each parent.
+                        items[item.id] = old.copy(block = old.block ?: item.block,
+                            traces = old.traces.ifEmpty { item.traces })
+                    }
+                }
+                client.checkActive()
+            }
         }
         require(responding > 0)
         var ordered = items.values.sortedWith(compareByDescending<Candidate> { it.key }.thenBy { it.id })

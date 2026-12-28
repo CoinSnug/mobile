@@ -87,6 +87,56 @@ void main() {
   );
 
   test(
+    'A missing ETH marker cannot hide a settled local send or its failure',
+    () {
+      final a = _transfer(Asset.eth, 'a');
+      final log = NetworkLog(Asset.eth);
+      final missing = Movement.decode(
+        Asset.eth,
+        row('ETH', 'a', today, '-1000030', fee: '30'),
+      ).unverified();
+      log.rows[missing.key] = missing;
+      for (final state in [NativeStatus.success, NativeStatus.failed]) {
+        final m = reconcileActivity(
+          PaymentLog.empty,
+          [log],
+          [a],
+          (_, _) => state,
+        ).single;
+        expect(m.missing, isFalse);
+        expect(m.local, isTrue);
+        expect(m.failed, state == NativeStatus.failed);
+        expect(m.displayAmount, m.failed ? null : a.amount);
+        expect(log.rows[missing.key], same(missing));
+      }
+    },
+  );
+
+  test(
+    'A mined ETH transfer drops out of the pending group despite a stale hold',
+    () {
+      final a = _transfer(Asset.eth, 'a');
+      final log = NetworkLog(Asset.eth)
+        ..accept(
+          page([
+            row('ETH', 'a', today - 1, '-1000030', fee: '30'),
+            credit,
+            row('ETH', 'b', today, '10'),
+          ]),
+        );
+      final rows = reconcileActivity(
+        PaymentLog.empty,
+        [log],
+        [a],
+        (_, _) => NativeStatus.pending,
+      );
+      expect(rows, hasLength(3));
+      expect(rows[1].id, a.id);
+      expect(rows[1].local, isFalse);
+    },
+  );
+
+  test(
     'A failed USDT attempt moves no token amount and its indexed gas counts once',
     () {
       final paid = Asset.eth.parseAmount('0.125');

@@ -64,20 +64,12 @@ extension _Timeline on PortfolioActivityState {
 
   String _amount(Movement m, BigInt? value, {bool exact = false}) {
     if (value == null) return m.symbol;
-    final a = m.asset;
     final sign = m.outgoing ? '−' : '+';
-    if (m.token != null) return sign + m.format(value);
-    if (a == Asset.btc && widget.bitcoin.sats && !exact)
+    if (exact) return sign + m.format(value);
+    if (m.asset == Asset.btc && widget.bitcoin.sats)
       return sign + displayAmount(value.toInt(), true);
-    return sign +
-        a.format(
-          value,
-          places: exact
-              ? null
-              : a == Asset.sol
-              ? 9
-              : 8,
-        );
+    final amount = activityRowAmount(m.format(value, unit: false));
+    return '$sign$amount ${m.symbol}';
   }
 
   String? _quote(Movement m, BigInt? value) {
@@ -111,6 +103,7 @@ extension _Timeline on PortfolioActivityState {
 
   String _group(Movement m, DateTime now) {
     if (m.missing) return 'Unverified';
+    if (_liveEther(m)?.pending == true) return 'Pending';
     final date = _timestamp(m);
     if (date == null)
       return m.height == 0 ? 'Pending review' : 'Date unavailable';
@@ -156,6 +149,7 @@ extension _Timeline on PortfolioActivityState {
       widget.session.activityOffset = 0;
     }
     _update(() => asset = next);
+    if (next == Asset.eth || next == null) unawaited(_pollEther());
     if (next?.feeAsset == Asset.eth && online) {
       final eth = logs[Asset.eth]!;
       // A page of incoming USDT may have no ETH rows and vice versa.
@@ -435,6 +429,7 @@ extension _Timeline on PortfolioActivityState {
     final mark = _mark(m, status);
     final amountText = Text(
       amount,
+      textAlign: TextAlign.right,
       style: _number.copyWith(
         fontSize: 15.4,
         letterSpacing: -.35,
@@ -517,16 +512,15 @@ extension _Timeline on PortfolioActivityState {
                         Expanded(
                           child: LayoutBuilder(
                             builder: (context, box) {
-                              final size = MediaQuery.textScalerOf(context)
-                                  .scale(15);
-                              // A nine-decimal SOL amount can exceed 15
-                              // characters and still fit the trailing column.
-                              // Fit each side independently, keeping the exact
-                              // units and the same two baselines as other coins.
+                              final size = MediaQuery.textScalerOf(
+                                context,
+                              ).scale(15);
+                              // Give long values (e.g. one wei) a full line
+                              // instead of squeezing them into a tiny font.
                               final stack =
                                   size > 18 ||
                                   box.maxWidth < 175 ||
-                                  m.token != null && amount.length > 18;
+                                  amount.length > 18;
                               if (stack) {
                                 return Column(
                                   crossAxisAlignment:
@@ -610,7 +604,7 @@ extension _Timeline on PortfolioActivityState {
     );
   }
 
-  Widget _timeline(List<Movement> all) {
+  Widget _timeline(List<Movement> all, List<Movement> ledger) {
     final query = _query.text.trim().toLowerCase();
     final shown = filteredRows(all, asset, outgoing: outgoing)
         .where(
@@ -706,7 +700,7 @@ extension _Timeline on PortfolioActivityState {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _chart(all.where((m) => !m.saved).toList()),
+                  _chart(ledger.where((m) => !m.saved).toList()),
                   const SizedBox(height: 9),
                   _tools(
                     online && (retry.isNotEmpty || tokenRetry)

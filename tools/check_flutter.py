@@ -81,7 +81,7 @@ def main():
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet':105,'ios-wallet':104}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet':117,'ios-wallet':116}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -91,8 +91,8 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        if name == 'ios-wallet':
-            check(total == 1215, 'Unexpected iPhone test count')
+        expected = {'android-wallet': 1351, 'ios-wallet': 1335}[name]
+        check(total == expected, f'Expected {expected} tests for {name}, got {total}')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
             suite = Path('test/connection_test.dart')
@@ -105,6 +105,23 @@ def main():
                         suite.as_posix())
                     check(completed(report, [suite]) == 20, f'Incomplete {channel} checks')
                     print(channel, '20 connection tests passed.', flush=True)
+        # The optional checkout uses only the test fixtures in this process.
+        checkout = ['moonpay', 'moonpay_return']
+        flags = ['--dart-define=COINSNUG_BUY_SANDBOX=true']
+        if name == 'android-wallet':
+            checkout += ['connection', 'portfolio_activity', 'portfolio_graph']
+            flags += ['--dart-define=COINSNUG_LOCAL_REVIEW=true',
+                      '--dart-define=COINSNUG_PRIVATE_TEST=true']
+        cases = [Path('test') / (s + '_test.dart') for s in checkout]
+        with tempfile.TemporaryDirectory(prefix='cs-checkout-', dir=app) as folder:
+            report = Path(folder) / 'checkout.json'
+            run('test', '--no-pub', f'--concurrency={args.jobs}', '-r', 'expanded',
+                '--file-reporter=json:' + report.relative_to(app).as_posix(),
+                *flags, *(f.as_posix() for f in cases))
+            count = completed(report, cases)
+            if name == 'android-wallet':
+                check(count == 133, 'Incomplete Android checkout checks')
+            print(name, count, 'checkout tests passed.', flush=True)
         run('build','bundle','--no-pub')
         for src in (ROOT/name/'assets').rglob('*'):
             if src.is_file():

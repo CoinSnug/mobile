@@ -1,5 +1,20 @@
 # CoinSnug changelog
 
+## Android and iPhone 12.8.27 · 28 December 2026
+
+**[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.99 (build 102) · Source update**
+
+Changes since the previous public snapshots of Android 12.8.9 and iPhone 12.8.10
+
+- Orbit brings the coin around the Tidal cards on the Create and Restore screen at launch and on return from the background. Reduced motion shows the final pose immediately. Saved wallets keep Silk Wave.
+- The dashboard adds seven-day price charts and sorts funded assets by fiat value. It preserves the default order for empty balances. Refresh and asset selection have regression tests covering late responses and switching assets while a chart loads.
+- The payment flow has new transitions for scanning, fees, preparation, checking, processing and completion. The setup, Receive, Settings and wallet management screens share the updated visual design.
+- Ethereum activity checks receipts and supplements missing transfer history. Incoming pending transfers depend on provider visibility and never add to the available balance.
+- The optional Buy sandbox starts on Bitcoin. Returning from checkout clears the review screen and takes the user to the dashboard after any required unlock. Standard builds leave the sandbox disabled.
+- Android keeps its notification options, lock behaviour and installation channels. The update includes the deletion confirmation fix and waits for scrolling to settle in the dashboard refresh test. iPhone continues to refresh activity in the foreground.
+
+See [the source snapshot](SNAPSHOT.md) for the scope of this update. No new signed package is included.
+
 ## Android 12.8.9 and iPhone 12.8.10 · 27 December 2026
 
 **[Android 1.0.81 (84)](android-wallet/REVIEW.md) and [iPhone 1.0.82 (85)](ios-wallet/REVIEW.md) · Source update**

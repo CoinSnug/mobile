@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:coinsnug_btc/wallet_material.dart';
 
 import 'finish.dart';
+import 'send_stack.dart';
 
 /// A single acknowledged broadcast. Its lifetime belongs to the wallet visit,
 /// not to the payment list, whose pending items may survive many visits.
@@ -17,7 +17,8 @@ class SeaGlassSent extends StatefulWidget {
 
 class _SeaGlassSentState extends State<SeaGlassSent>
     with SingleTickerProviderStateMixin {
-  // 0–1 draws the seal. 1–2 lifts it out. The clock sleeps during the hold.
+  // 0–1 lands the tiles and clears the last sparkles. 1–2 lifts it out. The clock sleeps during the hold.
+  static const _drawMs = 1280;
   late final _clock = AnimationController(vsync: this, upperBound: 2);
   late final Timer _hold;
   bool _quiet = false;
@@ -41,7 +42,7 @@ class _SeaGlassSentState extends State<SeaGlassSent>
       _quiet = true;
       _clock.value = _hold.isActive ? 1 : 2;
     } else if (!_quiet && !_clock.isAnimating && _clock.value == 0) {
-      _clock.animateTo(1, duration: const Duration(milliseconds: 690));
+      _clock.animateTo(1, duration: const Duration(milliseconds: _drawMs));
     }
   }
 
@@ -71,24 +72,24 @@ class _SeaGlassSentState extends State<SeaGlassSent>
         ),
         builder: (_, label) {
           if (_clock.value >= 2) return const SizedBox.shrink();
-          final ms = 690 * math.min(1.0, _clock.value);
+          final ms = _drawMs * math.min(1.0, _clock.value);
           final exit = _smooth(_clock.value - 1);
-          final lift =
-              (1 - _ease(ms / 500)) *
-              (.99 - 1.28 * math.sin(math.pi * math.min(1.0, ms / 300)));
-          final ring = _ease((ms - 120) / 570);
-          final check = _smooth((ms - 200) / 300);
+          final entry = _ease(ms / 420);
           return Semantics(
             container: true,
             liveRegion: true,
             excludeSemantics: true,
             label: 'Payment sent',
             child: Opacity(
-              opacity: _smooth(ms / 200) * (1 - exit),
+              opacity: _ease(ms / 220) * (1 - exit),
               child: Transform.translate(
-                offset: Offset(0, 14 * lift - 7 * exit),
+                offset: Offset(0, 12 * (1 - entry) - 7 * exit),
                 child: Transform.scale(
-                  scale: 1 - .13 * lift - .11 * exit,
+                  scale:
+                      .84 +
+                      .16 * entry +
+                      .043 * math.sin(entry * math.pi) -
+                      .09 * exit,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: DecoratedBox(
@@ -106,7 +107,8 @@ class _SeaGlassSentState extends State<SeaGlassSent>
                             const SizedBox(width: 12.5),
                             CustomPaint(
                               size: const Size.square(35),
-                              painter: _Seal(ring, check),
+                              key: const ValueKey('sent-tiles'),
+                              painter: _SentTiles(ms / 1000),
                             ),
                             const SizedBox(width: 11.5),
                             Padding(
@@ -144,7 +146,7 @@ class _SeaGlassSentState extends State<SeaGlassSent>
 
   static double _ease(double t) {
     final q = 1 - t.clamp(0.0, 1.0);
-    return 1 - q * q * q * q;
+    return 1 - q * q * q;
   }
 
   static const _glass = ShapeDecoration(
@@ -172,77 +174,13 @@ class _SeaGlassSentState extends State<SeaGlassSent>
   );
 }
 
-class _Seal extends CustomPainter {
-  const _Seal(this.ring, this.check);
-  final double ring, check;
+class _SentTiles extends CustomPainter {
+  const _SentTiles(this.seconds);
+  final double seconds;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.scale(.78 + .22 * ring);
-    canvas.drawCircle(
-      Offset.zero,
-      17.4,
-      Paint()
-        ..shader = ui.Gradient.linear(
-          const Offset(-12, -15),
-          const Offset(8, 13),
-          const [Color(0xffe0fff7), Color(0xffe2f8f2), Color(0xffdbf6eb)],
-          const [0, .5, 1],
-        ),
-    );
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    if (ring > 0) {
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: 17.4),
-        -math.pi / 2,
-        2 * math.pi * ring,
-        false,
-        stroke
-          ..color = const Color(0x18139878)
-          ..strokeWidth = .9,
-      );
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: 12),
-        -.45,
-        2 * math.pi * .86 * ring,
-        false,
-        stroke
-          ..color = Colors.white
-          ..strokeWidth = 1.5
-          ..shader = ui.Gradient.linear(
-            const Offset(-11, -14),
-            const Offset(5, 11),
-            const [Color(0xff31c296), Color(0xff008262)],
-          ),
-      );
-    }
-    if (check > 0) {
-      const start = Offset(-6.66, -1.27),
-          elbow = Offset(-1.135, 4.255),
-          tip = Offset(9.915, -7.475);
-      final path = Path()..moveTo(start.dx, start.dy);
-      final joint = Offset.lerp(start, elbow, math.min(1.0, check / .335))!;
-      path.lineTo(joint.dx, joint.dy);
-      if (check > .335) {
-        final end = Offset.lerp(elbow, tip, (check - .335) / .665)!;
-        path.lineTo(end.dx, end.dy);
-      }
-      canvas.drawPath(
-        path,
-        stroke
-          ..shader = null
-          ..strokeWidth = 2.65
-          ..strokeJoin = StrokeJoin.round
-          ..color = const Color(0xff007859),
-      );
-    }
-    canvas.restore();
-  }
+  void paint(Canvas canvas, Size size) => paintSentTiles(canvas, size, seconds);
 
   @override
-  bool shouldRepaint(_Seal old) => ring != old.ring || check != old.check;
+  bool shouldRepaint(_SentTiles old) => old.seconds != seconds;
 }

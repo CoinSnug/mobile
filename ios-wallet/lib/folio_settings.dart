@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'asset_rows.dart' show CoinMark;
 import 'assets.dart' show Asset;
-import 'coin_art.dart' show WalletArt;
+import 'tidal_settings.dart' show TidalSeal;
 import 'native_rpc.dart' show WatchedToken;
 import 'qr.dart' show AddressPainter;
 import 'token_session.dart' show TokenSession;
@@ -39,6 +39,30 @@ const _cobalt = LinearGradient(
   end: Alignment.bottomRight,
   colors: [Color(0xff4566ff), Snug.blue, Color(0xff203cd2)],
   stops: [0, .64, 1],
+);
+
+const _menuInk = Color(0xff0e1d3a);
+const _actionBlue = Color(0xff164deb);
+const _menuText = TextStyle(
+  fontSize: 15.8,
+  height: 1.2,
+  fontWeight: FontWeight.bold,
+  color: _menuInk,
+  letterSpacing: -.38,
+);
+const _menuDetail = TextStyle(
+  fontSize: 14,
+  height: 1.4,
+  color: Color(0xff4b6082),
+  letterSpacing: -.2,
+);
+const _menuTitle = TextStyle(
+  fontFamily: 'Manrope',
+  fontWeight: FontWeight.bold,
+  fontSize: 31,
+  height: 1.1,
+  color: _menuInk,
+  letterSpacing: -1.1,
 );
 
 enum FolioPage {
@@ -93,26 +117,26 @@ class FolioSettings extends StatelessWidget {
         child: Semantics(
           toggled: on,
           enabled: tap != null,
-          child: _Row(label, icon, onTap: tap, accessory: _Toggle(on)),
+          child: _Row.menu(label, icon, onTap: tap, accessory: _Toggle(on)),
         ),
       );
     }
 
-    final assets = _Group([
-      _Row(
+    final assets = _MenuSection('Assets and networks', [
+      _Row.menu(
         FolioPage.address.title,
-        const Icon(Icons.qr_code_rounded),
+        const _LineIcon(_NetworkGlyph.address),
         preview: const _NetworkMarks(),
         onTap: () => open(FolioPage.address),
       ),
-      _Row(
+      _Row.menu(
         FolioPage.tokens.title,
-        const Icon(Icons.toll_rounded),
+        const _LineIcon(_NetworkGlyph.tokens),
         onTap: () => open(FolioPage.tokens),
       ),
-      _Row(
+      _Row.menu(
         'Bitcoin unit',
-        const Icon(Icons.currency_bitcoin_rounded),
+        const _LineIcon(_NetworkGlyph.unit),
         accessory: _Units(
           sats: options & 2 != 0,
           onChange: onToggle == null ? null : (s) => onToggle!(2, s),
@@ -122,16 +146,16 @@ class FolioSettings extends StatelessWidget {
         child: Semantics(
           button: true,
           enabled: onToggle != null,
-          child: _Row(
+          child: _Row.menu(
             FolioPage.currency.title,
-            const Icon(Icons.currency_exchange_rounded),
+            const _LineIcon(_NetworkGlyph.currency),
             value: FiatCurrency.fromOptions(options).code,
             onTap: onToggle == null ? null : () => open(FolioPage.currency),
           ),
         ),
       ),
     ]);
-    final settings = _Group([
+    final settings = _MenuSection('Preferences', [
       toggle('Hide balance on unlock', const SnugIcon(SnugGlyph.hidden), 1),
       toggle('Haptic feedback', const _FineIcon(false), 8),
       toggle('Reduce motion', const _FineIcon(true), 4),
@@ -141,61 +165,61 @@ class FolioSettings extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 55),
-          child: Row(
-            children: [
-              const Expanded(child: _FolioTitle()),
-              _RoundControl(
-                label: 'Help and support',
-                onTap: () => open(FolioPage.help),
-              ),
-            ],
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                const Expanded(child: _FolioTitle()),
+                _RoundControl(
+                  label: 'Help and support',
+                  onTap: () => open(FolioPage.help),
+                ),
+              ],
+            ),
           ),
         ),
-        _BackupBanner(store, () => open(FolioPage.backup)),
-        const _Heading('Assets and networks', first: true),
+        _BackupBanner(store, options & 4 != 0, () => open(FolioPage.backup)),
         assets,
-        const _Heading('Preferences'),
         settings,
-        const _Heading('Security and privacy'),
-        _Group([
-          _Row(
+        _MenuSection('Security and privacy', [
+          _Row.menu(
             'Auto-lock',
             const SnugIcon(SnugGlyph.clock),
             value: timer,
             onTap: () => open(FolioPage.timer),
           ),
-          _Row(
+          _Row.menu(
             'Privacy and support',
             const SnugIcon(SnugGlyph.privacy),
             onTap: onPrivacy,
           ),
         ]),
-        const _Heading('About'),
-        _Group([
-          _Row(
+        _MenuSection('About', [
+          _Row.menu(
             'About CoinSnug',
             const Icon(Icons.info_outline_rounded),
             value: version,
             onTap: () => open(FolioPage.about),
           ),
         ]),
-        const SizedBox(height: 18),
+        const SizedBox(height: 20),
         PressScale(
           child: OutlinedButton.icon(
             onPressed: lock,
             style: OutlinedButton.styleFrom(
               backgroundColor: Colors.white,
               foregroundColor: Snug.blue,
-              minimumSize: const Size(48, 54),
-              side: const BorderSide(color: Color(0xffd7e2fe)),
+              minimumSize: const Size(48, 51),
+              textStyle: Snug.action.copyWith(fontSize: 16.2),
+              side: const BorderSide(color: Color(0xffdee7f6)),
               shape: const StadiumBorder(),
             ),
             icon: const SnugIcon(SnugGlyph.lock, size: 19),
             label: const Text('Lock wallet', textAlign: TextAlign.center),
           ),
         ),
-        const SizedBox(height: 7),
+        const SizedBox(height: 6),
         Semantics(
           hint:
               'Removing this wallet from your iPhone requires confirmation. You need your recovery words to restore access.',
@@ -203,7 +227,8 @@ class FolioSettings extends StatelessWidget {
             child: TextButton.icon(
               onPressed: remove,
               style: TextButton.styleFrom(
-                minimumSize: const Size(48, 54),
+                minimumSize: const Size(48, 51),
+                textStyle: Snug.action.copyWith(fontSize: 16.2),
                 foregroundColor: const Color(0xffb42334),
               ),
               icon: const Icon(Icons.delete_outline_rounded, size: 20),
@@ -211,10 +236,10 @@ class FolioSettings extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
         Text(
           'CoinSnug · Crypto Wallet · $version',
-          style: _detail.copyWith(fontSize: 13),
+          style: _menuDetail.copyWith(fontSize: 13),
           textAlign: TextAlign.center,
         ),
       ],
@@ -227,36 +252,41 @@ class _FolioTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
-    child: RichText(
-      key: const ValueKey('folio-title'),
-      textScaler: MediaQuery.textScalerOf(context),
-      text: const TextSpan(text: 'Settings', style: Snug.title),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: RichText(
+        key: const ValueKey('folio-title'),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+        text: const TextSpan(text: 'Settings', style: _menuTitle),
+      ),
     ),
   );
 }
 
 class _BackupBanner extends StatelessWidget {
-  const _BackupBanner(this.store, this.open);
+  const _BackupBanner(this.store, this.reduceMotion, this.open);
   final FolioStore store;
+  final bool reduceMotion;
   final VoidCallback open;
+
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.sizeOf(context).width < 360 ? 16.0 : 20.0;
+    final schedule = store.schedule;
+    final due = schedule?.due(DateTime.now()) ?? false;
     final date =
-        store.schedule?.checkedLabel ??
+        schedule?.checkedLabel ??
         (store.loading ? 'Checking…' : 'Check date unavailable');
-    final due = store.schedule?.due(DateTime.now()) ?? false;
     return LayoutBuilder(
       builder: (context, space) {
-        final large = MediaQuery.textScalerOf(context).scale(16) > 21;
-        final artWidth =
-            (space.maxWidth *
-                    (large
-                        ? .235
-                        : space.maxWidth < 310
-                        ? .34
-                        : .374))
-                .clamp(62.0, 131.0);
+        final width = space.maxWidth + inset * 2;
+        // The wave climbs towards the seal. Reserve more of its crest as
+        // the action grows into the right half of a narrow display.
+        final actionWidth =
+            MediaQuery.textScalerOf(context).scale(15) * 7.4 + 22 + inset;
+        final clearance = ((actionWidth / width - .41) * 165).clamp(0.0, 33.0);
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -264,56 +294,11 @@ class _BackupBanner extends StatelessWidget {
               left: -inset,
               right: -inset,
               top: 0,
-              bottom: -10,
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: RadialGradient(
-                    colors: [Colors.white, Color(0x00ffffff)],
-                    radius: .78,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -inset,
-              right: -inset,
               bottom: 0,
-              height: 72,
-              child: IgnorePointer(
-                child: ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (rect) => const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Color(0xf0ffffff),
-                      Color(0xf0ffffff),
-                      Colors.transparent,
-                    ],
-                    stops: [0, .35, .70, 1],
-                  ).createShader(rect),
-                  child: const FittedBox(
-                    fit: BoxFit.fill,
-                    child: SizedBox(
-                      width: 393,
-                      height: 108,
-                      child: ClipRect(
-                        child: Stack(
-                          children: [
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              height: 143,
-                              child: WalletArt(unlocked: false),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              child: TidalSeal(
+                checked: !due && (schedule?.checked ?? 0) > 0,
+                due: due,
+                reduceMotion: reduceMotion,
               ),
             ),
             PressScale(
@@ -321,72 +306,68 @@ class _BackupBanner extends StatelessWidget {
                 button: true,
                 child: InkWell(
                   onTap: open,
-                  borderRadius: BorderRadius.circular(24),
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 34),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    alignment: Alignment.centerLeft,
+                    constraints: const BoxConstraints(minHeight: 133),
+                    padding: EdgeInsets.fromLTRB(
+                      2,
+                      19,
+                      width * .37 - inset,
+                      23 + clearance,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(width: 2),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 13),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Wallet backup',
-                                  style: _label.copyWith(
-                                    fontSize: 22,
-                                    letterSpacing: -.78,
+                        Text(
+                          'Wallet backup',
+                          style: _menuTitle.copyWith(
+                            fontSize: 21,
+                            height: 1.17,
+                            letterSpacing: -.7,
+                            color: const Color(0xff112347),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          due ? 'Backup check due' : date,
+                          style: due
+                              ? _menuDetail.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: Snug.navy,
+                                )
+                              : _menuDetail.copyWith(
+                                  color: const Color(0xff455d82),
+                                ),
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 28),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'Review backup',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    height: 1.18,
+                                    letterSpacing: -.26,
+                                    color: Color(0xff174ae5),
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  due ? 'Backup check due' : date,
-                                  style: due
-                                      ? _detail.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                          color: Snug.navy,
-                                        )
-                                      : _detail,
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        'Review backup',
-                                        style: _label.copyWith(
-                                          color: Snug.blue,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    const SnugIcon(
-                                      SnugGlyph.chevron,
-                                      size: 15,
-                                      color: Snug.blue,
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                              ),
+                              SizedBox(width: 5),
+                              SnugIcon(
+                                SnugGlyph.chevron,
+                                size: 15,
+                                color: Color(0xff174ae5),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        SizedBox(
-                          width: artWidth,
-                          height: 123,
-                          child: const Image(
-                            image: folioArt,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.medium,
-                            excludeFromSemantics: true,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
                       ],
                     ),
                   ),
@@ -396,6 +377,52 @@ class _BackupBanner extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Flat sections belong only to the Settings page. Modal sheets keep their
+/// existing grouped cards, dimensions, callbacks and focus behaviour.
+class _MenuSection extends StatelessWidget {
+  const _MenuSection(this.title, this.rows);
+  final String title;
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.textScalerOf(context).scale(16) > 21;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 49),
+            padding: const EdgeInsets.only(top: 6, bottom: 3),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              title,
+              style: _menuTitle.copyWith(
+                fontSize: 18.2,
+                height: 1.15,
+                letterSpacing: -.54,
+              ),
+            ),
+          ),
+        ),
+        const Divider(height: 1, thickness: 1, color: Color(0xffe2ebfb)),
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0)
+            Divider(
+              height: 0,
+              thickness: 1,
+              indent: compact ? 2 : 40,
+              color: const Color(0xffdee7f6),
+            ),
+          rows[i],
+        ],
+        const Divider(height: 1, thickness: 1, color: Color(0xffe2ebfb)),
+      ],
     );
   }
 }
@@ -450,16 +477,15 @@ class _Group extends StatelessWidget {
 }
 
 class _Heading extends StatelessWidget {
-  const _Heading(this.label, {this.first = false});
+  const _Heading(this.label);
   final String label;
-  final bool first;
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
     child: Container(
-      constraints: BoxConstraints(minHeight: first ? 47 : 55),
+      constraints: const BoxConstraints(minHeight: 55),
       alignment: Alignment.centerLeft,
-      padding: EdgeInsets.only(top: first ? 0 : 6),
+      padding: const EdgeInsets.only(top: 6),
       child: Text(
         label,
         style: _label.copyWith(fontSize: 19.5, letterSpacing: -.55),
@@ -490,28 +516,18 @@ class _RoundControl extends StatelessWidget {
             dimension: 48,
             child: Center(
               child: Container(
-                width: 40,
-                height: 40,
+                width: close ? 40 : 38,
+                height: close ? 40 : 38,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: close ? const Color(0xfff0f4ff) : Colors.white,
-                  border: close
-                      ? null
-                      : Border.all(color: const Color(0xffe1e8f7)),
-                  boxShadow: close
-                      ? null
-                      : const [
-                          BoxShadow(
-                            color: Color(0x0c183470),
-                            blurRadius: 7,
-                            offset: Offset(0, 3),
-                          ),
-                        ],
+                  color: close
+                      ? const Color(0xfff0f4ff)
+                      : const Color(0xffe9f0ff),
                 ),
                 child: Icon(
                   close ? Icons.close_rounded : Icons.help_outline_rounded,
                   size: close ? 19 : 21,
-                  color: close ? Snug.ink : Snug.blue,
+                  color: close ? Snug.ink : _actionBlue,
                 ),
               ),
             ),
@@ -559,14 +575,18 @@ class _NetworkMarks extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row(
+  const _Row(this.label, this.icon, {this.onTap, this.value, this.accessory})
+    : preview = null,
+      menu = false;
+  const _Row.menu(
     this.label,
     this.icon, {
     this.onTap,
     this.value,
     this.accessory,
     this.preview,
-  });
+  }) : menu = true;
+  final bool menu;
   final Widget? preview;
   final Widget icon;
   final String label;
@@ -576,6 +596,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, space) {
+      final detail = menu ? _menuDetail : _detail;
       final scale = MediaQuery.textScalerOf(context).scale(16);
       final compact = space.maxWidth < 275 || scale > 21;
       final stack =
@@ -585,39 +606,53 @@ class _Row extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: _label),
+          Text(label, style: menu ? _menuText : _label),
           if (stack) ...[
             const SizedBox(height: 4),
-            if (value != null) Text(value!, style: _detail) else accessory!,
+            if (value != null) Text(value!, style: detail) else accessory!,
           ],
         ],
       );
       return InkWell(
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 60),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          constraints: BoxConstraints(minHeight: menu ? 55 : 60),
+          padding: menu
+              ? const EdgeInsets.symmetric(horizontal: 2, vertical: 3)
+              : const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           child: Row(
             children: [
               if (!compact) ...[
-                Container(
-                  width: 35,
-                  height: 35,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Snug.mist),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xfff3f7ff), Color(0xffe7eeff)],
+                if (menu)
+                  SizedBox(
+                    width: 28,
+                    height: 33,
+                    child: Center(
+                      child: IconTheme(
+                        data: const IconThemeData(color: _actionBlue, size: 23),
+                        child: icon,
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    width: 35,
+                    height: 35,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Snug.mist),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xfff3f7ff), Color(0xffe7eeff)],
+                      ),
+                    ),
+                    child: IconTheme(
+                      data: const IconThemeData(color: Snug.blue, size: 19),
+                      child: icon,
                     ),
                   ),
-                  child: IconTheme(
-                    data: const IconThemeData(color: Snug.blue, size: 19),
-                    child: icon,
-                  ),
-                ),
                 const SizedBox(width: 11),
               ],
               Expanded(child: content),
@@ -625,17 +660,17 @@ class _Row extends StatelessWidget {
                 const SizedBox(width: 6),
                 ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: space.maxWidth * .41),
-                  child: Text(value!, textAlign: TextAlign.end, style: _detail),
+                  child: Text(value!, textAlign: TextAlign.end, style: detail),
                 ),
               ],
               if (preview != null && space.maxWidth >= 340 && scale <= 17)
                 preview!,
               if (accessory == null) ...[
-                const SizedBox(width: 5),
-                const SnugIcon(
+                SizedBox(width: menu ? 11 : 5),
+                SnugIcon(
                   SnugGlyph.chevron,
-                  size: 15,
-                  color: Color(0xff7989aa),
+                  size: menu ? 16 : 15,
+                  color: const Color(0xff7989aa),
                 ),
               ] else if (!stack) ...[
                 const SizedBox(width: 6),
@@ -660,24 +695,20 @@ class _Toggle extends StatelessWidget {
     return AnimatedContainer(
       duration: speed,
       curve: Snug.ease,
-      width: 48,
-      height: 29,
+      width: 46,
+      height: 28,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: on
-            ? _cobalt
-            : const LinearGradient(
-                colors: [Color(0xffcfd8ec), Color(0xffcfd8ec)],
-              ),
+        color: on ? _actionBlue : const Color(0xffcbd7ed),
       ),
       child: AnimatedAlign(
         duration: speed,
         curve: Pace.settle,
         alignment: on ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
-          width: 23,
-          height: 23,
+          width: 22,
+          height: 22,
           decoration: const BoxDecoration(
             shape: BoxShape.circle,
             color: Colors.white,
@@ -709,11 +740,11 @@ class _Units extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           Positioned.fill(
-            top: 7,
-            bottom: 7,
+            top: 7.5,
+            bottom: 7.5,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: const Color(0xffedf1fa),
+                color: const Color(0xffecf2ff),
                 borderRadius: BorderRadius.circular(40),
               ),
               child: Padding(
@@ -730,7 +761,7 @@ class _Units extends StatelessWidget {
                     widthFactor: .5,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        gradient: _cobalt,
+                        color: _actionBlue,
                         borderRadius: BorderRadius.circular(40),
                         boxShadow: const [
                           BoxShadow(
@@ -795,7 +826,7 @@ class _FineIcon extends StatelessWidget {
   final bool motion;
   @override
   Widget build(BuildContext context) =>
-      CustomPaint(size: const Size.square(19), painter: _FinePainter(motion));
+      CustomPaint(size: const Size.square(23), painter: _FinePainter(motion));
 }
 
 class _FinePainter extends CustomPainter {
@@ -806,7 +837,7 @@ class _FinePainter extends CustomPainter {
     final p = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.8
-      ..color = Snug.blue
+      ..color = _actionBlue
       ..strokeCap = StrokeCap.round;
     canvas.scale(size.width / 24);
     if (motion) {
@@ -842,4 +873,109 @@ class _FinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FinePainter old) => old.motion != motion;
+}
+
+enum _NetworkGlyph { address, tokens, unit, currency }
+
+class _LineIcon extends StatelessWidget {
+  const _LineIcon(this.kind);
+  final _NetworkGlyph kind;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: const Size.square(23), painter: _LinePainter(kind));
+}
+
+// Same 24-point outline grid as the Tidal preview and other CoinSnug controls.
+class _LinePainter extends CustomPainter {
+  const _LinePainter(this.kind);
+  final _NetworkGlyph kind;
+
+  @override
+  void paint(Canvas c, Size size) {
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.8
+      ..color = _actionBlue;
+    c.save();
+    c.scale(size.width / 24);
+    final shape = Path();
+    switch (kind) {
+      case _NetworkGlyph.address:
+        shape
+          ..addRect(const Rect.fromLTWH(3, 3, 6, 6))
+          ..addRect(const Rect.fromLTWH(15, 3, 6, 6))
+          ..addRect(const Rect.fromLTWH(3, 15, 6, 6))
+          ..addRect(const Rect.fromLTWH(14, 14, 3, 4))
+          ..moveTo(21, 14)
+          ..lineTo(21, 16)
+          ..moveTo(20, 20)
+          ..lineTo(21, 20)
+          ..moveTo(15, 21)
+          ..lineTo(17, 21);
+      case _NetworkGlyph.tokens:
+        shape
+          ..addOval(Rect.fromCircle(center: const Offset(14, 12), radius: 7))
+          ..moveTo(7, 5)
+          ..arcToPoint(
+            const Offset(7, 19),
+            radius: const Radius.circular(7.5),
+            clockwise: false,
+          )
+          ..moveTo(14, 9)
+          ..lineTo(14, 15)
+          ..moveTo(11, 12)
+          ..lineTo(17, 12);
+      case _NetworkGlyph.unit:
+        shape
+          ..moveTo(6, 5)
+          ..lineTo(14, 5)
+          ..arcToPoint(const Offset(14, 12), radius: const Radius.circular(3.5))
+          ..lineTo(8, 12)
+          ..lineTo(15, 12)
+          ..arcToPoint(const Offset(15, 19), radius: const Radius.circular(3.5))
+          ..lineTo(6, 19)
+          ..moveTo(8, 5)
+          ..lineTo(8, 19);
+        for (final x in [10.0, 14.0]) {
+          shape
+            ..moveTo(x, 2)
+            ..lineTo(x, 5)
+            ..moveTo(x, 19)
+            ..lineTo(x, 22);
+        }
+      case _NetworkGlyph.currency:
+        shape
+          ..moveTo(2.5, 9)
+          ..arcToPoint(const Offset(19, 5), radius: const Radius.circular(10))
+          ..lineTo(21, 7)
+          ..moveTo(21, 3)
+          ..lineTo(21, 7)
+          ..lineTo(17, 7)
+          ..moveTo(3, 17)
+          ..lineTo(5, 19)
+          ..arcToPoint(
+            const Offset(21.5, 15),
+            radius: const Radius.circular(10),
+            clockwise: false,
+          )
+          ..moveTo(3, 21)
+          ..lineTo(3, 17)
+          ..lineTo(7, 17)
+          ..moveTo(14.6, 9)
+          ..cubicTo(13.2, 7.6, 9.4, 7.8, 9.4, 10)
+          ..cubicTo(9.4, 12.7, 14.6, 11.1, 14.6, 14)
+          ..cubicTo(14.6, 16.3, 10.7, 16.3, 9.1, 14.8)
+          ..moveTo(12, 6.5)
+          ..lineTo(12, 8)
+          ..moveTo(12, 16)
+          ..lineTo(12, 17.5);
+    }
+    c.drawPath(shape, p);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LinePainter old) => old.kind != kind;
 }

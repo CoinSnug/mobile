@@ -36,7 +36,7 @@ class NetworkFeeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = loading
-        ? const SnugLoader(size: 17, label: 'Checking network fee')
+        ? const SnugLoader.send(SendMotion.fee)
         : QuotedValue(
             cost != null
                 ? bitcoinText(cost!)
