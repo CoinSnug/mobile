@@ -212,15 +212,15 @@ class HaloIntro extends StatelessWidget {
                       ? 'Find your backup'
                       : 'Have a pen and paper ready',
                   detail: restoring
-                      ? 'Enter your 24 CoinSnug recovery words in the order you wrote them down.'
-                      : 'Write down all 24 words in order. You’ll confirm three words chosen at random.',
+                      ? 'Enter your 24 words in order to restore all accounts in this wallet. Add custom tokens again to see them.'
+                      : 'Write down all 24 words in order. One backup covers every network in this wallet. We recommend checking three words before saving.',
                 ),
                 const Divider(height: 1),
                 const _Guidance(
                   icon: SnugIcon(SnugGlyph.privacy, size: 20, color: Snug.blue),
                   heading: 'Keep your words private',
                   detail:
-                      'Anyone with these words can spend all six assets. Never share them or take a screenshot. You’ll need them if you remove your Android screen lock.',
+                      'Anyone with these words can spend your coins and tokens on every network in this wallet. Never share them or take a screenshot. You’ll need them if you remove your Android screen lock.',
                 ),
                 const Divider(height: 1),
                 const _Guidance(
@@ -243,9 +243,11 @@ class _Guidance extends StatelessWidget {
     required this.icon,
     required this.heading,
     required this.detail,
+    this.warning = false,
   });
   final Widget icon;
   final String heading, detail;
+  final bool warning;
   @override
   Widget build(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(16) > 21;
@@ -259,12 +261,14 @@ class _Guidance extends StatelessWidget {
               child: Container(
                 width: 34,
                 height: 34,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Color(0xfff1f5ff), Color(0xffe5ecff)],
+                    colors: warning
+                        ? const [Color(0xfffff7e5), Color(0xffffe9b9)]
+                        : const [Color(0xfff1f5ff), Color(0xffe5ecff)],
                   ),
                 ),
                 child: Center(child: icon),
@@ -294,6 +298,107 @@ class _Guidance extends StatelessWidget {
       ),
     );
   }
+}
+
+class HaloAcknowledgment extends StatelessWidget {
+  const HaloAcknowledgment(this.label, this.value, this.changed, {super.key});
+  final String label;
+  final bool value;
+  final ValueChanged<bool> changed;
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Snug.normal,
+    curve: Snug.ease,
+    decoration: BoxDecoration(
+      color: value ? const Color(0xffe8eeff) : Colors.white,
+      border: Border.all(color: value ? Snug.blue : const Color(0xffc9d4ee)),
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: CheckboxListTile(
+        contentPadding: const EdgeInsets.fromLTRB(8, 4, 16, 4),
+        activeColor: Snug.blue,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        controlAffinity: ListTileControlAffinity.leading,
+        title: Text(label, style: SetupType.acknowledgment),
+        value: value,
+        onChanged: (checked) => changed(checked == true),
+      ),
+    ),
+  );
+}
+
+/// The warning only receives the user's choice, never the recovery words.
+class HaloSkipWarning extends StatelessWidget {
+  const HaloSkipWarning({
+    super.key,
+    required this.acknowledged,
+    required this.onChanged,
+    required this.cancel,
+    required this.save,
+  });
+  final bool acknowledged;
+  final ValueChanged<bool> onChanged;
+  final VoidCallback cancel, save;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const HaloHeading('Skip verification?', 3, 3),
+      const Text(
+        'Checking three words now can help you catch mistakes in your written backup.',
+        style: SetupType.guidance,
+      ),
+      const SizedBox(height: 16),
+      const SnugSurface(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Column(
+          children: [
+            _Guidance(
+              warning: true,
+              icon: Icon(
+                Icons.warning_amber_rounded,
+                color: Color(0xff925200),
+                size: 22,
+              ),
+              heading: 'You could lose access',
+              detail:
+                  'If you lose or reset this phone or delete the app, you’ll need all 24 words in order. Without them, you could lose your funds permanently across all networks in this wallet. CoinSnug can’t recover your words.',
+            ),
+            Divider(height: 1),
+            _Guidance(
+              icon: Icon(
+                Icons.lock_outline_rounded,
+                color: Snug.blue,
+                size: 20,
+              ),
+              heading: 'Before receiving funds',
+              detail:
+                  'Go to Settings → Review backup → Verify backup to check your copy. You can view your words there only while you still have wallet access and can authenticate on this phone.',
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      HaloAcknowledgment(
+        'I understand the risk of saving without verifying my backup.',
+        acknowledged,
+        onChanged,
+      ),
+      HaloNext('Skip and save', acknowledged ? save : null),
+      TextButton(
+        onPressed: cancel,
+        child: const Text('Go back', textAlign: TextAlign.center),
+      ),
+    ],
+  );
 }
 
 class HaloNext extends StatelessWidget {

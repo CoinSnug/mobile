@@ -63,7 +63,7 @@ internal class DeviceKey(
 
     private class Request(val action: String, val challenge: String?, val reply: MethodChannel.Result,
                           private var input: ByteArray? = null,
-                          val paymentVisit: AndroidSession.Visit? = null) {
+                          val approvalVisit: AndroidSession.Visit? = null) {
         @Synchronized fun takeInput(): ByteArray? = input.also { input = null }
         val deadline = SystemClock.elapsedRealtime() + 60_000L
         val signal = CancellationSignal()
@@ -81,14 +81,15 @@ internal class DeviceKey(
         channel.setMethodCallHandler { call, reply ->
             val arg = call.arguments
             val payment = PaperWallet.payment(call.method)
+            val review = call.method == PaperWallet.REVEAL
             when {
                 call.method == "cancel1120" -> {
                     pending?.takeIf { it.challenge == arg }?.let { finish(it, "cancelled") }
                     reply.success(null)
                 }
-                payment || call.method in setOf(PaperWallet.STATUS, PaperWallet.CREATE,
+                payment || review || call.method in setOf(PaperWallet.STATUS, PaperWallet.CREATE,
                     PaperWallet.OPEN, PaperWallet.DELETE) -> {
-                    val paymentVisit = if (payment) session.visit else null
+                    val approvalVisit = if (payment || review) session.visit else null
                     val saving = call.method == PaperWallet.CREATE
                     val list = if (saving) arg as? List<*> else null
                     val bytes = list?.getOrNull(1) as? ByteArray
@@ -107,12 +108,13 @@ internal class DeviceKey(
                             Build.VERSION.SDK_INT < 30 -> reply.success("unsupported")
                             pending != null || confirmation.busy -> reply.success("busy")
                             !active() || !activity.hasWindowFocus() -> reply.success("interrupted")
-                            payment && !paymentAllowed(paymentVisit) -> reply.success("blocked")
-                            !payment && session.visit != null -> reply.success("busy")
+                            payment && !paymentAllowed(approvalVisit) -> reply.success("blocked")
+                            review && !session.permitsBackupReview(approvalVisit) -> reply.success("blocked")
+                            !payment && !review && session.visit != null -> reply.success("busy")
                             token != null && !usedTokens.add(token) -> reply.success("blocked")
                             else -> {
                                 if (usedTokens.size > 128) usedTokens.remove(usedTokens.first())
-                                begin(Request(call.method, token, reply, bytes?.copyOf(), paymentVisit), false)
+                                begin(Request(call.method, token, reply, bytes?.copyOf(), approvalVisit), false)
                             }
                         }
                     } finally { bytes?.fill(0) }
@@ -160,7 +162,7 @@ internal class DeviceKey(
         if (request.confirmedAt == null) {
             try { request.signal.cancel() } catch (_: RuntimeException) { /* already revoked */ }
         }
-        if (PaperWallet.payment(request.action) && seed != null && !paymentAllowed(request.paymentVisit)) {
+        if (seed != null && !visitAllowed(request)) {
             request.reply.success("blocked")
             return
         }
@@ -179,9 +181,14 @@ internal class DeviceKey(
     private fun paymentAllowed(visit: AndroidSession.Visit?) =
         !PlayUpdates.updateRequired && session.permitsPayment(visit, SystemClock.elapsedRealtime())
 
+    private fun visitAllowed(request: Request) = when {
+        PaperWallet.payment(request.action) -> paymentAllowed(request.approvalVisit)
+        request.action == PaperWallet.REVEAL -> session.permitsBackupReview(request.approvalVisit)
+        else -> true
+    }
+
     private fun valid(request: Request) = !request.revoked && storageReady.get() &&
-        SystemClock.elapsedRealtime() < request.deadline &&
-        (!PaperWallet.payment(request.action) || paymentAllowed(request.paymentVisit))
+        SystemClock.elapsedRealtime() < request.deadline && visitAllowed(request)
 
     private fun problem(request: Request): String? {
         if (!valid(request) || !active() || !activity.hasWindowFocus()) return "interrupted"
@@ -310,6 +317,7 @@ internal class DeviceKey(
                 "cancelBNB" -> "Attempt a BNB Smart Chain cancellation"
                 PaperWallet.SIGN -> "Sign the reviewed regtest payment"
                 PaperWallet.OPEN -> "Unlock your CoinSnug wallet"
+                PaperWallet.REVEAL -> "Show recovery words"
                 SavedWallet.CREATE -> "Create a CoinSnug regtest wallet"
                 SavedWallet.OPEN -> "Unlock your CoinSnug regtest wallet"
                 SavedWallet.SIGN -> "Sign this regtest payment"
@@ -332,6 +340,7 @@ internal class DeviceKey(
                 "returnBTC" -> "Approve a transfer to yourself to attempt cancellation. A Bitcoin fee applies."
                 "cancelETH", "cancelBNB" -> "Approve a zero-value transfer to yourself to attempt cancellation. A network fee applies."
                     PaperWallet.CREATE -> "Protect this wallet with your screen lock or biometrics."
+                    PaperWallet.REVEAL -> "Show the 24 recovery words for all networks in this wallet."
                     else -> "Confirm your identity to continue."
                 })
                 .setAllowedAuthenticators(modes)

@@ -17,6 +17,7 @@ const haloLockTime = Duration(milliseconds: 900);
 const haloBackTime = Duration(milliseconds: 620);
 const haloCreateTime = Duration(milliseconds: 1050);
 const haloApprovalTime = Duration(milliseconds: 600);
+const haloSetupCycle = Duration(milliseconds: 2400);
 
 double _phase(
   double value,
@@ -172,8 +173,9 @@ class HaloActions extends StatelessWidget {
 /// A public, cancellable scene. It has no reference to any actual words,
 /// keys or wallet. The artwork is decorative and never estimates progress.
 class HaloWait extends StatefulWidget {
-  const HaloWait({super.key, required this.stage});
+  const HaloWait({super.key, required this.stage, this.approved = false});
   final HaloStage stage;
+  final bool approved;
   @override
   State<HaloWait> createState() => _HaloWaitState();
 }
@@ -182,8 +184,19 @@ class _HaloWaitState extends State<HaloWait>
     with SingleTickerProviderStateMixin {
   late final AnimationController clock = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2400),
+    duration: haloSetupCycle,
   );
+
+  @override
+  void didUpdateWidget(HaloWait oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.approved && !oldWidget.approved && clock.isAnimating) {
+      // Resume from the end of the lead-in regardless of time in the prompt.
+      clock.value =
+          haloApprovalTime.inMicroseconds / haloSetupCycle.inMicroseconds;
+      clock.repeat();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -207,17 +220,19 @@ class _HaloWaitState extends State<HaloWait>
     final (title, subtitle, illustration) = switch (widget.stage) {
       HaloStage.creating => (
         'Creating your backup',
-        'Your 24 words will appear here.\nHave a pen and paper ready.',
+        '24 words for all your networks.\nHave a pen and paper ready.',
         SetupIllustration.goldMosaic,
       ),
       HaloStage.restoring => (
         'Restoring your wallet',
-        'Checking your recovery words on this iPhone.',
+        'Restoring your accounts on all networks from one backup.',
         SetupIllustration.keyway,
       ),
       HaloStage.saving => (
         'Saving your wallet',
-        'Your iPhone will ask you to confirm.',
+        widget.approved
+            ? 'Finishing setup on this iPhone.'
+            : 'Your iPhone will ask you to confirm.',
         SetupIllustration.billfold,
       ),
     };

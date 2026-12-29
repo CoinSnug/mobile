@@ -1,4 +1,4 @@
-"""CoinSnug 12.8.27 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.8.41 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,12 +36,12 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.99+102", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.113+116", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
          "39c39273142ab6123f3a59f9adb88906c811c41bd2c18501d41285094ab82ef7", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.99';" in main, "App label mismatch")
+    need("const String appVersion = '1.0.113';" in main, "App label mismatch")
     for name in ("lib/live.dart", "lib/bitcoin_reader.dart", "lib/fiat.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
@@ -53,6 +53,18 @@ def check():
     for k, v in dict(usesCleartextTraffic="false", allowBackup="false",
                      networkSecurityConfig="@xml/network_security_config").items():
         need(app is not None and app.get(android+k) == v, "Incorrect manifest " + k)
+    need(app.get(android+"icon") == "@mipmap/ic_launcher", "Missing launcher icon")
+    for api in (26, 33):
+        icon = ET.fromstring(contents(base+f"res/mipmap-anydpi-v{api}/ic_launcher.xml"))
+        need(icon.find("foreground").get(android+"drawable") == "@drawable/coinsnug_inlay",
+             "Missing adaptive launcher foreground")
+        if api == 33:
+            need(icon.find("monochrome").get(android+"drawable") == "@drawable/coinsnug_mark",
+                 "Missing Android themed icon")
+    for density, size in (("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)):
+        data = (ROOT/base/f"res/mipmap-{density}/ic_launcher.png").read_bytes()
+        need(data[:8] == bytes.fromhex("89504e470d0a1a0a") and data[16:24] == size.to_bytes(4, "big")*2,
+             "Incorrect launcher icon for "+density)
     manifest = ET.fromstring(contents(base+"AndroidManifest.xml"))
     permissions = {node.get(android+"name") for node in manifest.findall("uses-permission")}
     for name in ("INTERNET", "POST_NOTIFICATIONS", "ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"):
@@ -113,6 +125,15 @@ def check():
     need('PaperWallet.payment(call.method)' in contents(native+'DeviceKey.kt') and
          'PaperWallet.payment(request.action)' in contents(native+'DeviceKey.kt') and
          'session.permitsPayment' in contents(native+'DeviceKey.kt'), 'Missing Android payment checks')
+    device_key = contents(native+'DeviceKey.kt')
+    paper = contents(native+'PaperWallet.kt')
+    need("unlock('revealBackup', id)" in main and 'recoveryForOwner(bytes, address)' in main and
+         'const val REVEAL = "revealBackup"' in paper and
+         'action == REVEAL' in paper and 'PaperWallet.REVEAL -> "Show recovery words"' in device_key and
+         'session.permitsBackupReview(approvalVisit)' in device_key and
+         'session.permitsBackupReview(request.approvalVisit)' in device_key and
+         'visit === expected && expected.bound' in contents(native+'AndroidSession.kt'),
+         'Check recovery review approval and Android session binding')
     need('CustomTabsIntent' in contents(native+'MoonPayBrowser.kt') and
          'pk_test_' in contents(native+'MoonPayLink.kt') and
          'BuildConfig.COINSNUG_BUY_SANDBOX' in bridge, 'Check private checkout')
@@ -123,7 +144,7 @@ def check():
     need('distributionSha256Sum='+DIST in props.splitlines()
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
-    need(len(list((ROOT / "test").glob("*_test.dart"))) == 117, "Incomplete test tree")
+    need(len(list((ROOT / "test").glob("*_test.dart"))) == 123, "Incomplete test tree")
     # Device integration and the shared dashboard must ship together.
     need('android.view.WindowManager.LayoutParams.FLAG_SECURE' in bridge and
          'override fun onStop()' in bridge and 'closeSession()' in bridge,
@@ -141,13 +162,16 @@ def check():
          'assets/Manrope-OFL.txt' in pub and 'assets/Manrope-OFL.txt' in main,
          'Missing dashboard font or licence.')
     for asset in ('assets/entry/choice-locked-back.png', 'assets/entry/choice-setup-back.png',
-                  'assets/entry/touch.png', 'assets/Manrope_700Bold.ttf'):
+                  'assets/entry/touch.png', 'assets/entry/pearl-key.png', 'assets/Manrope_700Bold.ttf',
+                  'assets/SnugOpen_600SemiBold.ttf', 'assets/app.png', 'assets/inlay.png',
+                  base+'res/drawable-xxxhdpi/coinsnug_inlay.png', base+'res/drawable-xxhdpi/coinsnug_wordmark.png'):
         need((ROOT / asset).is_file() and (ROOT / asset).stat().st_size > 0,
              "Missing artwork or typeface " + asset)
-    for name in ('dashboard_order', 'eth_activity', 'moonpay_return', 'price_line', 'price_week',
+    for name in ('coin_shield', 'inner_arc', 'pearl_key', 'dashboard_shortcut',
+                 'skip_verification', 'reveal_backup', 'dashboard_order', 'eth_activity', 'moonpay_return', 'price_line', 'price_week',
                  'notification_settings', 'android_session', 'wallet_options_tidal', 'tidal_settings'):
         need((ROOT/'test'/(name + '_test.dart')).is_file(), 'Missing regression suite ' + name)
-    print("Android source checks passed for CoinSnug 1.0.99 (102).")
+    print("Android source checks passed for CoinSnug 1.0.113 (116).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

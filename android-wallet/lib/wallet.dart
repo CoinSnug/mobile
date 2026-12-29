@@ -367,6 +367,22 @@ Future<String> _rebuildPacket(TransferableTypedData packet) => Isolate.run(() {
   }
 });
 
+/// Consume a fresh vault response. Only return display indices for the
+/// already-open wallet. The caller owns and clears the returned list.
+Future<List<int>> recoveryForOwner(Uint8List entropy, String owner) async {
+  final packet = _takeEntropy(entropy);
+  return Isolate.run(() {
+    final indices = _receiveIndices(packet);
+    try {
+      if (deriveAddress(indices) != owner) throw StateError('Wallet changed');
+      return indices;
+    } catch (_) {
+      indices.fillRange(0, indices.length, 0);
+      rethrow;
+    }
+  });
+}
+
 // Reconstruct the confirmed UTXO set first, before considering any
 // unconfirmed rows. The two independent lookups must have agreed on all rows.
 List<Coin> spendable(

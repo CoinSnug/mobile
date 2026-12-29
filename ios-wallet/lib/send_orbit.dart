@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'coin_shield.dart';
+import 'inner_arc.dart';
+
 /// Draws one frame of the 2.6 s Send orbit. The caller owns the clock and
 /// supplies phase .25 for a still frame when motion is reduced.
 void paintSendOrbit(
@@ -281,6 +284,13 @@ class _Orbit {
     _arc(-.4, 44, .105, gap, _face);
     _arc(0, 57, 3.03, 4.58, _outer);
     _arc(0, 31.5, 1.28, 3.1, _inner);
+    paintInnerArc(
+      c,
+      track: const Rect.fromLTWH(-44, -44, 88, 88),
+      strokeWidth: 30,
+      start: .105,
+      sweep: gap - .105,
+    );
     c.translate(20 + 7 * math.sin(q), -15 - 6 * math.cos(q));
     c.rotate(-.16);
     c.scale(30 / 50);
@@ -328,11 +338,6 @@ class _Orbit {
 
   static final _coinClip = Path()
     ..addOval(const Rect.fromLTRB(-50, -50, 50, 50));
-  static final _markLight = _solid(0xfffff8b1, 11.5);
-  static final _dotLight = _solid(0xfffff8b1);
-  static const _bronze = [0xff8a3704, 0xffed8b02, 0xffae4e04];
-  static final _mark = _gradient(0, -25, 0, 25, _bronze, 11.5);
-  static final _dot = _gradient(0, -25, 0, 25, _bronze);
 
   void _brass(double tilt, double shine) {
     final width = math.cos(tilt).abs() * 50;
@@ -370,10 +375,7 @@ class _Orbit {
     c.drawCircle(Offset.zero, 42, metal);
     c.drawCircle(Offset.zero, 42, _faceLine);
     c.drawPath(_dotsPath, _dots);
-    _arc(1.6, 20, .075, 4.63, _markLight);
-    c.drawCircle(const Offset(7.8, -4.4), 9.7, _dotLight);
-    _arc(0, 20, .075, 4.63, _mark);
-    c.drawCircle(const Offset(7.8, -6), 9.7, _dot);
+    paintCoinShield(c, Offset.zero, 50);
     _glint(_coinClip, shine / _turn, 64, 55);
   }
 

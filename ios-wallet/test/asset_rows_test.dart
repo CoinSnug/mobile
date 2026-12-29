@@ -75,6 +75,61 @@ void main() {
     }
   });
 
+  testWidgets(
+    'Ledger highlights only the selected holding without shifting rows',
+    (t) async {
+      t.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(393, 852);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        _view(balances: const {Asset.btc: '0.002 BTC', Asset.eth: '0.016 ETH'}),
+      );
+      await t.pumpAndSettle();
+      final list = find.byKey(const ValueKey('asset-list'));
+      expect(t.getSize(list).height, closeTo(298, .01));
+      final rules = find.descendant(
+        of: list,
+        matching: find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == const Color(0xffe5ebf6),
+        ),
+      );
+      expect(rules, findsNWidgets(Asset.values.length - 1));
+      final rows = [
+        for (final asset in Asset.values) t.getRect(_button(asset)),
+      ];
+      final highlight = find.descendant(
+        of: list,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).color == const Color(0xffebf1ff),
+        ),
+      );
+      for (final asset in [Asset.btc, Asset.eth]) {
+        if (asset == Asset.eth) {
+          await t.tap(_button(asset));
+          await t.pumpAndSettle();
+        }
+        final row = _button(asset);
+        expect(highlight, findsOneWidget);
+        expect(
+          find.descendant(of: highlight, matching: find.text(asset.symbol)),
+          findsOneWidget,
+        );
+        expect(t.getSize(highlight).width, lessThan(t.getSize(row).width / 2));
+        final title = find.descendant(
+          of: row,
+          matching: find.text(asset.title),
+        );
+        expect(t.widget<Text>(title).style!.color, const Color(0xff234de7));
+        expect(t.getTopLeft(title).dx, t.getTopLeft(rules.first).dx);
+        expect([for (final a in Asset.values) t.getRect(_button(a))], rows);
+      }
+    },
+  );
+
   testWidgets('A BNB press can outlive its row without touching a dead view', (
     t,
   ) async {
@@ -86,7 +141,10 @@ void main() {
       await t.pumpWidget(_view());
       final row = _button(Asset.bnb);
       final ink = find.descendant(of: row, matching: find.byType(InkWell));
-      final material = find.descendant(of: row, matching: find.byType(Material));
+      final material = find.descendant(
+        of: row,
+        matching: find.byType(Material),
+      );
       expect(t.widget<Material>(material).clipBehavior, Clip.antiAlias);
       expect(t.widget<InkWell>(ink).splashFactory, NoSplash.splashFactory);
       final press = await t.startGesture(t.getCenter(row));
@@ -249,7 +307,8 @@ void main() {
           of: button,
           matching: find.text(figure.split(' ').first),
         );
-        expect(t.getRect(unit).right, closeTo(row.right - 12, .1));
+        // Five points of row inset plus ten inside the balance capsule.
+        expect(t.getRect(unit).right, closeTo(row.right - 15, .1));
         expect(t.getRect(digits).left, greaterThanOrEqualTo(row.left));
         expect(t.getRect(digits).right, lessThan(t.getRect(unit).left));
         await t.tap(button);

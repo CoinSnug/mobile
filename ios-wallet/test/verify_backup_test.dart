@@ -138,6 +138,10 @@ void main() {
         expect(find.byKey(const ValueKey('folio-title')), findsOneWidget);
         await tap(find.text('Review backup'));
         await tap(find.text('Verify backup'));
+        expect(
+          find.textContaining('One backup covers all your networks'),
+          findsOneWidget,
+        );
         expect(find.text('0 / 24'), findsOneWidget);
         expect(find.byType(TextField), findsNothing);
         expect(find.text('Verify'), findsNothing);
@@ -194,6 +198,10 @@ void main() {
         expect(folioWrites, isEmpty);
         final before = today();
         await tap(find.text('Verify'), until: 'Backup verified');
+        expect(
+          find.textContaining('The same 24 words restore your accounts'),
+          findsOneWidget,
+        );
         // Save only a calendar date and reminder fields. Recovery words,
         // derived secrets and backup material must stay out of storage.
         expect(folioWrites, [

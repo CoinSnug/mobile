@@ -81,7 +81,7 @@ def main():
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet':117,'ios-wallet':116}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet': 123, 'ios-wallet': 122}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -91,7 +91,7 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        expected = {'android-wallet': 1351, 'ios-wallet': 1335}[name]
+        expected = {'android-wallet': 1396, 'ios-wallet': 1380}[name]
         check(total == expected, f'Expected {expected} tests for {name}, got {total}')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
@@ -119,8 +119,8 @@ def main():
                 '--file-reporter=json:' + report.relative_to(app).as_posix(),
                 *flags, *(f.as_posix() for f in cases))
             count = completed(report, cases)
-            if name == 'android-wallet':
-                check(count == 133, 'Incomplete Android checkout checks')
+            expected_checkout = {'android-wallet': 133, 'ios-wallet': 39}[name]
+            check(count == expected_checkout, f'Incomplete {name} checkout checks')
             print(name, count, 'checkout tests passed.', flush=True)
         run('build','bundle','--no-pub')
         for src in (ROOT/name/'assets').rglob('*'):

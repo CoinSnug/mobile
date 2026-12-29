@@ -47,6 +47,10 @@ internal class AndroidSession {
         private set
     val unlocked get() = visit?.bound == true
 
+    // Review is local. Allow only the same unlocked owner, including when offline.
+    fun permitsBackupReview(expected: Visit?) =
+        expected != null && visit === expected && expected.bound
+
     fun permitsPayment(expected: Visit?, now: Long) =
         expected != null && visit === expected && expected.bound && expected.store.permitsPayment(now)
 

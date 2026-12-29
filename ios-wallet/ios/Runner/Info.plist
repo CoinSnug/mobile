@@ -60,7 +60,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan a wallet address when you tap the QR icon. Images stay on this iPhone.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Confirm your identity to save, unlock or delete your wallet and approve payments.</string>
+	<string>Confirm your identity to save, unlock or delete your wallet, view recovery words or approve payments.</string>
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<key>UIFileSharingEnabled</key>

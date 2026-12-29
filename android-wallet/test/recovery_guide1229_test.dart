@@ -1,3 +1,4 @@
+import 'package:coinsnug_btc/assets.dart' show Asset;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,8 +86,20 @@ void main() {
             }
           }
 
+          final networks = Asset.values.map((asset) => asset.network).toSet();
+          expect(find.text('24 words for all networks'), findsOneWidget);
           await press('Review backup');
+          final overview = find.textContaining(
+            'One backup restores your accounts',
+          );
+          expect(overview, findsOneWidget);
+          final scope = t.widget<Text>(overview).data!;
+          for (final name in [...networks, 'USDT', 'custom tokens']) {
+            expect(scope, contains(name));
+          }
           await checkOrderAndAccess([
+            find.text('24 recovery words'),
+            overview,
             find.text('Verify backup'),
             find.text('Remind me'),
             find.text('Recovery details'),
@@ -111,7 +124,10 @@ void main() {
             'If CoinSnug stops operating',
             'your original phone',
             'official source',
-            'BIP39 and Native SegWit (BIP84)',
+            'BIP39 wallet',
+            'For Bitcoin, choose Native SegWit (BIP84)',
+            'issuer and currency code',
+            'including USDT',
             'Restore or Import',
             '24 words in order',
             'BIP39 passphrase blank',
@@ -123,10 +139,19 @@ void main() {
               findsOneWidget,
             );
           }
+          final intro = find.textContaining(
+            'The same 24 words restore your accounts',
+          );
+          for (final name in networks) {
+            expect(t.widget<Text>(intro).data, contains(name));
+          }
           await checkOrderAndAccess([
             find.text('If CoinSnug stops operating'),
+            intro,
             find.textContaining('official source'),
             find.textContaining('Restore or Import'),
+            find.textContaining('Select each network'),
+            find.textContaining('Add custom tokens'),
             find.textContaining('balance and past payments'),
             find.textContaining('Never share your words'),
           ]);
@@ -134,17 +159,29 @@ void main() {
           expect(guide, findsNothing);
           await press('Wallet format');
           await checkOrderAndAccess([
+            find.text('One backup for all networks'),
             find.textContaining('24 English words (BIP39) · No passphrase'),
+            find.text('Network paths'),
+            find.text('Bitcoin · Native SegWit (BIP84)'),
+            find.text("m/84'/0'/0'/0/0"),
+            find.text('Ethereum · ETH and USDT'),
+            find.text('Solana · Ed25519'),
+            find.text('BNB Smart Chain'),
+            find.text('XRP Ledger · secp256k1'),
+            find.textContaining('share an address'),
             find.text('Account path, if asked'),
             find.text("m/84'/0'/0'"),
             find.text('First receiving address'),
             find.text(vector.a),
-            find.textContaining("m/84'/0'/0'/0/0"),
           ]);
           await close();
           expect(find.text(vector.a), findsNothing);
           await press('Lost your backup?');
-          await checkOrderAndAccess([find.text('Lost your 24 words?')]);
+          await checkOrderAndAccess([
+            find.text('Lost your 24 words?'),
+            intro,
+            find.textContaining('every coin and token is at risk'),
+          ]);
           await close();
           await close();
           expect(guide, findsNothing);

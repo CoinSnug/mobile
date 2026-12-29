@@ -31,18 +31,27 @@ class ChoiceArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = progress.clamp(0.0, 1.0);
+    final t = p * 1.70;
+    final cards = Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.expand,
+      children: !locked
+          ? _orbit(t)
+          : silkWave && p < 1
+          ? _wave(t)
+          : _tuck(p * .90),
+    );
+    // The new overlap shortens the pair from the left. Recenter it as the
+    // orbit contracts, keeping the coin, glint and white card together.
     return IgnorePointer(
       child: ExcludeSemantics(
         child: RepaintBoundary(
-          child: Stack(
-            clipBehavior: Clip.none,
-            fit: StackFit.expand,
-            children: !locked
-                ? _orbit(p * 1.70)
-                : silkWave && p < 1
-                ? _wave(p * 1.70)
-                : _tuck(p * .90),
-          ),
+          child: locked
+              ? cards
+              : Transform.translate(
+                  offset: Offset(-16.5 * _smooth(t, .632, 1.011), 0),
+                  child: cards,
+                ),
         ),
       ),
     );
@@ -61,7 +70,8 @@ class ChoiceArt extends StatelessWidget {
       y: position.center.dy,
       width: 96,
       height: 96,
-      scale: 1 +
+      scale:
+          1 +
           (.27 * position.depth - .025) * position.spread +
           .43 * (1 - _flow(t, 0, .33, 3.3)),
       roll: position.roll,
@@ -91,8 +101,10 @@ class ChoiceArt extends StatelessWidget {
       if (!position.near) coin,
       _card(
         front: false,
-        x: 155 + 55 * back,
-        y: 370 + 44 * back,
+        // Keep Orbit's starting point. Settle farther under the white
+        // card without moving its coin, the action panel, or the lock art.
+        x: 188 + 22 * back,
+        y: 379 + 35 * back,
         roll: -.282 - 1.1 * back,
         yaw: 1.31 * back,
         pitch: -.42 * back,
@@ -524,11 +536,13 @@ class _OrbitPoint {
     final phase = _unit(t, -.05, 1.02);
     final angle = 1.31 + 6.56 * (.62 * phase + .38 * _smooth(t, -.05, 1.02));
     final depth = math.sin(angle);
-    final spread = (.11 + .89 * _flow(t, -.028, .423, 2.24)) *
+    final spread =
+        (.11 + .89 * _flow(t, -.028, .423, 2.24)) *
         (1 - _smooth(t, .632, 1.011));
     final x = spread * math.cos(angle);
     final y = spread * depth;
-    final center = _orbitCenter +
+    final center =
+        _orbitCenter +
         _tiltOrbit(156 * x, 87 * y) +
         Offset(0, 24 * (1 - _flow(t, 0, .27, 3.3)));
     return _OrbitPoint(center, _tiltOrbit(x, .5 * y), depth, spread, .37 * x);
@@ -562,7 +576,8 @@ void _orbitRings(Canvas c, double t) {
     final radius = (152 + 8 * i) * scale;
     final ink = _band(const Offset(-170, 0), const Offset(170, 0), [
       const Color(0x004e91ff),
-      i == 1 ? _tone(const Color(0xffeca12e), a * 179 / 255)
+      i == 1
+          ? _tone(const Color(0xffeca12e), a * 179 / 255)
           : _tone(const Color(0xff5393f7), a * 161 / 255),
       _tone(_white, a),
       _tone(const Color(0xff5185e8), a * 178 / 255),

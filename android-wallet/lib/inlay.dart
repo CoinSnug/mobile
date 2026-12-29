@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-
 import 'package:flutter/widgets.dart';
+
+import 'coin_shield.dart';
+import 'inner_arc.dart';
 
 /// A 100-unit emblem plus 10 units on each side for the contact shadow.
 /// The transparent export shares the icon's texture and white-matte lighting.
@@ -68,6 +70,13 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
       Color(0xff2555fa),
     ]),
   );
+  paintInnerArc(
+    canvas,
+    track: track,
+    strokeWidth: 23,
+    start: .085,
+    sweep: sweep,
+  );
   canvas.rotate(-.5 * pulse + .16 * math.sin(a));
   final dot = Offset(13.25 + 6.5 * pulse, -10.4 - 6.5 * pulse);
   final r = 17.4 - 2.5 * pulse;
@@ -109,5 +118,6 @@ void paintInlay(Canvas canvas, double size, {double turn = 0}) {
         const [0, .5, 1],
       ),
   );
+  paintCoinShield(canvas, dot, r);
   canvas.restore();
 }

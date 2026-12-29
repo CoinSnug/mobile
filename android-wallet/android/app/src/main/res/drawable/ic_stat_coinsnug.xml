@@ -1,9 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Widen the gap between arc and coin at status-bar sizes.
+     The shield is a cutout so it remains visible under Android tinting. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="100" android:viewportHeight="100">
-    <path android:pathData="M44,14.5 A36,36 0,1 0,85.5 56"
-        android:strokeColor="#FFFFFFFF" android:strokeWidth="20" android:strokeLineCap="round" />
-    <path android:pathData="M46,39 A15,15 0,1 0,76 39 A15,15 0,1 0,46 39 Z"
-        android:fillColor="#FFFFFFFF" />
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:scaleX="1" android:scaleY="1">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M243,57 C277,55 298,77 294,100 C291,118 278,132 256,136 C191,148 151,195 151,252 C151,315 202,363 265,363 C318,363 360,328 380,282 C389,261 403,252 422,254 C447,256 461,275 453,305 C429,394 344,456 253,455 C142,455 57,368 57,257 C57,158 151,61 245,57 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M243,215 A71,71 0,1 0,385 215 A71,71 0,1 0,243 215 Z M314,165 Q331,174 357,177 Q360,177 360,180 C361,221 352,247 314,270 C276,247 267,221 268,180 Q268,177 271,177 Q297,174 314,165 Z" />
+    </group>
 </vector>

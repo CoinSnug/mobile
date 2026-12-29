@@ -445,14 +445,14 @@ class BuySandboxState extends State<BuySandbox> {
       expanded: controller.isOpen,
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 48),
+          minimumSize: const Size(0, 44),
           backgroundColor: Colors.white,
           foregroundColor: Snug.ink,
           padding: const EdgeInsets.symmetric(horizontal: 11),
           shape: const StadiumBorder(),
           side: const BorderSide(color: _edge),
           textStyle: Snug.action.copyWith(fontSize: 15),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          tapTargetSize: MaterialTapTargetSize.padded,
         ),
         onPressed: () {
           if (controller.isOpen) {
@@ -614,8 +614,8 @@ class BuySandboxState extends State<BuySandbox> {
                           horizontal: 2,
                           vertical: 10,
                         ),
-                        minimumSize: const Size(0, 48),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(0, 44),
+                        tapTargetSize: MaterialTapTargetSize.padded,
                         textStyle: Snug.action.copyWith(fontSize: 15.5),
                       ),
                       onPressed: () => _select(option.key),
@@ -669,7 +669,9 @@ class BuySandboxState extends State<BuySandbox> {
             textAlign: TextAlign.center,
           ),
         ),
-        const SizedBox(height: 10),
+        // Keep 48 dp tap areas around 44 dp pills. Take the extra space
+        // from the neighbouring gaps so the pill centres stay aligned.
+        const SizedBox(height: 8),
         _presets(),
       ],
     );
@@ -714,7 +716,8 @@ class BuySandboxState extends State<BuySandbox> {
       style: TextButton.styleFrom(
         foregroundColor: _blue,
         textStyle: Snug.action.copyWith(fontSize: 14),
-        minimumSize: const Size(52, 48),
+        minimumSize: const Size(52, 44),
+        tapTargetSize: MaterialTapTargetSize.padded,
         padding: const EdgeInsets.symmetric(horizontal: 6),
       ),
     );
@@ -1118,7 +1121,8 @@ class BuySandboxState extends State<BuySandbox> {
             style: _caption,
           ),
         ],
-        SizedBox(height: _review ? 8 : 11),
+        // The Sandbox target extends 2 dp above and below the header.
+        SizedBox(height: _review ? 6 : 9),
         Settle(
           key: ValueKey(_review),
           enabled: true,
@@ -1128,7 +1132,7 @@ class BuySandboxState extends State<BuySandbox> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_review) _reviewAmount() else _amountEntry(),
-              SizedBox(height: _bitcoinReview ? 4 : 9),
+              SizedBox(height: _bitcoinReview ? 4 : (_review ? 9 : 7)),
               _wave(),
               SizedBox(height: _bitcoinReview ? 4 : 9),
               _details(),

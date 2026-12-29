@@ -11,7 +11,7 @@ import 'wallet_test.dart' as vector;
 
 void main() {
   const mosaic = TransferArt.mosaic();
-  const orbit = TransferArt.orbit(cardSide: 277, compact: false);
+  const silk = TransferArt.silk(cardSide: 277, compact: false);
   final art = find.byType(TransferArt);
   final surface = find.descendant(
     of: art,
@@ -21,6 +21,7 @@ void main() {
 
   Widget scene(
     TransferArt background, {
+    double width = 393,
     bool quiet = false,
     bool enabled = true,
   }) {
@@ -30,7 +31,7 @@ void main() {
         enabled: enabled,
         child: Center(
           child: SizedBox(
-            width: 393,
+            width: width,
             height: background.height,
             child: background,
           ),
@@ -56,6 +57,35 @@ void main() {
     return data!;
   }
 
+  // Test the artwork alone. Neither the opaque card nor the QR itself
+  // should be needed to hide a stray stroke in the code's white margin.
+  void checkSilk(Uint8List frame, int width, TransferArt design) {
+    final code = (design.cardSide - 18).round();
+    final left = (width - code) / 2;
+    final top = (design.height - design.bottom - design.cardSide + 9).round();
+    for (var y = top; y < top + code; y++) {
+      final start = (width * y + left.ceil()) * 4;
+      final end = (width * y + (left + code).floor()) * 4;
+      expect(
+        Uint8List.sublistView(frame, start, end).every((b) => b == 0),
+        isTrue,
+      );
+    }
+    final gutter = ((width - design.cardSide) / 2).floor();
+    for (final edge in [0, width - gutter]) {
+      int blue = 0, gold = 0;
+      for (var y = 0; y < design.height; y++) {
+        for (var x = edge; x < edge + gutter; x++) {
+          final i = (y * width + x) * 4;
+          if (frame[i + 2] > frame[i] + 45) blue++;
+          if (frame[i] > 160 && frame[i] > frame[i + 2] + 65) gold++;
+        }
+      }
+      expect(blue, greaterThan(20));
+      expect(gold, greaterThan(10));
+    }
+  }
+
   Future<void> start(WidgetTester t, String label) async {
     final f = MotionFixture();
     await f.start(t);
@@ -66,7 +96,7 @@ void main() {
     await t.pump();
   }
 
-  for (final design in [mosaic, orbit]) {
+  for (final design in [mosaic, silk]) {
     testWidgets(
       '${design.scene.name} reveals once, moves and repeats after six seconds',
       (t) async {
@@ -80,14 +110,16 @@ void main() {
         expect(listEquals(anchor, await pixels(t)), isFalse);
         await t.pump(const Duration(seconds: 3));
         expect(listEquals(anchor, await pixels(t)), isTrue);
-        if (design.scene == TransferScene.orbit) {
-          // Art alone is completely transparent under the QR and its quiet zone.
-          for (var y = 36; y < 295; y++) {
-            final start = ((393 * y + 67) * 4);
-            expect(
-              anchor.sublist(start, start + 259 * 4).every((b) => b == 0),
-              isTrue,
-            );
+        if (design.scene == TransferScene.silk) {
+          checkSilk(anchor, 393, silk);
+          for (final (width, sample) in const [
+            (320, TransferArt.silk(cardSide: 240, compact: true)),
+            (430, silk),
+            (520, TransferArt.silk(cardSide: 240, compact: true)),
+          ]) {
+            await t.pumpWidget(scene(sample, width: width.toDouble()));
+            await t.pump(const Duration(milliseconds: 700));
+            checkSilk(await pixels(t), width, sample);
           }
         }
         await t.pumpWidget(const SizedBox.shrink());
@@ -98,7 +130,7 @@ void main() {
   testWidgets(
     'Reduce Motion keeps the two illustrations visible and stationary',
     (t) async {
-      for (final design in [mosaic, orbit]) {
+      for (final design in [mosaic, silk]) {
         await t.pumpWidget(scene(design, quiet: true));
         final still = await pixels(t);
         expect(still.where((v) => v > 10 && v < 245).length, greaterThan(1000));
@@ -116,13 +148,13 @@ void main() {
     'Pausing the route or the app stops the artwork and resumes in place',
     (t) async {
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await t.pumpWidget(scene(orbit));
+      await t.pumpWidget(scene(silk));
       await t.pump(const Duration(seconds: 1));
       final live = await pixels(t);
-      await t.pumpWidget(scene(orbit, enabled: false));
+      await t.pumpWidget(scene(silk, enabled: false));
       await t.pump(const Duration(seconds: 2));
       expect(listEquals(live, await pixels(t)), isTrue);
-      await t.pumpWidget(scene(orbit));
+      await t.pumpWidget(scene(silk));
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await t.pump(const Duration(seconds: 3));
       expect(listEquals(live, await pixels(t)), isTrue);
@@ -156,7 +188,7 @@ void main() {
   }, variant: ios);
 
   testWidgets(
-    'Orbit surrounds one stationary Receive code and leaves Copy live',
+    'Silk surrounds one stationary Receive code and leaves Copy live',
     (t) async {
       await start(t, 'Receive');
       final qr = find.byWidgetPredicate(
@@ -164,7 +196,7 @@ void main() {
       );
       final rect = t.getRect(qr);
       final state = t.state(art);
-      expect(t.widget<TransferArt>(art).scene, TransferScene.orbit);
+      expect(t.widget<TransferArt>(art).scene, TransferScene.silk);
       for (final ms in [220, 370, 60, 350, 3000, 3000]) {
         await t.pump(Duration(milliseconds: ms));
         expect(t.state(art), same(state));

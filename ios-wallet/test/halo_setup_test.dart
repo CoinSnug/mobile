@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:coinsnug_btc/halo.dart';
+import 'package:coinsnug_btc/setup_art.dart';
 import 'package:coinsnug_btc/main.dart' as app;
 import 'package:coinsnug_btc/wallet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'motion122_test.dart' show MotionFixture;
 import 'resume1221_test.dart' show background, foreground;
@@ -29,6 +33,11 @@ void main() {
     await t.pumpAndSettle();
     await hit(t, find.text(restore ? 'Restore wallet' : 'Create wallet'));
     expect(find.text(restore ? 'Step 1 of 2' : 'Step 1 of 3'), findsOneWidget);
+    expect(
+      find.textContaining('coins and tokens on every network'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('all six assets'), findsNothing);
     final label = restore ? 'Enter recovery words' : 'Show recovery words';
     final button = find.widgetWithText(FilledButton, label);
     expect(t.widget<FilledButton>(button).onPressed, isNull);
@@ -36,6 +45,172 @@ void main() {
     await hit(t, button, settle: restore);
     return fixture;
   }
+
+  // Let the real worker isolates finish without advancing Flutter's clock.
+  Future<void> until(WidgetTester t, bool Function() reached) async {
+    for (int i = 0; i < 250 && !reached(); i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+    expect(reached(), isTrue);
+  }
+
+  Future<MotionFixture> prompt(
+    WidgetTester t,
+    Completer<bool> decision, {
+    required bool restore,
+    bool quiet = false,
+  }) async {
+    final f = await begin(t, restore: restore, quiet: quiet);
+    final dynamic home = t.state(find.byType(app.Home));
+    if (restore) {
+      home.words.addAll(backupIndices(vector.fixture()));
+    } else {
+      await t.pump(const Duration(milliseconds: 1100));
+      await until(
+        t,
+        () => find.text('Confirm my backup').evaluate().isNotEmpty,
+      );
+      await hit(t, find.text('Confirm my backup'));
+      for (final int index in home.positions) {
+        home.answers.add(home.words[index]);
+      }
+    }
+    bool stored = false;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.coinsnug.bitcoin/vault'),
+      (c) async {
+        if (c.method == 'statusBTC') return stored ? 'stored' : 'empty';
+        expectSync(c.method, 'saveBTC');
+        f.calls.add(c.method);
+        if (!await decision.future) return 'cancelled';
+        stored = true;
+        return [
+          c.method,
+          c.arguments[0],
+          Uint8List.fromList(c.arguments[1] as Uint8List),
+        ];
+      },
+    );
+    home.open(save: true);
+    await t.pump();
+    if (!quiet) {
+      await t.pump(const Duration(milliseconds: 599));
+      expect(f.calls, isNot(contains('saveBTC')));
+      await t.pump(const Duration(milliseconds: 2));
+    }
+    await until(t, () => f.calls.contains('saveBTC'));
+    expect(t.widget<HaloWait>(wait).approved, isFalse);
+    expect(home.words, isEmpty);
+    return f;
+  }
+
+  for (final restore in [false, true]) {
+    final label = restore ? 'Restore' : 'Create';
+    testWidgets('$label gives the illustration a full cycle after approval', (
+      t,
+    ) async {
+      final decision = Completer<bool>();
+      final f = await prompt(t, decision, restore: restore);
+      final confirm = find.text('Your iPhone will ask you to confirm.');
+      expect(confirm, restore ? findsNothing : findsOneWidget);
+      await t.pump(const Duration(milliseconds: 3150));
+      expect(t.widget<HaloWait>(wait).approved, isFalse);
+      expect(f.calls, isNot(contains('pending')));
+      decision.complete(true);
+      await t.pump();
+      await until(t, () => f.calls.contains('readBalance'));
+      final scene = t.widget<HaloWait>(wait);
+      expect(scene.approved, isTrue);
+      expect(scene.stage, restore ? HaloStage.restoring : HaloStage.saving);
+      expect(confirm, findsNothing);
+      expect(
+        find.text(
+          restore
+              ? 'Restoring your accounts on all networks from one backup.'
+              : 'Finishing setup on this iPhone.',
+        ),
+        findsOneWidget,
+      );
+      final art =
+          t
+                  .widget<CustomPaint>(
+                    find.descendant(
+                      of: find.byKey(const ValueKey('setup-illustration')),
+                      matching: find.byType(CustomPaint),
+                    ),
+                  )
+                  .painter!
+              as SetupPainter;
+      expect(art.phase.value, closeTo(.25, .001));
+      await t.pump(const Duration(milliseconds: 1200));
+      expect(art.phase.value, closeTo(.75, .001));
+      await t.pump(const Duration(milliseconds: 1199));
+      expect(wait, findsOneWidget);
+      expect(find.text('Receive'), findsNothing);
+      expect(f.service.events, isEmpty);
+      expect((t.state(find.byType(app.Home)) as dynamic).owner, isNull);
+      await t.pump(const Duration(milliseconds: 2));
+      await t.pump();
+      expect(find.text('Receive'), findsOneWidget);
+      expect(find.byKey(const ValueKey('gold-thread')), findsOneWidget);
+      expect(confirm, findsNothing);
+      expect(f.calls.where((c) => c == 'saveBTC'), hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    }, variant: ios);
+  }
+
+  testWidgets('Cancelling approval skips the cycle and returns to setup', (
+    t,
+  ) async {
+    final decision = Completer<bool>();
+    final f = await prompt(t, decision, restore: true);
+    decision.complete(false);
+    await t.pump();
+    await t.pump();
+    expect(wait, findsNothing);
+    expect(find.text('Receive'), findsNothing);
+    expect(f.calls, isNot(contains('pending')));
+    expect(f.service.events, isEmpty);
+    await t.pumpAndSettle();
+    expect(find.text('Restore wallet'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
+
+  testWidgets('Background after approval cancels the dashboard handoff', (
+    t,
+  ) async {
+    final decision = Completer<bool>();
+    final f = await prompt(t, decision, restore: true);
+    decision.complete(true);
+    await until(t, () => f.calls.contains('readBalance'));
+    await t.pump(const Duration(milliseconds: 900));
+    expect(t.widget<HaloWait>(wait).approved, isTrue);
+    background(t);
+    await t.pump();
+    foreground(t);
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 3));
+    expect(wait, findsNothing);
+    expect(find.text('Unlock wallet'), findsOneWidget);
+    expect(find.text('Receive'), findsNothing);
+    expect(f.service.events, isEmpty);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
+
+  testWidgets('Reduce Motion skips the post-approval wait', (t) async {
+    final decision = Completer<bool>();
+    final f = await prompt(t, decision, restore: true, quiet: true);
+    final now = t.binding.clock.now();
+    decision.complete(true);
+    await until(t, () => find.text('Receive').evaluate().isNotEmpty);
+    expect(t.binding.clock.now(), now);
+    expect(wait, findsNothing);
+    expect(f.calls, contains('readBalance'));
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 
   void noBackup(WidgetTester t, MotionFixture fixture) {
     final dynamic state = t.state(find.byType(app.Home));

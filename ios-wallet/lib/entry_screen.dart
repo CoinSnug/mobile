@@ -5,25 +5,29 @@ import 'choice_art.dart';
 import 'finish.dart';
 import 'halo.dart' show HaloExit;
 import 'motion.dart' show wordmark;
+import 'pearl_key.dart';
 
 enum EntryKind { choice, quiet }
 
 const _ink = Color(0xff0e1b38), _cobalt = Color(0xff214ae8);
 const _headingInk = Color(0xff0f1d39), _secondary = Color(0xff455679);
-const _icons = ['period', 'new-wallet', 'restore', 'shield', 'touch'];
+const _icons = ['period', 'new-wallet', 'restore', 'shield'];
 
 Iterable<Future<void>> preloadEntry(BuildContext context) sync* {
   for (final path in [
     ...ChoiceArt.setupAssets,
     ...ChoiceArt.lockedAssets,
+    PearlKey.face.assetName,
+    PearlKey.keyArt.assetName,
     for (final icon in _icons) 'assets/entry/$icon.png',
   ]) {
     yield precacheImage(AssetImage(path), context, onError: (_, _) {});
   }
 }
 
-Widget _image(String name, double size) => Image.asset(
+Widget _image(String name, double size, {Color? tint}) => Image.asset(
   'assets/entry/$name.png',
+  color: tint,
   width: size,
   height: size,
   excludeFromSemantics: true,
@@ -134,19 +138,19 @@ class EntryScreen extends StatelessWidget {
                 final scale = w / 393;
                 // Account for every wrapped line at the system text size.
                 // Reserve this before animating so the cards never jump.
-                var detailsOffset = 0.0;
-                if (locked) {
-                  final details = TextPainter(
-                    text: TextSpan(
-                      text: _subtitle,
-                      style: _detailsStyle(scale),
-                    ),
-                    textScaler: MediaQuery.textScalerOf(context),
-                    textDirection: Directionality.of(context),
-                  )..layout(maxWidth: w - 49 * scale);
-                  detailsOffset = math.max(0.0, details.height - 20 * scale);
-                  details.dispose();
-                }
+                final details = TextPainter(
+                  text: TextSpan(
+                    text: _subtitle(locked),
+                    style: _detailsStyle(scale),
+                  ),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  textDirection: Directionality.of(context),
+                )..layout(maxWidth: w - 57 * scale);
+                final detailsOffset = math.max(
+                  0.0,
+                  details.height - 20 * scale,
+                );
+                details.dispose();
                 final extra = math.max(0.0, h - 852 * scale);
                 final short = (852 * scale - h).clamp(0.0, 155 * scale);
                 final headerY =
@@ -229,61 +233,22 @@ class EntryScreen extends StatelessWidget {
                                       Positioned(
                                         left: 0,
                                         right: 0,
-                                        top: headerY - 24,
+                                        top: headerY - 24 + 2 * scale,
                                         child: _reveal(
                                           t,
                                           headerStart,
                                           locked ? .21 : .32,
-                                          SizedBox(
-                                            height: 48,
-                                            child: Row(
-                                              children: [
-                                                SizedBox(width: 29 * scale),
-                                                Expanded(
-                                                  child: Align(
-                                                    alignment:
-                                                        Alignment.centerLeft,
-                                                    child: FittedBox(
-                                                      fit: BoxFit.scaleDown,
-                                                      child: Text(
-                                                        'CoinSnug',
-                                                        style: _type(
-                                                          19.6,
-                                                          tracking: -.76,
-                                                        ),
-                                                        textScaler: TextScaler
-                                                            .noScaling,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  tooltip:
-                                                      'Privacy and support',
-                                                  onPressed: onPrivacy,
-                                                  constraints:
-                                                      const BoxConstraints.tightFor(
-                                                        width: 48,
-                                                        height: 48,
-                                                      ),
-                                                  icon: _image('shield', 24),
-                                                ),
-                                                SizedBox(
-                                                  width: math.max(
-                                                    1.0,
-                                                    38 * scale - 24,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
+                                          _SignatureHeader(scale, onPrivacy),
                                           dy: 7,
                                         ),
                                       ),
                                       Positioned(
-                                        top: headingY,
-                                        left: 29 * scale,
-                                        right: 20 * scale,
+                                        top: math.max(
+                                          headingY + 21 * scale,
+                                          headerY + 61 * scale,
+                                        ),
+                                        left: 28 * scale,
+                                        right: 28 * scale,
                                         child: _Heading(kind, t, scale),
                                       ),
                                     ],
@@ -328,29 +293,21 @@ class EntryScreen extends StatelessWidget {
                                     dy: 10.5,
                                     travel: .28,
                                   ),
-                                ] else ...[
-                                  for (final create in [true, false])
-                                    Padding(
-                                      padding: EdgeInsets.only(
-                                        left: 26 * scale,
-                                        right: 26 * scale,
-                                        top: create ? 0 : 15,
-                                      ),
-                                      child: _reveal(
-                                        t,
-                                        create ? .808 : .901,
-                                        .286,
-                                        _SetupButton(
-                                          create,
-                                          create ? onCreate : onRestore,
-                                          scale,
-                                        ),
-                                        dy: 36,
-                                        zoom: .035,
-                                        travel: .496,
-                                      ),
+                                ] else
+                                  Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 26 * scale,
                                     ),
-                                ],
+                                    child: _reveal(
+                                      t,
+                                      .808,
+                                      .286,
+                                      _SetupFolio(onCreate, onRestore, scale),
+                                      dy: 36,
+                                      zoom: .035,
+                                      travel: .496,
+                                    ),
+                                  ),
                                 SizedBox(height: safe.bottom + 14),
                               ],
                             );
@@ -424,9 +381,89 @@ class _Wash extends CustomPainter {
   bool shouldRepaint(_Wash oldDelegate) => false;
 }
 
-const _subtitle = 'Your balance and activity are hidden.';
+class _SignatureHeader extends StatelessWidget {
+  const _SignatureHeader(this.s, this.onPrivacy);
+
+  final double s;
+  final VoidCallback? onPrivacy;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(left: 28 * s),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Image(
+              image: wordmark,
+              semanticLabel: 'CoinSnug',
+              width: 131 * s,
+              height: 28.75 * s,
+              filterQuality: FilterQuality.medium,
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Privacy and support',
+              onPressed: onPrivacy,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+              icon: Container(
+                width: 38 * s,
+                height: 38 * s,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white,
+                  border: Border.all(color: const Color(0xffceddf5), width: .8),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x171b3873),
+                      blurRadius: 7,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: _image('shield', 25 * s, tint: _cobalt),
+              ),
+            ),
+            SizedBox(width: math.max(0, 44 * s - 24)),
+          ],
+        ),
+        SizedBox(height: math.max(0, 33 * s - 24)),
+        Padding(
+          padding: EdgeInsets.only(right: 28 * s),
+          child: Stack(
+            key: const ValueKey('signature-divider'),
+            alignment: Alignment.centerLeft,
+            children: [
+              Container(height: s, color: const Color(0xffcbdcf6)),
+              Container(
+                width: 45 * s,
+                height: 2.3 * s,
+                decoration: BoxDecoration(
+                  color: _cobalt,
+                  borderRadius: BorderRadius.circular(2 * s),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.only(left: 44.5 * s),
+                child: _image('period', 5.5 * s),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+String _subtitle(bool locked) => locked
+    ? 'Your balance and activity are hidden.'
+    : 'Create a new wallet or restore one.';
+
 TextStyle _detailsStyle(double scale) => _type(
-  15.5 * scale.clamp(.9, 1.15),
+  16 * scale.clamp(.9, 1.15),
   color: _secondary,
   tracking: -.14,
   bold: false,
@@ -439,256 +476,290 @@ class _Heading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locked = kind == EntryKind.quiet;
-    final lines = locked ? ['Wallet', 'locked'] : ['Set up your', 'wallet'];
-    const font = 44.5;
+    final words = locked ? ['Wallet', 'locked'] : ['Set up your', 'wallet'];
+    const font = 42.0;
     final start = locked ? .193 : .565;
     final duration = locked ? .30 : .48;
     final gap = locked ? .048 : .078;
     final dotTime = start + duration * .61;
     final dot = _ease(t, dotTime, dotTime + duration * .59);
-    const lineHeight = 45.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           header: true,
-          label: '${lines.join(' ')}.',
+          label: '${words.join(' ')}.',
           excludeSemantics: true,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final i in [0, 1])
-                  SizedBox(
-                    height: lineHeight * s,
-                    child: _reveal(
+          child: SizedBox(
+            height: 45 * s,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final i in [0, 1]) ...[
+                    if (i == 1) SizedBox(width: 8 * s),
+                    _reveal(
                       t,
                       start + i * gap,
                       duration * .66,
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            lines[i],
-                            textScaler: TextScaler.noScaling,
-                            style: TextStyle(
-                              fontFamily: 'Manrope',
-                              fontSize: font * s,
-                              fontWeight: FontWeight.w700,
-                              height: 1,
-                              letterSpacing: -1.91 * s,
-                              color: i == 0 ? _headingInk : _cobalt,
-                            ),
-                          ),
-                          if (i == 1)
-                            Transform.translate(
-                              offset: Offset(
-                                1 * s,
-                                (font * .238 - 6 * (1 - dot)) * s,
-                              ),
-                              child: Transform.scale(
-                                scale: dot,
-                                child: _image('period', font * .205 * s),
-                              ),
-                            ),
-                        ],
+                      Text(
+                        words[i],
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: font * s,
+                          fontWeight: FontWeight.w700,
+                          height: 1,
+                          letterSpacing: (locked ? -1.6 : -1.85) * s,
+                          color: i == 0 ? _headingInk : _cobalt,
+                        ),
                       ),
                       dx: locked ? -11 : 0,
                       dy: locked ? 6 : 28,
                       travel: duration,
                     ),
+                  ],
+                  Transform.translate(
+                    offset: Offset(0, (font * .295 - 6 * (1 - dot)) * s),
+                    child: Transform.scale(
+                      scale: dot,
+                      child: _image('period', font * .205 * s),
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-        if (locked)
-          Padding(
-            padding: EdgeInsets.only(top: 15 * s),
-            child: _reveal(
-              t,
-              .322,
-              .233,
-              Text(_subtitle, style: _detailsStyle(s)),
-              dy: 9,
-            ),
+        Padding(
+          padding: EdgeInsets.only(top: 11 * s, left: s),
+          child: _reveal(
+            t,
+            locked ? .322 : .74,
+            locked ? .233 : .35,
+            Text(_subtitle(locked), style: _detailsStyle(s)),
+            dy: 9,
           ),
+        ),
       ],
     );
   }
 }
 
-class _SetupButton extends StatelessWidget {
-  const _SetupButton(this.create, this.onTap, this.s);
-  final bool create;
-  final VoidCallback? onTap;
-  final double s;
+// The two actions share a single Folio surface. Keep the hit regions and
+// accessibility nodes separate, including while the entry animation runs.
+class _SetupFolio extends StatelessWidget {
+  const _SetupFolio(this.onCreate, this.onRestore, this.scale);
+
+  final VoidCallback? onCreate, onRestore;
+  final double scale;
+
   @override
   Widget build(BuildContext context) {
-    final narrow = s < .91 || MediaQuery.textScalerOf(context).scale(14) > 18;
-    final color = create ? Colors.white : _ink;
-    return _Action(
-      id: create ? 'create' : 'restore',
-      onTap: onTap,
-      radius: 22,
-      border: Color(create ? 0xff284ffa : 0xffd3def6),
-      paint: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: create
-            ? const [Color(0xff315fff), Color(0xff2046e9), Color(0xff153bd1)]
-            : const [Colors.white, Color(0xfffafcff)],
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: 89 * s.clamp(.92, 1.1)),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: narrow ? 12 : 18,
-            vertical: 12,
+    final compact =
+        scale < .91 || MediaQuery.textScalerOf(context).scale(14) > 18;
+    final double inset = compact ? 8 : 12;
+    final double icon = compact ? 44 : 56;
+    final double gap = compact ? 6 : 8;
+    const radius = Radius.circular(27);
+
+    Widget action(bool create) {
+      final tap = create ? onCreate : onRestore;
+      return Semantics(
+        key: ValueKey(create ? 'button-create' : 'button-restore'),
+        button: true,
+        enabled: tap != null,
+        child: InkWell(
+          onTap: tap,
+          borderRadius: BorderRadius.vertical(
+            top: create ? radius : Radius.zero,
+            bottom: create ? Radius.zero : radius,
           ),
-          child: Row(
-            children: [
-              Container(
-                width: narrow ? 36 : 44,
-                height: narrow ? 36 : 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(create ? 0x1fffffff : 0xffeaf0ff),
-                  border: create
-                      ? Border.all(color: const Color(0x44ffffff), width: .75)
-                      : null,
-                ),
-                alignment: Alignment.center,
-                child: _image(create ? 'new-wallet' : 'restore', 24),
+          highlightColor: const Color(0xffe5eeff),
+          splashFactory: NoSplash.splashFactory,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: 96 * scale.clamp(.92, 1.1)),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(inset, 12, compact ? 9 : 15, 12),
+              child: Row(
+                children: [
+                  _image(create ? 'new-wallet' : 'restore', icon),
+                  SizedBox(width: gap),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          create ? 'Create wallet' : 'Restore wallet',
+                          style: _type(
+                            18.6,
+                            tracking: -.55,
+                            color: create
+                                ? const Color(0xff204aea)
+                                : _headingInk,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          create
+                              ? 'Start with a new recovery phrase.'
+                              : 'Use your existing recovery phrase.',
+                          style: _type(
+                            13.35,
+                            tracking: -.19,
+                            bold: false,
+                            color: const Color(0xff455d81),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  SnugIcon(
+                    SnugGlyph.chevron,
+                    size: compact ? 20 : 21,
+                    color: const Color(0xff3154cb),
+                  ),
+                ],
               ),
-              SizedBox(width: narrow ? 10 : 14),
-              Expanded(
+            ),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      key: const ValueKey('setup-folio'),
+      decoration: const BoxDecoration(
+        borderRadius: BorderRadius.all(radius),
+        border: Border.fromBorderSide(
+          BorderSide(
+            color: Color(0xffcfdef5),
+            width: .95,
+            strokeAlign: BorderSide.strokeAlignOutside,
+          ),
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.white, Colors.white, Color(0xfff7fbff)],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x1d163e88),
+            blurRadius: 19,
+            offset: Offset(0, 7),
+          ),
+          BoxShadow(
+            color: Color(0x100a1a47),
+            blurRadius: 3.4,
+            offset: Offset(0, 1.9),
+          ),
+        ],
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            action(true),
+            Padding(
+              padding: EdgeInsets.only(left: inset + icon + gap - 2, right: 22),
+              child: const SizedBox(
+                height: 1,
+                child: ColoredBox(color: Color(0xffdfe8f8)),
+              ),
+            ),
+            action(false),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuietButton extends StatefulWidget {
+  const _QuietButton(this.onTap);
+  final VoidCallback? onTap;
+
+  @override
+  State<_QuietButton> createState() => _QuietButtonState();
+}
+
+class _QuietButtonState extends State<_QuietButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turn = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 860),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      _turn.reset();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_QuietButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null) _turn.reset();
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animate =
+        widget.onTap != null &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    return Center(
+      child: PressScale(
+        enabled: widget.onTap != null,
+        child: Semantics(
+          button: true,
+          // Pointer down only starts the artwork. InkWell still owns the
+          // single tap, including activation through the text or VoiceOver.
+          child: Listener(
+            onPointerDown: animate ? (_) => _turn.forward(from: 0) : null,
+            child: InkWell(
+              key: const ValueKey('button-quiet'),
+              onTap: widget.onTap,
+              onTapCancel: _turn.reset,
+              borderRadius: BorderRadius.circular(36),
+              splashFactory: NoSplash.splashFactory,
+              highlightColor: Colors.transparent,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    PearlKey(_turn),
                     Text(
-                      create ? 'Create wallet' : 'Restore wallet',
-                      style: _type(17.2, color: color, tracking: -.38),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      create
-                          ? 'Start with a new recovery phrase.'
-                          : 'Use your existing recovery phrase.',
-                      style: _type(
-                        13.45,
-                        tracking: -.19,
-                        bold: false,
-                        color: Color(create ? 0xfff6f8ff : 0xff4b6187),
-                      ),
+                      'Unlock wallet',
+                      textAlign: TextAlign.center,
+                      style: _type(16.8, color: _headingInk, tracking: -.38),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
-              SnugIcon(
-                SnugGlyph.chevron,
-                size: 18,
-                color: create ? Colors.white : _cobalt,
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
-}
-
-class _Action extends StatelessWidget {
-  const _Action({
-    required this.id,
-    required this.onTap,
-    required this.child,
-    required this.radius,
-    required this.paint,
-    required this.border,
-  });
-  final String id;
-  final VoidCallback? onTap;
-  final Widget child;
-  final double radius;
-  final Gradient paint;
-  final Color border;
-  @override
-  Widget build(BuildContext context) {
-    final radii = BorderRadius.circular(radius);
-    return PressScale(
-      enabled: onTap != null,
-      child: DecoratedBox(
-        key: ValueKey('button-$id'),
-        decoration: BoxDecoration(
-          gradient: paint,
-          borderRadius: radii,
-          border: Border.all(
-            color: border,
-            width: .95,
-            strokeAlign: BorderSide.strokeAlignOutside,
-          ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x190b266a),
-              blurRadius: 14,
-              offset: Offset(0, 6),
-            ),
-            BoxShadow(
-              color: Color(0x10001039),
-              blurRadius: 3,
-              offset: Offset(0, 1.6),
-            ),
-          ],
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Semantics(
-            button: true,
-            child: InkWell(borderRadius: radii, onTap: onTap, child: child),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuietButton extends StatelessWidget {
-  const _QuietButton(this.onTap);
-  final VoidCallback? onTap;
-  @override
-  Widget build(BuildContext context) => Center(
-    child: PressScale(
-      enabled: onTap != null,
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          key: const ValueKey('button-quiet'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(36),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _image('touch', 100),
-                Text(
-                  'Unlock wallet',
-                  textAlign: TextAlign.center,
-                  style: _type(16.8, color: _headingInk, tracking: -.38),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 Widget _options(VoidCallback? onTap) {

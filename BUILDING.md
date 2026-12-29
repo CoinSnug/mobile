@@ -1,5 +1,7 @@
 # Build and review
 
+CoinSnug **12.8.41** targets version **1.0.113**, build **116**, on Android and iPhone.
+
 Use a separate machine or clean VM with no wallet data, signing keys, developer tokens or active store accounts. Read the scripts before running them. Dependency installation can contact package repositories. Both apps can use mainnet services for multiple assets. Use only disposable test wallets.
 
 ## Verify the source
@@ -31,13 +33,32 @@ The six Python commands above the Flutter section work offline without a mobile 
 
 The verifier checks file bytes against `SHA256SUMS`. Supply `--expected` followed by the digest from a trusted, independent source to pin the manifest. A checksum inside the same download cannot authenticate its publisher. Use `--fresh` only on an untouched checkout. The default check allows extra build files. On a clean initial import `--staged` also checks Git's index and the Android launcher's executable bit.
 
-The Flutter checker enforces each lockfile, runs analysis and processes up to 16 test files at a time. Each group must report every suite with successful, unskipped results. Android expects 1,351 tests in 117 suites and iPhone expects 1,335 tests in 116 suites. These are required totals for the primary runs. The checker then builds a Flutter asset bundle and compares its assets with the source files byte for byte. The bundle cannot be installed on a phone. Add `--jobs 1` for lower memory use or `--offline` with a populated package cache.
+The Flutter checker enforces each lockfile, runs analysis and processes up to 16 test files at a time. Each group must report every suite with successful, unskipped results. The following counts are required for this snapshot. The checkout and Android channel checks run separately from the primary suites.
+
+| Platform | Primary tests | Suites | Sandbox checks |
+| --- | ---: | ---: | ---: |
+| Android | 1,396 | 123 | 133 |
+| iPhone | 1,380 | 122 | 39 |
+
+The checker then builds a Flutter asset bundle and compares its assets with the source files byte for byte. The bundle cannot be installed on a phone. Add `--jobs 1` for lower memory use or `--offline` with a populated package cache.
 
 For a single CI job, set `COINSNUG_ANDROID_FLUTTER` and `COINSNUG_IOS_FLUTTER` to the respective absolute Flutter executable paths, including `flutter.bat` on Windows. Run `python3 -IB tools/check_flutter.py both`. Each platform falls back to PATH when its override is unset. The checker validates both revisions before running the first suite. The Android run also verifies source and SDK pins with `tools/check_android.py --sdk` inside the Android directory and runs the synthetic payment checks. It reruns the 20 connection cases twice, once for private USB and once for the Direct APK. Each test process sets only its own channel flag. For the commands below, use a separate shell with the matching Flutter and Dart binaries on PATH.
 
 ## Checkout scope
 
 The default public builds leave the Buy sandbox off. The Flutter checker also runs the checkout and return tests with synthetic data and the sandbox flags enabled only for those test processes. These tests require no client configuration or credentials. A connected checkout requires a private service and configured test build. Keep credentials and signing configuration out of this checkout. Dismissing a browser window never confirms a payment.
+
+## Shield artwork and entry screens
+
+The unsigned Android staging check compares all 27 shared Flutter assets with their iPhone counterparts, including the Shield icon, Glacier cards and SnugOpen typeface. It checks five Android launcher densities, the adaptive foreground, the themed icon reference and the launch wordmark. Android also includes the ZXing licence. The iPhone source check inspects the icon catalog, all three launch scales, the entry artwork and the privacy cover.
+
+For a focused regression run, use the appropriate Flutter version inside each platform directory after resolving the locked dependencies.
+
+```sh
+flutter --no-version-check test --no-pub test/coin_shield_test.dart test/inner_arc_test.dart test/pearl_key_test.dart test/dashboard_shortcut_test.dart
+```
+
+On a clean test device, check the shield on the launcher, on the locked card, in the dashboard header and in About CoinSnug. Repeat with motion reduced. On Android, check the themed launcher icon where supported. Use only synthetic fixtures to review the backup verification and reveal tests.
 
 ## Verify the Direct APK
 
@@ -131,7 +152,9 @@ On a Mac with Xcode, its command-line tools and an available iPhone simulator wi
 bash tools/review_ios.sh
 ```
 
-The script checks the SDK revision, configures Flutter, selects a simulator and runs the RunnerTests target through Xcode. It then requests an unsigned device build using `flutter build ios --release --no-codesign --no-pub`. Expect `ios-wallet/build/ios/iphoneos/Runner.app`. Signing, archiving and distribution remain separate. Inspect version-control changes if Xcode upgrades any project files. Do not push local team settings.
+The script checks the SDK revision, configures Flutter, selects a simulator and runs the RunnerTests target through Xcode. The offline check counts **150 native test methods**. The simulator run uses `xcrun xcresulttool get test-results summary` and requires all 150 to pass without skips. Keep the local Xcode results under `ios-wallet/build/review/` private.
+
+The script then requests an unsigned device build using `flutter build ios --release --no-codesign --no-pub`. It checks the version and build in `ios-wallet/build/ios/iphoneos/Runner.app`. Signing, archiving and distribution remain separate. Inspect version-control changes if Xcode upgrades any project files. Do not push local team settings.
 
 For iPhone tests before the first App Store listing, read the [local review instructions](ios-wallet/REVIEW.md). Use a clean checkout for distribution and leave `COINSNUG_LOCAL_REVIEW` unset.
 

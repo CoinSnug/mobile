@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
-import 'engraved_actions.dart' show SilkSurface;
+import 'dashboard.dart' show WalletShortcut;
 import 'finish.dart';
 import 'motion.dart' show wordmark;
 
@@ -158,45 +158,15 @@ class GoldTraceOverlay extends StatelessWidget {
 
   Widget _button(bool incoming) {
     final selected = incoming == visit.receive;
-    final color = incoming ? Snug.blue : Colors.white;
     final bounds = incoming ? visit.receiveButton : visit.sendButton;
     return Positioned.fromRect(
       rect: bounds.shift(-visit.viewport.topLeft),
       child: AnimatedBuilder(
         animation: visit.clock,
         child: RepaintBoundary(
-          child: CustomPaint(
-            painter: SilkSurface(light: incoming),
-            child: Center(
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 7.75,
-                runSpacing: 4,
-                children: [
-                  SnugIcon(
-                    incoming ? SnugGlyph.receive : SnugGlyph.send,
-                    size: 21.25,
-                    color: color,
-                  ),
-                  Builder(
-                    builder: (context) => RichText(
-                      textScaler: MediaQuery.textScalerOf(context),
-                      textAlign: TextAlign.center,
-                      text: TextSpan(
-                        text: incoming ? 'Receive' : 'Send',
-                        style: Snug.action.copyWith(
-                          color: color,
-                          fontSize: 16.8,
-                          letterSpacing: -.38,
-                          height: 1.12,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          child: WalletShortcut.echo(
+            icon: incoming ? SnugGlyph.receive : SnugGlyph.send,
+            label: incoming ? 'Receive' : 'Send',
           ),
         ),
         builder: (_, child) {

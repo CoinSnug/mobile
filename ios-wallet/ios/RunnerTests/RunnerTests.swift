@@ -323,6 +323,39 @@ final class RunnerTests: XCTestCase {
         XCTAssertNil(save.input)
         XCTAssertNotEqual(WalletRequest.Action.payment.reason, WalletRequest.Action.open.reason)
     }
+
+    func testBackupRevealHasItsOwnPurposeAndAcceptsOnlyAToken() throws {
+        let request = try XCTUnwrap(WalletRequest("revealBackup", token: id))
+        XCTAssertEqual(request.action, .revealBackup)
+        XCTAssertEqual(request.action.reason, "Show the 24 recovery words for all networks in this wallet.")
+        XCTAssertNotEqual(request.action.reason, WalletRequest.Action.open.reason)
+        XCTAssertFalse(request.action.isPayment)
+        XCTAssertEqual(request.token, id)
+        XCTAssertNil(request.input)
+        XCTAssertNil(WalletRequest("revealBackup", token: nil))
+        XCTAssertNil(WalletRequest("revealBackup", token: id.uppercased()))
+        XCTAssertNil(WalletRequest("revealBackup", token: String(repeating: "0", count: 64)))
+        XCTAssertNil(WalletRequest("revealBackup", token: id, input: Data(0..<32)))
+        XCTAssertNil(WalletRequest("revealBackup", token: id, confirmation: "DELETE"))
+    }
+
+    func testBackupRevealNeedsTheCurrentBoundWalletEvenWithPaymentPermission() {
+        let active = UUID()
+        let reveal = WalletRequest.Action.revealBackup
+        var grant = StoreGrant()
+        XCTAssertTrue(reveal.permits(walletID: active, session: active, ownerBound: true, storeGrant: grant))
+        XCTAssertFalse(WalletRequest.Action.payment.permits(walletID: active, session: active,
+                                                            ownerBound: true, storeGrant: grant))
+        grant.record(.ok)
+        XCTAssertTrue(WalletRequest.Action.payment.permits(walletID: active, session: active,
+                                                           ownerBound: true, storeGrant: grant))
+        XCTAssertFalse(reveal.permits(walletID: nil, session: nil, ownerBound: true, storeGrant: grant))
+        XCTAssertFalse(reveal.permits(walletID: active, session: nil, ownerBound: true, storeGrant: grant))
+        XCTAssertFalse(reveal.permits(walletID: active, session: UUID(), ownerBound: true, storeGrant: grant))
+        XCTAssertFalse(reveal.permits(walletID: active, session: active, ownerBound: false, storeGrant: grant))
+        XCTAssertFalse(WalletRequest.Action.open.permits(walletID: active, session: active,
+                                                         ownerBound: true, storeGrant: grant))
+    }
 }
 
 final class StorePolicyTests: XCTestCase {

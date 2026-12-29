@@ -18,10 +18,12 @@ class TidalBand extends StatefulWidget {
     required this.entrance,
     required this.clock,
     required this.drift,
+    this.showLineStars = false,
   });
   final TidalEntrance entrance;
   final Animation<double> clock;
   final bool drift;
+  final bool showLineStars;
   @override
   State<TidalBand> createState() => _TidalBandState();
 }
@@ -108,6 +110,7 @@ class _TidalBandState extends State<TidalBand> with WidgetsBindingObserver {
                 widget.entrance,
                 _quiet ? .85 : clock.value * .85,
                 _phase,
+                widget.showLineStars,
               ),
             ),
           ),
@@ -231,14 +234,19 @@ void _sphere(
 }
 
 class _TidalPainter extends CustomPainter {
-  _TidalPainter(this.kind, this.time, this.phase) : super(repaint: phase);
+  _TidalPainter(this.kind, this.time, this.phase, this.showLineStars)
+    : super(repaint: phase);
   final TidalEntrance kind;
   final double time;
   final ValueNotifier<double> phase;
+  final bool showLineStars;
 
   @override
   bool shouldRepaint(_TidalPainter old) =>
-      old.kind != kind || old.time != time || old.phase != phase;
+      old.kind != kind ||
+      old.time != time ||
+      old.phase != phase ||
+      old.showLineStars != showLineStars;
   @override
   void paint(Canvas c, Size size) {
     if (size.isEmpty) return;
@@ -247,7 +255,7 @@ class _TidalPainter extends CustomPainter {
     c.translate(0, size.height - 59);
     c.scale(size.width / 393, 1);
     final p = (.137 + time / 6 + phase.value) % 1;
-    final water = _Surface(p);
+    final water = _Surface(p, showLineStars: showLineStars);
     if (time >= .82) {
       water.paint(c);
     } else if (kind == TidalEntrance.goldTrail) {
@@ -296,11 +304,12 @@ class _TidalPainter extends CustomPainter {
 /// Coordinates match the 393 pt Tidal drawing. The moving bead, the line
 /// behind it and the idle wave all evaluate the same filament function.
 class _Surface {
-  _Surface(this.p)
+  _Surface(this.p, {required this.showLineStars})
     : q = p * _turn,
       sw = .46 * math.sin(p * _turn),
       sway = .27 * math.cos(p * _turn);
   final double p, q, sw, sway;
+  final bool showLineStars;
   double water(double x, double f) {
     final t = x / 393, u = 1.75 * t * _turn + sw + f * 2.85 - 1.55;
     return 18 * math.sin(u * .78 + .35 * math.sin(5 * t)) +
@@ -400,14 +409,16 @@ class _Surface {
         ..shader = _gold
         ..strokeWidth = 1.16,
     );
-    for (var j = 0; j < 4; j++) {
-      final x = 36 + j * 105 + 18 * math.sin(q + j);
-      _glint(
-        c,
-        Offset(x, filament(x)),
-        j == 1 ? 4.2 : 3,
-        const Color(0xffffa816),
-      );
+    if (showLineStars) {
+      for (var j = 0; j < 4; j++) {
+        final x = 36 + j * 105 + 18 * math.sin(q + j);
+        _glint(
+          c,
+          Offset(x, filament(x)),
+          j == 1 ? 4.2 : 3,
+          const Color(0xffffa816),
+        );
+      }
     }
     final fill = Paint();
     for (var i = 0; i < 32; i++) {

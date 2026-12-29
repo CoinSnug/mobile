@@ -89,20 +89,20 @@ class AssetRows extends StatelessWidget {
   final String? progressLabel;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _AssetGap(progressLabel),
-      Semantics(
-        key: const ValueKey('asset-list'),
-        container: true,
-        explicitChildNodes: true,
-        label: 'Assets',
-        child: SnugSurface(
-          padding: const EdgeInsets.all(5),
+  Widget build(BuildContext context) {
+    final visible = concealed ? defaultDashboardOrder : order;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AssetGap(progressLabel),
+        Semantics(
+          key: const ValueKey('asset-list'),
+          container: true,
+          explicitChildNodes: true,
+          label: 'Assets',
           child: Column(
             children: [
-              for (final asset in concealed ? defaultDashboardOrder : order)
+              for (final asset in visible)
                 GoldReveal(
                   switch (asset) {
                     Asset.btc => GoldPart.row0,
@@ -114,6 +114,7 @@ class AssetRows extends StatelessWidget {
                   child: _AssetButton(
                     asset: asset,
                     selected: selected == asset,
+                    divider: asset != visible.last,
                     amount: concealed ? null : balances[asset] ?? '—',
                     onPressed: onSelect == null ? null : () => onSelect!(asset),
                   ),
@@ -121,9 +122,9 @@ class AssetRows extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// Reserve a real row between the shortcuts and assets. The stack and its
@@ -176,16 +177,21 @@ class _AssetGapState extends State<_AssetGap> {
   }
 }
 
+const _ledgerBlue = Color(0xff234de7);
+const _ledgerInk = Color(0xff101b38);
+
 class _AssetButton extends StatelessWidget {
   const _AssetButton({
     required this.asset,
     required this.selected,
     required this.amount,
+    required this.divider,
     required this.onPressed,
   });
 
   final Asset asset;
   final bool selected;
+  final bool divider;
   final String? amount;
   final VoidCallback? onPressed;
 
@@ -200,7 +206,6 @@ class _AssetButton extends StatelessWidget {
     final name = asset == Asset.usdt
         ? 'USDT on ${asset.networkLabel}'
         : asset.network;
-    final tint = selected ? Snug.navy : Snug.ink;
     const radius = BorderRadius.all(Radius.circular(19));
     return Semantics(
       key: ValueKey('asset-${asset.symbol}'),
@@ -211,90 +216,98 @@ class _AssetButton extends StatelessWidget {
       enabled: onPressed != null,
       onTap: onPressed,
       label: '$name, $spoken',
-      child: PressScale(
-        enabled: onPressed != null,
-        child: AnimatedContainer(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : Snug.normal,
-          curve: Snug.ease,
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            color: selected ? const Color(0xffedf2ff) : Colors.white,
-          ),
-          foregroundDecoration: BoxDecoration(
-            borderRadius: radius,
-            border: Border.all(
-              color: selected ? const Color(0xffbed0ff) : Colors.transparent,
+      child: Stack(
+        children: [
+          if (divider)
+            const Positioned(
+              left: 54,
+              right: 9,
+              bottom: 0,
+              child: ColoredBox(
+                color: Color(0xffe5ebf6),
+                child: SizedBox(height: .7),
+              ),
             ),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onPressed,
-              // PressScale and the selected tint provide feedback. Keep
-              // ink inside this row even when live balances reorder it.
-              splashFactory: NoSplash.splashFactory,
-              highlightColor: const Color(0x0b2745ba),
+          PressScale(
+            enabled: onPressed != null,
+            child: Material(
+              color: Colors.transparent,
               borderRadius: radius,
-              excludeFromSemantics: true,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, box) {
-                      final scale = MediaQuery.textScalerOf(context).scale(16);
-                      final stacked =
-                          scale > 21 ||
-                          (amount?.length ?? 0) * scale * .54 >
-                              box.maxWidth - 136;
-                      final title = Row(
-                        children: [
-                          CoinMark(asset: asset, selected: selected),
-                          const SizedBox(width: 11),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                asset.title,
-                                style: Snug.action.copyWith(color: tint),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                      final balance = _RowBalance(
-                        amount: amount,
-                        symbol: asset.symbol,
-                        tint: tint,
-                      );
-                      if (stacked) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [title, const SizedBox(height: 4), balance],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(flex: 9, child: title),
-                          const SizedBox(width: 6),
-                          Expanded(flex: 11, child: balance),
-                        ],
-                      );
-                    },
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onPressed,
+                splashFactory: NoSplash.splashFactory,
+                highlightColor: const Color(0x0b2745ba),
+                borderRadius: radius,
+                excludeFromSemantics: true,
+                child: ConstrainedBox(
+                  // Share the former card's padding across the six tap targets.
+                  // Larger text and longer amounts can grow beyond this height.
+                  constraints: const BoxConstraints(minHeight: 298 / 6),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(9, 6, 5, 6),
+                    child: LayoutBuilder(builder: _contents),
                   ),
                 ),
               ),
             ),
           ),
-        ),
+        ],
       ),
+    );
+  }
+
+  Widget _contents(BuildContext context, BoxConstraints box) {
+    final scale = MediaQuery.textScalerOf(context).scale(16);
+    final stacked =
+        scale > 21 ||
+        (amount?.length ?? 0) * scale * .54 + 20 > (box.maxWidth - 6) * .55;
+    final title = Row(
+      children: [
+        SizedBox.square(
+          dimension: 33,
+          child: FittedBox(
+            child: CoinMark(asset: asset, selected: selected),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              asset.title,
+              softWrap: false,
+              style: Snug.action.copyWith(
+                color: selected ? _ledgerBlue : _ledgerInk,
+                fontSize: 16.4,
+                letterSpacing: -.38,
+                height: 1.1,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    final balance = _RowBalance(
+      amount: amount,
+      symbol: asset.symbol,
+      selected: selected,
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [title, const SizedBox(height: 4), balance],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(flex: 9, child: title),
+        const SizedBox(width: 6),
+        Expanded(
+          flex: 11,
+          child: Align(alignment: Alignment.centerRight, child: balance),
+        ),
+      ],
     );
   }
 }
@@ -303,54 +316,63 @@ class _RowBalance extends StatelessWidget {
   const _RowBalance({
     required this.amount,
     required this.symbol,
-    required this.tint,
+    required this.selected,
   });
 
   final String? amount;
   final String symbol;
-  final Color tint;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final parts = amount?.split(' ');
     final number = parts?.first ?? '••••';
     final unit = parts != null && parts.length == 2 ? parts.last : symbol;
-    // Keep the unit and any less-than sign visible even on narrow screens.
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerRight,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        textDirection: TextDirection.ltr,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(
-            number,
+    // Change only the fill on selection. Hidden amounts leave the tree at once.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: selected ? const Color(0xffebf1ff) : Colors.transparent,
+        borderRadius: BorderRadius.circular(25),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             textDirection: TextDirection.ltr,
-            style: TextStyle(
-              color: tint,
-              fontFamily: 'SnugFigures',
-              fontFamilyFallback: const ['DMSans'],
-              fontFeatures: const [FontFeature.tabularFigures()],
-              fontSize: 15.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -.35,
-              height: 1.24,
-            ),
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                number,
+                softWrap: false,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  color: selected ? _ledgerBlue : _ledgerInk,
+                  fontFamily: 'SnugFigures',
+                  fontFamilyFallback: const ['DMSans'],
+                  fontSize: 15.7,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.38,
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                unit,
+                softWrap: false,
+                style: Snug.action.copyWith(
+                  fontSize: 15.7 * .79,
+                  color: selected ? _ledgerBlue : const Color(0xff526584),
+                  height: 1.1,
+                  letterSpacing: .12,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 5),
-          Text(
-            unit,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: Snug.muted,
-              height: 1.24,
-              letterSpacing: .18,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

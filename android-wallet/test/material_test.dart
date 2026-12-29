@@ -1,9 +1,10 @@
 import 'package:coinsnug_btc/tidal.dart';
+import 'package:coinsnug_btc/assets.dart' show Asset;
+import 'package:coinsnug_btc/buy_tidal.dart';
 import 'package:coinsnug_btc/artwork.dart';
 import 'package:coinsnug_btc/inlay.dart' show inlayMark;
 import 'package:coinsnug_btc/motion.dart' show wordmark;
 import 'dart:typed_data' show BytesBuilder;
-
 import 'package:coinsnug_btc/coin_art.dart';
 import 'package:coinsnug_btc/dashboard.dart';
 import 'package:coinsnug_btc/finish.dart';
@@ -253,6 +254,58 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('Dashboard and Buy keep the wave and line without gold stars', (
+    t,
+  ) async {
+    // Inspect only the wave layer, leaving the coin and its reflection alone.
+    List<Paint> paths(Finder band, double lineWidth) {
+      final layer = find
+          .descendant(of: band, matching: find.byType(CustomPaint))
+          .first;
+      final canvas = TestRecordingCanvas();
+      t.widget<CustomPaint>(layer).painter!.paint(canvas, t.getSize(layer));
+      final calls = canvas.invocations.map((entry) => entry.invocation);
+      expect(calls.any((call) => call.memberName == #drawRawPoints), isTrue);
+      final strokes = [
+        for (final call in calls)
+          if (call.memberName == #drawPath)
+            call.positionalArguments[1] as Paint,
+      ];
+      expect(
+        strokes.any(
+          (pen) =>
+              pen.style == PaintingStyle.stroke &&
+              pen.shader != null &&
+              (pen.strokeWidth - lineWidth).abs() < .001,
+        ),
+        isTrue,
+      );
+      return strokes;
+    }
+
+    await t.pumpWidget(scene('0 BTC', reduce: true));
+    final dashboard = paths(find.byType(TidalBand), 1.16);
+    expect(dashboard.where((pen) => pen.style == PaintingStyle.fill), isEmpty);
+    for (final review in [false, true]) {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: TidalBuyWave(asset: Asset.btc, review: review),
+          ),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 300));
+      final buy = paths(find.byType(TidalBuyWave), 1.45);
+      expect(
+        buy
+            .where((pen) => pen.style == PaintingStyle.fill)
+            .map((pen) => pen.color.toARGB32()),
+        List.filled(3, 0xff3c7afa),
+      );
+    }
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'The gold bead and falling drop land on one identical Tidal surface',

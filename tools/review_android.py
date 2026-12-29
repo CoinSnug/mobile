@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as xml
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,6 +20,32 @@ DIST = '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746'
 PREFIX = 'android-wallet/'
 
 
+def check_artwork(files, out):
+    # Both apps ship the same artwork, fonts and font licences. Only Android
+    # needs the additional ZXing notice.
+    shared = {k.removeprefix('ios-wallet/'): v for k, v in files.items() if k.startswith('ios-wallet/assets/')}
+    android = {k.removeprefix(PREFIX): v for k, v in files.items() if k.startswith(PREFIX+'assets/')}
+    check(android.pop('assets/ZXing-LICENSE.txt', None) and len(shared) == 27 and android == shared,
+          'Unexpected shared assets or missing Android scanner notice')
+    res = out / 'android/app/src/main/res'
+    for density, size in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
+        data = (res / f'mipmap-{density}/ic_launcher.png').read_bytes()
+        check(data[16:26] == size.to_bytes(4,'big') * 2 + b'\x08\x02', 'Check launcher icon for ' + density)
+    foreground = (res/'drawable-xxxhdpi/coinsnug_inlay.png').read_bytes()
+    check(foreground[16:26] == (432).to_bytes(4,'big') * 2 + b'\x08\x06', 'Check adaptive icon size and alpha')
+    attr = '{http://schemas.android.com/apk/res/android}drawable'
+    for api in (26, 33):
+        icon = xml.parse(res / f'mipmap-anydpi-v{api}/ic_launcher.xml').getroot()
+        check(icon.tag == 'adaptive-icon' and any(item.get(attr) == '@drawable/coinsnug_inlay'
+              for item in icon.findall('foreground')), 'Missing adaptive icon')
+        if api == 33:
+            check(any(item.get(attr) == '@drawable/coinsnug_mark' for item in icon.findall('monochrome')),
+                  'Missing themed launcher icon')
+    launch = 'ios-wallet/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png'
+    check(sha256((res/'drawable-xxhdpi/coinsnug_wordmark.png').read_bytes()).hexdigest() == files.get(launch),
+          'Android and iPhone launch wordmarks differ')
+
+
 def prepare(files, out):
     for name, checksum in files.items():
         if name.startswith(PREFIX):
@@ -27,6 +54,9 @@ def prepare(files, out):
             raw = (ROOT / name).read_bytes()
             check(sha256(raw).hexdigest() == checksum, 'Source changed during copy')
             target.write_bytes(raw)
+    check('version: 1.0.113+116' in (out/'pubspec.yaml').read_text('utf8').splitlines(),
+          'Unexpected Android app version')
+    check_artwork(files, out)
     (out / 'android/gradlew').chmod(0o755)
     config = out / 'android/app/build.gradle.kts'
     text = config.read_text('utf8')
@@ -92,5 +122,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+    except (ValueError, OSError, xml.ParseError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         sys.exit('Review build stopped. ' + str(exc))

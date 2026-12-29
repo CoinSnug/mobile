@@ -7,6 +7,7 @@ import 'assets.dart' show Asset;
 import 'tidal_settings.dart' show TidalSeal;
 import 'native_rpc.dart' show WatchedToken;
 import 'qr.dart' show AddressPainter;
+import 'recovery_scope.dart';
 import 'token_session.dart' show TokenSession;
 import 'fiat.dart' show FiatCurrency;
 import 'finish.dart';
@@ -67,6 +68,7 @@ const _menuTitle = TextStyle(
 
 enum FolioPage {
   backup('Wallet backup'),
+  reveal('Recovery words'),
   reminder('Backup reminder'),
   guide('Recovery details'),
   format('Wallet format'),
@@ -222,7 +224,7 @@ class FolioSettings extends StatelessWidget {
         const SizedBox(height: 6),
         Semantics(
           hint:
-              'Removing this wallet from your iPhone requires confirmation. You need your recovery words to restore access.',
+              'Removing this wallet from your iPhone requires confirmation. You’ll need your 24 words to restore access on every network.',
           child: PressScale(
             child: TextButton.icon(
               onPressed: remove,
@@ -330,6 +332,11 @@ class _BackupBanner extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 4),
+                        const Text(
+                          '24 words for all networks',
+                          style: _menuDetail,
+                        ),
+                        const SizedBox(height: 2),
                         Text(
                           due ? 'Backup check due' : date,
                           style: due

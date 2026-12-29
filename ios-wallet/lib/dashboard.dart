@@ -1,10 +1,11 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'assets.dart';
 import 'asset_rows.dart' show CoinMark;
 import 'price_line.dart';
 import 'price_week.dart';
 import 'tidal.dart';
-import 'engraved_actions.dart' show SilkSurface;
 import 'finish.dart';
 import 'gold_thread.dart';
 import 'sea_glass.dart';
@@ -436,6 +437,77 @@ class BalanceFigure extends StatelessWidget {
   }
 }
 
+/// White bevel shared by the dashboard actions. All three strokes are inset
+/// so that the outer edge stays aligned with the button's stadium shape.
+class DashboardBevel extends CustomPainter {
+  const DashboardBevel();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    final pill = RRect.fromRectAndRadius(
+      bounds,
+      Radius.circular(size.height / 2),
+    );
+    void shadow(double dy, double blur, Color color, double inset) {
+      canvas.drawRRect(
+        pill.deflate(inset).shift(Offset(0, dy)),
+        Paint()
+          ..color = color
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur),
+      );
+    }
+
+    void rim(
+      double inset,
+      double width,
+      List<Color> colors, [
+      List<double>? stops,
+    ]) {
+      canvas.drawRRect(
+        pill.deflate(inset + width / 2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: colors,
+            stops: stops,
+          ).createShader(bounds),
+      );
+    }
+
+    shadow(5.5, 6, const Color(0x27162969), .6);
+    shadow(1.5, 1.5, const Color(0x283949aa), 0);
+    canvas.drawRRect(
+      pill,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          bounds.topCenter,
+          bounds.bottomCenter + const Offset(12, 0),
+          const [Colors.white, Color(0xfffbfcff)],
+        ),
+    );
+    Color blue(double alpha) => Snug.blue.withValues(alpha: alpha);
+    rim(
+      0,
+      2.8,
+      [blue(.05), Colors.white, blue(.085), blue(.265)],
+      const [0, .25, .59, 1],
+    );
+    rim(.1, .7, [Colors.white, blue(.12), blue(.27)]);
+    rim(2.45, 1, [
+      Colors.white,
+      Colors.white.withValues(alpha: .88),
+      Colors.white,
+    ]);
+  }
+
+  @override
+  bool shouldRepaint(DashboardBevel oldDelegate) => false;
+}
+
 class WalletShortcut extends StatelessWidget {
   const WalletShortcut({
     super.key,
@@ -446,52 +518,81 @@ class WalletShortcut extends StatelessWidget {
   final SnugGlyph icon;
   final String label;
   final VoidCallback? onPressed;
+
+  static const _padding = EdgeInsets.symmetric(horizontal: 7, vertical: 12);
+
+  /// The trace only needs the public artwork, without an action or focus.
+  static Widget echo({required SnugGlyph icon, required String label}) =>
+      CustomPaint(
+        painter: const DashboardBevel(),
+        child: Padding(
+          padding: _padding,
+          child: Center(child: _ShortcutLabel(icon, label, echo: true)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final send = icon == SnugGlyph.send;
-    final color = send ? Colors.white : Snug.blue;
     return PressScale(
       enabled: onPressed != null,
       child: RepaintBoundary(
         child: Opacity(
           opacity: onPressed == null ? .55 : 1,
           child: CustomPaint(
-            painter: SilkSurface(light: !send),
+            painter: const DashboardBevel(),
             child: TextButton(
               onPressed: onPressed,
               style: TextButton.styleFrom(
                 backgroundColor: Colors.transparent,
-                foregroundColor: color,
-                disabledForegroundColor: color,
+                foregroundColor: Snug.blue,
+                disabledForegroundColor: Snug.blue,
                 minimumSize: const Size(48, 55),
                 shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 7,
-                  vertical: 12,
-                ),
+                padding: _padding,
               ),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                alignment: WrapAlignment.center,
-                spacing: 7.75,
-                runSpacing: 4,
-                children: [
-                  SnugIcon(icon, size: 21.25),
-                  Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: Snug.action.copyWith(
-                      fontSize: 16.8,
-                      letterSpacing: -.38,
-                      height: 1.12,
-                    ),
-                  ),
-                ],
-              ),
+              child: _ShortcutLabel(icon, label),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ShortcutLabel extends StatelessWidget {
+  const _ShortcutLabel(this.icon, this.label, {this.echo = false});
+
+  final SnugGlyph icon;
+  final String label;
+  final bool echo;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Snug.action.copyWith(
+      color: Snug.blue,
+      fontFamily: 'SnugOpen',
+      fontFamilyFallback: const ['DMSans'],
+      fontWeight: FontWeight.w600,
+      fontSize: 17.5,
+      letterSpacing: .24,
+      height: 1.12,
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.center,
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        SnugIcon(icon, size: 23.5, color: Snug.blue),
+        if (echo)
+          RichText(
+            text: TextSpan(text: label, style: style),
+            textScaler: MediaQuery.textScalerOf(context),
+            textAlign: TextAlign.center,
+          )
+        else
+          Text(label, textAlign: TextAlign.center, style: style),
+      ],
     );
   }
 }
