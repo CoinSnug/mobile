@@ -1,7 +1,7 @@
 name: coinsnug_btc
 description: CoinSnug multi-asset wallet for Android
 publish_to: none
-version: 1.0.99+102
+version: 1.0.113+116
 environment:
   sdk: '>=3.14.4 <4.0.0'
   flutter: '>=3.50.4'
@@ -36,6 +36,11 @@ flutter:
         - asset: assets/DMSans_400Regular.ttf
         - asset: assets/DMSans_700Bold.ttf
           weight: 700
+    # Send and Receive glyphs interpolated from the bundled DM Sans under assets/OFL.txt.
+    - family: SnugOpen
+      fonts:
+        - asset: assets/SnugOpen_600SemiBold.ttf
+          weight: 600
     # Fixed-width decimal figures derived from the bundled DM Sans under assets/OFL.txt.
     - family: SnugFigures
       fonts:

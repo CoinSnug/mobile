@@ -56,15 +56,26 @@ if [[ -z "$device" ]]; then
   echo 'Add an iPhone simulator with iOS 15 or later in Xcode, then run bash tools/review_ios.sh again.' >&2
   exit 1
 fi
-echo "CoinSnug 12.8.27 • Building and testing the iPhone simulator ($sim_arch)."
+echo "CoinSnug 12.8.41 • Building and testing the iPhone simulator ($sim_arch)."
 flutter --no-version-check build ios --simulator --debug --config-only --no-pub
+mkdir -p build/review
+report="$(mktemp -d "$PWD/build/review/xcode.XXXXXXXX")/RunnerTests.xcresult"
 xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
   -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
   "ARCHS=$sim_arch" ONLY_ACTIVE_ARCH=YES \
+  -resultBundlePath "$report" \
   -parallel-testing-enabled NO -only-testing:RunnerTests
+xcrun xcresulttool get test-results summary --path "$report" | python3 -IB ../tools/check_ios.py --test-summary
 echo 'Simulator tests passed. Checking the unsigned iPhone build.'
 flutter --no-version-check build ios --release --no-codesign --no-pub
 test -f build/ios/iphoneos/Runner.app/Runner
+python3 -IB -c '
+import plistlib
+with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
+    info = plistlib.load(f)
+if (info.get("CFBundleShortVersionString"), str(info.get("CFBundleVersion"))) != ("1.0.113", "116"):
+    raise SystemExit("Unexpected iPhone build version")
+'
 echo 'iOS verification complete. This device build is unsigned. No distribution took place.'
 cd ..
 python3 -IB tools/verify.py

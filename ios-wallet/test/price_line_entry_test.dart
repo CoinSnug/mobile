@@ -32,35 +32,45 @@ void main() {
     expect(style.letterSpacing, closeTo(tracking, .001));
   }
 
-  testWidgets(
-    'Locked wallet uses Price line metrics and preserves the action',
-    (t) async {
-      final f = MotionFixture();
-      await f.start(t);
-      await t.pumpAndSettle();
-      for (final line in ['Wallet', 'locked']) {
-        expectBold(t, find.text(line), 'Manrope', 44.5, -1.91);
-      }
-      expectBold(t, find.text('Unlock wallet'), 'DMSans', 16.8, -.38);
-      expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
-      expect(f.calls, isNot(contains('openBTC')));
-      await t.pumpWidget(const SizedBox.shrink());
-    },
-    variant: ios,
-  );
+  void expectSignature(
+    WidgetTester t,
+    String prefix,
+    String accent,
+    double tracking,
+  ) {
+    final first = find.text(prefix);
+    final last = find.text(accent);
+    expectBold(t, first, 'Manrope', 42, tracking);
+    expectBold(t, last, 'Manrope', 42, tracking);
+    expect(t.widget<Text>(first).style!.color, const Color(0xff0f1d39));
+    expect(t.widget<Text>(last).style!.color, const Color(0xff214ae8));
+    expect(t.getCenter(first).dy, closeTo(t.getCenter(last).dy, .01));
+    expect(find.bySemanticsLabel('$prefix $accent.'), findsOneWidget);
+  }
+
+  testWidgets('Signature on the lock screen preserves the unlock action', (
+    t,
+  ) async {
+    final f = MotionFixture();
+    await f.start(t);
+    await t.pumpAndSettle();
+    expectSignature(t, 'Wallet', 'locked', -1.6);
+    expectBold(t, find.text('Unlock wallet'), 'DMSans', 16.8, -.38);
+    expect(find.text('Unlock wallet').hitTestable(), findsOneWidget);
+    expect(f.calls, isNot(contains('openBTC')));
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: ios);
 
   for (final restore in [false, true]) {
     final action = restore ? 'Restore wallet' : 'Create wallet';
-    testWidgets('$action keeps the two-line title and accessible guidance', (
+    testWidgets('$action opens accessible two-line guidance from Signature', (
       t,
     ) async {
       final f = MotionFixture();
       await f.start(t, empty: true);
       await t.pumpAndSettle();
-      for (final line in ['Set up your', 'wallet']) {
-        expectBold(t, find.text(line), 'Manrope', 44.5, -1.91);
-      }
-      expectBold(t, find.text(action), 'DMSans', 17.2, -.38);
+      expectSignature(t, 'Set up your', 'wallet', -1.85);
+      expectBold(t, find.text(action), 'DMSans', 18.6, -.55);
       await t.tap(find.text(action));
       await t.pumpAndSettle();
       final title = find.text(

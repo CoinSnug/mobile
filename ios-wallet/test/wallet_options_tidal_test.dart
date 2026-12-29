@@ -36,6 +36,7 @@ Future<void> _checkScreen(
   expect(emblem.stage, stage);
   expect(emblem.reduced, quiet);
   final wave = t.widget<TidalBand>(find.byType(TidalBand));
+  expect(wave.showLineStars, isTrue);
   expect(wave.clock.isCompleted, isTrue);
   expect(wave.drift, stage == 0 && !quiet);
   expect(wave.clock.value, 1);
@@ -133,6 +134,9 @@ void main() {
         await _checkScreen(t, 'Delete wallet?', 1, scale > 1);
         for (final warning in [
           'You’ll lose access on this phone',
+          'The same 24 words restore your accounts',
+          'Bitcoin, Ethereum, Solana, BNB Smart Chain and the XRP Ledger',
+          'Your coins and tokens stay on their networks',
           'Balance unverified',
           'Check every network and custom token',
           'Keep your token identifiers',
@@ -155,6 +159,10 @@ void main() {
         await _checkScreen(t, 'Remove from this phone?', 2, scale > 1);
         expect(find.textContaining('Balance unverified'), findsOneWidget);
         expect(find.textContaining('iPhone approval'), findsOneWidget);
+        expect(
+          find.textContaining('coins and tokens on every network'),
+          findsOneWidget,
+        );
         expect(find.textContaining(' BTC', skipOffstage: false), findsNothing);
         await _action(t, _erase, enabled: false);
         await _action(t, 'Keep wallet');

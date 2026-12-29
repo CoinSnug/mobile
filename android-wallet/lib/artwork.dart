@@ -4,6 +4,9 @@ import 'dart:ui' as ui show Gradient, PointMode;
 
 import 'package:flutter/widgets.dart';
 
+import 'coin_shield.dart';
+import 'inner_arc.dart';
+
 enum PocketScene { empty, paper, success, warning, reconnect }
 
 /// A quiet illustration beside a live, accessible description of the state.
@@ -314,7 +317,7 @@ class _PocketPainter extends CustomPainter {
     canvas.restore();
   }
 
-  // The stationary C and dot use the same coordinates as the wordmark.
+  // The stationary C and coin use the same coordinates as the wordmark.
   // Draw the die walls first, then catch the light along the upper left lip.
   static void _mint(Canvas canvas) {
     canvas.save();
@@ -403,7 +406,15 @@ class _PocketPainter extends CustomPainter {
     }
 
     strike(arc, Offset.zero, 47);
+    paintInnerArc(
+      canvas,
+      track: track,
+      strokeWidth: 23,
+      start: .085,
+      sweep: 4.55,
+    );
     strike(disc, dot, 17.4);
+    paintCoinShield(canvas, dot, 17.4);
     canvas.restore();
   }
 

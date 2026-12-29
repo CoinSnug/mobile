@@ -386,7 +386,7 @@ class RippleReceive extends StatelessWidget {
             final edge = physical * AddressQR.size / dpr;
             return RippleBand(
               extension: 41,
-              art: TransferArt.orbit(cardSide: edge + 18, compact: compact),
+              art: TransferArt.silk(cardSide: edge + 18, compact: compact),
               child: Column(
                 children: [
                   const SizedBox(height: 7),

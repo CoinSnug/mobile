@@ -48,6 +48,7 @@ import 'service_limits.dart';
 import 'payment_log.dart';
 import 'flow_notes.dart';
 import 'folio_settings.dart';
+import 'recovery_scope.dart';
 import 'folio_store.dart';
 import 'pending_sends.dart';
 import 'pending_notice.dart';
@@ -61,7 +62,7 @@ part 'bitcoin_return.dart';
 part 'token_flow.dart';
 part 'native_fees.dart';
 
-const String appVersion = '1.0.99';
+const String appVersion = '1.0.113';
 // Set only by run-iphone.sh for pre-publication testing. An ordinary release
 // needs a verified listing. No runtime preference can enable review mode.
 const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
@@ -100,6 +101,14 @@ void main() {
 
 class _PasscodeNeeded implements Exception {
   const _PasscodeNeeded();
+}
+
+// One visit to the private sheet. Never reuse setup or verification state.
+class _RecoveryReview {
+  bool pending = false;
+  String? request, error;
+  List<int>? indices;
+  Timer? expiry;
 }
 
 // Only this non-identifying state can survive an in-process lock. Never
@@ -203,6 +212,7 @@ enum View {
   notice,
   backup,
   verify,
+  skipVerification,
   restore,
   home,
   receive,
@@ -221,6 +231,14 @@ enum View {
   checkingRemoval,
   remove,
   finalDelete,
+}
+
+// Acknowledgement is valid for one visit only. No words or answers are
+// copied into this object or persisted in the wallet.
+class _SkipReview {
+  _SkipReview(this.from);
+  final View from;
+  bool acknowledged = false;
 }
 
 const _tabs = [
@@ -319,7 +337,11 @@ class _Home extends State<Home>
   // Normal balance updates must not invalidate controls on the same visit.
   int _viewVisit = 0;
   bool _currentTab(View expected, int visit) =>
-      mounted && visit == _viewVisit && owner != null && page == expected && tab;
+      mounted &&
+      visit == _viewVisit &&
+      owner != null &&
+      page == expected &&
+      tab;
 
   PageStorageBucket sessionScroll = PageStorageBucket();
   late final AnimationController _thread;
@@ -366,6 +388,7 @@ class _Home extends State<Home>
   final _loaderKey = GlobalKey();
   _HomeEntrance _homeEntrance = _HomeEntrance.regular;
   final _setupHalo = GlobalKey();
+  bool _setupApproved = false;
   bool get _threadEntry =>
       _homeEntrance == _HomeEntrance.unlock || _rippleEntry;
   bool get _rippleEntry =>
@@ -376,6 +399,8 @@ class _Home extends State<Home>
   // approval finally block. A second home assignment is the same visit.
   void _showPage(View next, {_HomeEntrance opening = _HomeEntrance.regular}) {
     if (next == page) return;
+    if (page == View.settings) _clearRecovery();
+    if (page == View.skipVerification) _skipReview = null;
     ++_viewVisit;
     _assetExtentAfter = null;
     walletPull = null;
@@ -446,6 +471,7 @@ class _Home extends State<Home>
     View.backup,
     View.restore,
     View.verify,
+    View.skipVerification,
     View.checkBackup,
   }.contains(page);
   bool get tab => _tabs.contains(page);
@@ -475,6 +501,7 @@ class _Home extends State<Home>
   List<int> words = <int>[];
   final positions = <int>[];
   final answers = <int>[];
+  _SkipReview? _skipReview;
   bool statusFailed = false;
   bool needsPasscode = false;
 
@@ -492,6 +519,59 @@ class _Home extends State<Home>
       ..clear()
       ..addAll(order.take(3));
     go(View.verify);
+  }
+
+  bool get _generatedBackup =>
+      stored == false &&
+      owner == null &&
+      consent &&
+      !restoring &&
+      expected != null &&
+      words.length == 24;
+
+  Widget _skipLink() {
+    final visit = _viewVisit;
+    return TextButton(
+      onPressed: () {
+        if (!mounted ||
+            busy ||
+            visit != _viewVisit ||
+            (page != View.backup && page != View.verify) ||
+            !_generatedBackup) {
+          return;
+        }
+        // Replace the private screen, so no word grid or typed answers
+        // remain behind the warning. Back keeps the same generated wallet.
+        clearAnswers();
+        _skipReview = _SkipReview(page);
+        feedback(SnugCue.warning);
+        go(View.skipVerification);
+      },
+      child: const Text('Skip verification', textAlign: TextAlign.center),
+    );
+  }
+
+  Widget _skipWarning() {
+    final review = _skipReview!;
+    bool current() =>
+        mounted &&
+        !busy &&
+        page == View.skipVerification &&
+        _skipReview == review;
+    return HaloSkipWarning(
+      acknowledged: review.acknowledged,
+      onChanged: (value) {
+        if (!current()) return;
+        feedback();
+        setState(() => review.acknowledged = value);
+      },
+      cancel: () {
+        if (current()) back();
+      },
+      save: () {
+        if (current()) unawaited(open(save: true, skip: review));
+      },
+    );
   }
 
   void _mutate(VoidCallback action) => setState(action);
@@ -1684,6 +1764,10 @@ class _Home extends State<Home>
     WidgetsBinding.instance.addObserver(this);
     lifecycle.setMethodCallHandler((call) async {
       if (!mounted) return false;
+      if (call.method == 'hideRecoveryWords') {
+        if (_review != null) closeFolio();
+        return true;
+      }
       if (call.method == 'lockForCapture') {
         setState(() {
           reset();
@@ -1729,6 +1813,7 @@ class _Home extends State<Home>
   }
 
   void forget() {
+    _skipReview = null;
     clearAnswers();
     positions.clear();
     words.fillRange(0, words.length, 0);
@@ -1759,6 +1844,7 @@ class _Home extends State<Home>
       intro.value = 1;
     }
     openingWallet = false;
+    _setupApproved = false;
     unawaited(lifecycle.invokeMethod<void>('close').catchError((Object _) {}));
     _stopNativePricing(reset: true);
     networks?.close();
@@ -1774,6 +1860,7 @@ class _Home extends State<Home>
     _fiat = null;
     folio?.close();
     folio = null;
+    _clearRecovery();
     sheets.clear();
     sessionScroll = PageStorageBucket();
     walletPull = null;
@@ -1820,12 +1907,7 @@ class _Home extends State<Home>
     _stopActivityProbe();
     link?.close();
     link = null;
-    final id = auth;
-    auth = null;
-    if (id != null)
-      unawaited(
-        vault.invokeMethod<void>('cancel1120', id).catchError((Object _) {}),
-      );
+    _cancelApproval();
     owner = expected = null;
     history = null;
     plan = null;
@@ -2020,12 +2102,23 @@ class _Home extends State<Home>
     }
   }
 
-  Future<void> open({bool save = false, bool offline = false}) async {
+  Future<void> open({
+    bool save = false,
+    bool offline = false,
+    _SkipReview? skip,
+  }) async {
     if (busy || stored != !save) return;
+    final creating =
+        save && (page == View.verify || page == View.skipVerification);
+    if (skip != null && (!save || page != View.skipVerification)) return;
     if (save) {
-      if (page != View.restore && page != View.verify) return;
+      if (!creating && page != View.restore) return;
+      if (creating && !_generatedBackup) return;
       if (!backupValid(words)) return;
-      if (page == View.verify) {
+      if (page == View.skipVerification) {
+        if (skip == null || skip != _skipReview || !skip.acknowledged) return;
+        _skipReview = null;
+      } else if (page == View.verify) {
         if (positions.length != 3 || answers.length != 3 || expected == null)
           return;
         if (positions.asMap().entries.any(
@@ -2056,7 +2149,7 @@ class _Home extends State<Home>
         guard(id);
         final address = await rebuildFromEntropy(verifiedEntropy(words));
         guard(id);
-        if (page == View.verify && expected != address) {
+        if (creating && expected != address) {
           throw StateError('Unexpected wallet');
         }
         await beat;
@@ -2073,6 +2166,10 @@ class _Home extends State<Home>
         bytes = await unlock('openBTC', id);
       }
       guard(id);
+      // Start only after a successful save or restore. Let the existing work
+      // run during the cycle so slow devices don't pay for it a second time.
+      final afterApproval = save ? setupBeat(haloSetupCycle) : null;
+      if (save) setState(() => _setupApproved = true);
       // Derive the public accounts once. Only the existing vault owns
       // persistent recovery material. A non-BTC failure leaves BTC usable.
       final nativeFactory = widget.nativeConnect;
@@ -2168,11 +2265,16 @@ class _Home extends State<Home>
       hidden = (options & 1) != 0;
       await readLastBalance(result, id);
       guard(id);
+      if (afterApproval != null) {
+        // Saved preferences can enable Reduce Motion during the local reads.
+        if (reduced) endHalo();
+        await afterApproval;
+        guard(id);
+      }
       payments = payments.restorePending(outbox.items);
-      // Both Create and Restore save a wallet. Only the generated backup
-      // passes through the three-word challenge, and local data takes priority.
-      _initiallyEmpty =
-          save && page == View.verify && last.isEmpty && lastBalance == null;
+      // Only a newly generated wallet starts empty, with or without the
+      // optional word check. Local records always take priority.
+      _initiallyEmpty = creating && last.isEmpty && lastBalance == null;
       stored = true;
       owner = result;
       updateState = offline ? 'offline' : '';
@@ -2214,6 +2316,7 @@ class _Home extends State<Home>
       if (valid(id))
         setState(() {
           openingWallet = false;
+          _setupApproved = false;
           busy = false;
         });
     }
@@ -2373,6 +2476,7 @@ class _Home extends State<Home>
   bool get canSwipeBack =>
       defaultTargetPlatform == TargetPlatform.iOS &&
       !busy &&
+      _review == null &&
       auth == null &&
       const {
         View.send,
@@ -2512,6 +2616,10 @@ class _Home extends State<Home>
 
   void back() {
     if (departure != null) return;
+    if (!busy && page == View.skipVerification && _skipReview != null) {
+      go(_skipReview!.from);
+      return;
+    }
     if (sandboxBuyEnabled &&
         page == View.buy &&
         buyKey.currentState?.dismissPanel() == true) {
@@ -2557,6 +2665,7 @@ class _Home extends State<Home>
           View.notice,
           View.backup,
           View.verify,
+          View.skipVerification,
           View.restore,
         }.contains(page),
       );
@@ -2923,14 +3032,104 @@ class _Home extends State<Home>
   FolioStore? folio;
   final sheets = <FolioPage>[];
   bool returningToSheet = false;
+  _RecoveryReview? _review;
+
+  void _cancelApproval() {
+    final id = auth;
+    auth = null;
+    if (id != null) {
+      unawaited(
+        vault.invokeMethod<void>('cancel1120', id).catchError((Object _) {}),
+      );
+    }
+  }
+
+  void _clearRecovery() {
+    final visit = _review;
+    if (visit == null) return;
+    _review = null;
+    visit.expiry?.cancel();
+    final indices = visit.indices;
+    visit.indices = null;
+    indices?.fillRange(0, indices.length, 0);
+    if (visit.request != null && auth == visit.request) _cancelApproval();
+  }
+
+  Future<void> _revealBackup(_RecoveryReview visit) async {
+    final id = epoch, address = owner, store = folio;
+    bool active() =>
+        valid(id) &&
+        _review == visit &&
+        owner == address &&
+        store == folio &&
+        page == View.settings &&
+        sheets.isNotEmpty &&
+        sheets.last == FolioPage.reveal;
+    if (!active() ||
+        address == null ||
+        store == null ||
+        auth != null ||
+        busy ||
+        visit.pending ||
+        visit.indices != null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    setState(() {
+      visit.pending = true;
+      visit.error = null;
+    });
+    List<int>? candidate;
+    try {
+      final approval = unlock('revealBackup', id);
+      visit.request = auth;
+      final bytes = await approval;
+      try {
+        if (!active()) return;
+        candidate = await recoveryForOwner(bytes, address);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+      if (!active()) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        closeFolio();
+        return;
+      }
+      setState(() {
+        visit.indices = candidate;
+        candidate = null;
+        // Scrolling and other interactions must not extend this deadline.
+        visit.expiry = Timer(const Duration(seconds: 60), () {
+          if (active()) closeFolio();
+        });
+      });
+    } catch (_) {
+      if (active()) {
+        visit.error =
+            'Your words stayed hidden. Check your iPhone and try again.';
+      }
+    } finally {
+      final discard = candidate;
+      discard?.fillRange(0, discard.length, 0);
+      visit.request = null;
+      if (active()) setState(() => visit.pending = false);
+    }
+  }
 
   void openFolio(FolioPage pane) {
     if (page != View.settings || busy || owner == null || sheets.contains(pane))
+      return;
+    if (_review != null) return;
+    if (pane == FolioPage.reveal &&
+        (sheets.isEmpty ||
+            sheets.last != FolioPage.backup ||
+            auth != null ||
+            folio == null))
       return;
     touch();
     feedback();
     setState(() {
       returningToSheet = false;
+      if (pane == FolioPage.reveal) _review = _RecoveryReview();
       sheets.add(pane);
     });
   }
@@ -2938,6 +3137,7 @@ class _Home extends State<Home>
   void closeFolio() {
     if (page != View.settings || sheets.isEmpty) return;
     setState(() {
+      _clearRecovery();
       sheets.removeLast();
       returningToSheet = sheets.isNotEmpty;
     });
@@ -3386,10 +3586,10 @@ class _Home extends State<Home>
         const HaloHeading('Restore wallet', 2, 2),
       Text(
         comparing
-            ? 'Enter your 24 words in order. This check stays on your phone and won’t change your wallet.'
+            ? 'One backup covers all your networks. Enter your 24 words in order. This check stays on your phone and won’t change your wallet.'
             : checking
-            ? 'Find these three words on your paper backup. Start with the highlighted number.'
-            : 'Enter your 24 CoinSnug recovery words in order.',
+            ? 'Check the backup for all your networks. Find these three words on paper, starting with the highlighted number.'
+            : 'Enter your 24 words in order to restore this wallet on all supported networks.',
         style: helper,
       ),
       const SizedBox(height: 6),
@@ -3577,6 +3777,7 @@ class _Home extends State<Home>
         ),
       ],
       if (undoBelow) undo,
+      if (checking) _skipLink(),
       if (!checking && words.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 14),
@@ -3602,7 +3803,7 @@ class _Home extends State<Home>
   static const terms = [
     (
       'Your wallet',
-      'CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP and USDT. You do not need an account. The encrypted wallet stays on this device. Your recovery words and private keys are never sent to CoinSnug or the blockchain services.',
+      'CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP, USDT and custom tokens. One backup covers all supported networks. You do not need a CoinSnug account. The encrypted wallet stays on this device. Your recovery words and private keys are never sent to CoinSnug or the blockchain services.',
     ),
     (
       'Automatic connections',
@@ -3635,11 +3836,11 @@ class _Home extends State<Home>
     ),
     (
       'Public transactions',
-      'Blockchain transactions, including addresses and amounts, are public and permanent. CoinSnug uses the same address for deposits and change. Anyone who knows that address can link your payments. Deleting the wallet cannot erase the blockchain or provider records. Each provider applies its own retention and privacy policies.',
+      'Blockchain transactions, including addresses and amounts, are public and permanent. On Bitcoin, CoinSnug uses the same address for deposits and change. Anyone who knows that address can link your payments. Deleting the wallet cannot erase the blockchain or provider records. Each provider applies its own retention and privacy policies.',
     ),
     (
       'Device data',
-      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change, first attempt time and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
+      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. They restore access to every network in this wallet. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change, first attempt time and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
     ),
     (
       'Camera and display settings',
@@ -3647,7 +3848,7 @@ class _Home extends State<Home>
     ),
     (
       'Your choices',
-      'The app has no advertising or analytics SDK. It reads your clipboard when you paste and writes to it when you copy. Clipboard content may remain available outside the app. Backup verification in Settings runs locally. The app does not save the words you enter for this check. Deleting a wallet from Settings or the lock screen requires typing DELETE and approving on your iPhone. We do not ask for your recovery words to delete a wallet. Keep your words private, even when contacting support.',
+      'The app has no advertising or analytics SDK. It reads your clipboard when you paste and writes to it when you copy. Clipboard content may remain available outside the app. You can view your recovery words in Settings after a fresh iPhone authentication. Viewing and verifying your backup both run locally. The app does not save the words you enter for this check. Deleting a wallet from Settings or the lock screen requires typing DELETE and approving on your iPhone. We do not ask for your recovery words to delete a wallet. Keep your words private, even when contacting support.',
     ),
     (
       'Support',
@@ -3735,7 +3936,7 @@ class _Home extends State<Home>
     Text(
       needsPasscode
           ? 'Add a passcode in Settings, then try again. Your passcode protects access to this wallet.'
-          : 'Check your iPhone passcode and try again. Keep your app data. If you removed your passcode, restore from your 24 words on a separate trusted device.',
+          : 'Check your iPhone passcode and try again. Keep your app data. If you removed your passcode, use your 24 words on a separate trusted device to restore all your accounts.',
     ),
     button('Try again', status),
   ];
@@ -3743,36 +3944,14 @@ class _Home extends State<Home>
   List<Widget> setupIntro() => [
     HaloIntro(restoring: restoring),
     const SizedBox(height: 14),
-    AnimatedContainer(
-      duration: reduced ? Duration.zero : Snug.normal,
-      curve: Snug.ease,
-      decoration: BoxDecoration(
-        color: consent ? const Color(0xffe8eeff) : Colors.white,
-        border: Border.all(
-          color: consent ? Snug.blue : const Color(0xffc9d4ee),
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: CheckboxListTile(
-        contentPadding: const EdgeInsets.only(
-          left: 8,
-          right: 16,
-          top: 4,
-          bottom: 4,
-        ),
-        activeColor: Snug.blue,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        controlAffinity: ListTileControlAffinity.leading,
-        title: const Text(
-          'I understand that I’m responsible for my backup.',
-          style: SetupType.acknowledgment,
-        ),
-        value: consent,
-        onChanged: (v) {
-          feedback();
-          setState(() => consent = v == true);
-        },
-      ),
+    HaloAcknowledgment(
+      'I understand that I’m responsible for my backup.',
+      consent,
+      (value) {
+        if (!mounted || busy || page != View.notice) return;
+        feedback();
+        setState(() => consent = value);
+      },
     ),
     HaloNext(
       restoring ? 'Enter recovery words' : 'Show recovery words',
@@ -3836,10 +4015,10 @@ class _Home extends State<Home>
   String get removalWarning {
     final check = removalFunds;
     if (owner == null) {
-      return 'Balance unverified. Choose Keep wallet and unlock it to check every asset and any incoming payments before deleting.';
+      return 'Balance unverified. Choose Keep wallet and unlock to check your funds.';
     }
     if (check == null) {
-      return 'Balance unverified. Bitcoin may still be here or on its way. Choose Keep wallet and check again before deleting.';
+      return 'Balance unverified. Choose Keep wallet and check your funds before deleting.';
     }
     final messages = <String>[
       if (check.confirmed > 0)
@@ -3851,7 +4030,7 @@ class _Home extends State<Home>
             ? 'An incoming Bitcoin payment is awaiting confirmation.'
             : 'Incoming · ${bitcoinText(check.incoming)} awaiting confirmation.'
       else if (check.pending > 0)
-        'A payment is awaiting confirmation.',
+        'A Bitcoin payment is awaiting confirmation.',
     ];
     if (messages.isEmpty) return '';
     return '${messages.join(' ')} Choose Keep wallet and check that all funds have moved before deleting.';
@@ -4016,9 +4195,9 @@ class _Home extends State<Home>
         ? watch.tokens.length
         : 0;
     final tokens = tracked == 0
-        ? 'Check custom tokens too.'
-        : 'You track $tracked custom ${tracked == 1 ? 'token' : 'tokens'} on this phone.';
-    return '${hint}$tokens Deleting removes the saved list. Keep your token identifiers for recovery and check all balances and incoming payments first.';
+        ? ''
+        : 'You track $tracked custom ${tracked == 1 ? 'token' : 'tokens'} on this phone. ';
+    return '${hint}${tokens}Check all balances and incoming payments. Deleting removes the token list. Keep your token identifiers to add them again.';
   }
 
   List<Widget> removePage() => [
@@ -4160,9 +4339,7 @@ class _Home extends State<Home>
             _receiveShortcut,
             SnugGlyph.receive,
             'Receive',
-            receiveAddress == null
-                ? null
-                : () => shortcutTo(View.receive),
+            receiveAddress == null ? null : () => shortcutTo(View.receive),
           );
     return [
       KeyedSubtree(
@@ -4312,6 +4489,47 @@ class _Home extends State<Home>
     ];
   }
 
+  Widget _wordGrid(List<int> words) => SnugSurface(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    child: LayoutBuilder(
+      builder: (context, c) {
+        // Reading and TalkBack order stay the same when type is enlarged.
+        final pairs =
+            c.maxWidth >= MediaQuery.textScalerOf(context).scale(16) * 16 + 16;
+        final columns = pairs ? 2 : 1;
+        return Column(
+          children: [
+            for (int first = 0; first < 24; first += columns) ...[
+              if (first != 0) const Divider(height: 1),
+              Row(
+                children: [
+                  for (int i = first; i < first + columns; i++) ...[
+                    if (i != first) const SizedBox(width: 16),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        child: Text(
+                          '${i + 1}. ${backupEnglish[words[i]]}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Snug.ink,
+                            height: 1.3,
+                            fontFeatures: [ui.FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+
   // Read-only check against the address established at authenticated unlock.
   // A valid checksum alone cannot establish that a backup is for this wallet.
   Future<void> verifyWrittenBackup() async {
@@ -4385,11 +4603,15 @@ class _Home extends State<Home>
           ),
           SizedBox(height: 10),
           Text(
-            'Keep this wallet installed. On another trusted device, create a new wallet, write down its 24 words and verify them.',
+            '$walletRecovery Keep this wallet installed. If your paper copy was destroyed and stayed private, open Review backup, tap View recovery words and authenticate to write a new copy.',
           ),
           SizedBox(height: 8),
           Text(
-            'Move each asset to its matching network in the new wallet. Wait for confirmation and check every balance. Stop using the old addresses.',
+            'If someone else might have your words, every coin and token is at risk. Create a new wallet on another trusted device. Write down and verify its new recovery words.',
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Move every coin and token to the new wallet on its own network. Wait for confirmation and check every balance. Stop using the old addresses.',
           ),
         ],
       ),
@@ -4426,7 +4648,7 @@ class _Home extends State<Home>
         const SizedBox(height: 10),
         Text(
           matched
-              ? 'These 24 words restore this wallet. Keep your written backup private and somewhere safe.'
+              ? '$walletRecovery Keep your written backup safe and private.'
               : mismatch
               ? 'These words belong to a different wallet. Check your written backup and the order of the words. Your wallet is unchanged.'
               : 'The check could not finish. Your wallet is unchanged. Please try again.',
@@ -4466,6 +4688,8 @@ class _Home extends State<Home>
   ];
 
   Widget withFolio(Widget scaffold) {
+    final visit = _review;
+    final indices = visit?.indices;
     final choosing =
         pickingFee &&
         page == View.send &&
@@ -4505,7 +4729,7 @@ class _Home extends State<Home>
             ),
           if (visible)
             FolioSheet(
-              key: ValueKey(sheets.last),
+              key: visit == null ? ValueKey(sheets.last) : ObjectKey(visit),
               pane: sheets.last,
               nested: sheets.length > 1,
               returning: returningToSheet,
@@ -4517,6 +4741,10 @@ class _Home extends State<Home>
               saveCurrency: (code) =>
                   changeSetting(FiatCurrency.mask, code << 6),
               verify: () => go(View.checkBackup),
+              reveal: visit == null ? null : () => _revealBackup(visit),
+              revealing: visit?.pending ?? false,
+              revealError: visit?.error,
+              recoveryGrid: indices == null ? null : _wordGrid(indices),
               privacy: () => go(View.privacy),
               interact: touch,
               cue: () => feedback(),
@@ -4654,7 +4882,7 @@ class _Home extends State<Home>
           payment?.label ??
           switch (page) {
             View.notice => 'Preparing wallet…',
-            View.verify => 'Saving wallet…',
+            View.verify || View.skipVerification => 'Saving wallet…',
             View.restore => 'Restoring wallet…',
             View.finalDelete => 'Confirming deletion…',
             _ => 'Checking…',
@@ -4702,61 +4930,20 @@ class _Home extends State<Home>
         return [
           const HaloHeading('Write down all 24 words', 2, 3),
           const Text(
-            'Copy each number and word onto paper, in order. You’ll confirm three words next. Avoid photos and cloud copies.',
+            'One backup covers all your networks. Write each number and word on paper in order. Keep it private. Avoid photos and cloud copies.',
             style: SetupType.guidance,
           ),
           const SizedBox(height: 16),
-          SnugSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: LayoutBuilder(
-              builder: (context, c) {
-                // Reading and TalkBack order stay the same when type is enlarged.
-                final pairs =
-                    c.maxWidth >=
-                    MediaQuery.textScalerOf(context).scale(16) * 16 + 16;
-                final columns = pairs ? 2 : 1;
-                return Column(
-                  children: [
-                    for (int first = 0; first < 24; first += columns) ...[
-                      if (first != 0) const Divider(height: 1),
-                      Row(
-                        children: [
-                          for (int i = first; i < first + columns; i++) ...[
-                            if (i != first) const SizedBox(width: 16),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 11,
-                                ),
-                                child: Text(
-                                  '${i + 1}. ${backupEnglish[words[i]]}',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Snug.ink,
-                                    height: 1.3,
-                                    fontFeatures: [
-                                      ui.FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ),
+          _wordGrid(words),
           const SizedBox(height: 4),
           HaloNext('Confirm my backup', () {
             feedback();
             startChallenge();
           }),
+          _skipLink(),
         ];
+      case View.skipVerification:
+        return [_skipWarning()];
       case View.verify:
       case View.restore:
         return editor();
@@ -5272,6 +5459,7 @@ class _Home extends State<Home>
                   setup: _rippleEntry
                       ? HaloWait(
                           key: _setupHalo,
+                          approved: true,
                           stage: _homeEntrance == _HomeEntrance.restore
                               ? HaloStage.restoring
                               : HaloStage.saving,
@@ -5293,7 +5481,9 @@ class _Home extends State<Home>
         child: DecoratedBox(
           decoration: const BoxDecoration(
             color: Colors.white,
-            border: Border(top: BorderSide(color: Color(0xffe2e7f4), width: .8)),
+            border: Border(
+              top: BorderSide(color: Color(0xffe2e7f4), width: .8),
+            ),
             boxShadow: [
               BoxShadow(
                 color: Color(0x0817317a),
@@ -5556,9 +5746,11 @@ class _Home extends State<Home>
                           View.notice,
                           View.restore,
                           View.verify,
+                          View.skipVerification,
                         }.contains(page)
                     ? HaloWait(
                         key: _setupHalo,
+                        approved: _setupApproved,
                         stage: switch (page) {
                           View.notice => HaloStage.creating,
                           View.restore => HaloStage.restoring,
@@ -5680,9 +5872,11 @@ class _RecoveryGuide extends StatelessWidget {
   const _RecoveryGuide({super.key});
 
   static const steps = [
-    'On a trusted device, install a compatible wallet from its official source. Look for BIP39 and Native SegWit (BIP84) for Bitcoin.',
+    'On a trusted device, install a BIP39 wallet from its official source. Check that it supports the networks and paths in Wallet format.',
     'Choose Restore or Import. Enter your 24 words in order and leave the optional BIP39 passphrase blank.',
-    'Select each network. Match the account paths in Wallet format and compare each receiving address. Add your custom tokens again using their network and verified contract, mint or issuer details. Let the wallet sync, then check your balance and past payments.',
+    'Select each network and match its path in Wallet format. For Bitcoin, choose Native SegWit (BIP84). Compare each receiving address.',
+    'Add custom tokens on the correct network. Verify the contract for Ethereum or BNB Smart Chain, the mint for Solana, or the issuer and currency code for XRP Ledger.',
+    'Let the wallet sync, then check your balance and past payments on each network.',
   ];
 
   @override
@@ -5716,7 +5910,7 @@ class _RecoveryGuide extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Your 24 words restore access to your accounts in compatible wallets, even without CoinSnug or your original phone.',
+              '$walletRecovery You can regain access to your coins and tokens, including USDT, without CoinSnug or your original phone.',
             ),
             for (var i = 0; i < steps.length; i++) ...[
               const SizedBox(height: 12),

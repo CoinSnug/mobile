@@ -4,16 +4,18 @@ CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP and USDT on Ethere
 
 | Platform | Source milestone | App version (build) | Native code | Minimum OS |
 | --- | --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.8.27](android-wallet/REVIEW.md) | 1.0.99 (102) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.8.27](ios-wallet/REVIEW.md) | 1.0.99 (102) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.8.41](android-wallet/REVIEW.md) | 1.0.113 (116) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.8.41](ios-wallet/REVIEW.md) | 1.0.113 (116) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
-> **For source review.** These apps can access mainnet. Use disposable wallets on empty test devices. Never enter real recovery words or send funds to any example address. An independent security review is pending.
+> **For source review.** These apps can access mainnet. Use disposable wallets on empty test devices. Never enter real recovery words or send funds to any example address.
 
 [Changes](CHANGELOG.md) · [Build and review](BUILDING.md) · [Source snapshot](SNAPSHOT.md) · [Report a security issue](SECURITY.md)
 
-## Changes in 12.8.27
+## Changes in 12.8.41
 
-Both apps use the Orbit animation on launch and return when no wallet is stored. Saved wallets keep their existing lock screen. The dashboard adds seven-day price charts and sorts funded assets by fiat value. The [changelog](CHANGELOG.md) covers Ethereum activity, checkout return and changes to the payment screens.
+Both apps now use the Shield icon on the home screen and inside the wallet. The lock and setup screens share the Glacier cards, and the wallet shows which asset is selected for Send and Receive. The QR code and address stay still as the new background moves.
+
+**Settings → Review backup** lets you view the 24 recovery words after fresh device authentication. Viewing them leaves the verification date unchanged. The [changelog](CHANGELOG.md) explains the setup and recovery changes, including the option to defer verification during wallet creation.
 
 ## Explore the source
 
@@ -22,6 +24,7 @@ Each folder contains its own Flutter project and locked dependencies. Select one
 | Review area | Files |
 | --- | --- |
 | Setup and unlocking | `lib/main.dart`, `lib/entry_screen.dart`, `lib/choice_art.dart`, `lib/wallet.dart` |
+| Backup review | `lib/folio_sheets.dart`, `lib/recovery_scope.dart`, `test/reveal_backup_test.dart` |
 | Dashboard and price history | `lib/price_line.dart`, `lib/price_week.dart`, `lib/week_feed.dart` |
 | Payments and recovery | `lib/pending_sends.dart`, `lib/payment_log.dart`, `lib/activity_recovery.dart` |
 | Custom assets | `lib/token_sheet.dart`, `lib/token_payments.dart`, `lib/token_history.dart` |

@@ -1,6 +1,9 @@
 import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
+import 'coin_shield.dart';
+import 'inner_arc.dart';
+
 /// Decorative only. No wallet data or deletion progress feeds this artwork.
 class WalletEmblem extends StatelessWidget {
   const WalletEmblem({super.key, required this.stage, required this.reduced})
@@ -151,7 +154,7 @@ class _EmblemPainter extends CustomPainter {
       );
     }
     c.restore();
-    // Recessed white CoinSnug mark and gold dot.
+    // Recessed white CoinSnug mark and embossed gold coin.
     const mark = Rect.fromLTWH(30, 60, 19, 19);
     c.drawArc(
       mark.shift(const Offset(0, 1.1)),
@@ -161,7 +164,10 @@ class _EmblemPainter extends CustomPainter {
       _line(_fill(0xff0d2eac), 7.1),
     );
     c.drawArc(mark, .08, 4.55, false, _line(_fill(0xfff4faff), 6.7));
-    _gold(c, const Offset(43.8, 65.7), 4.8);
+    paintInnerArc(c, track: mark, strokeWidth: 6.7, start: .08, sweep: 4.55);
+    const coin = Offset(43.8, 65.7);
+    _gold(c, coin, 4.8);
+    paintCoinShield(c, coin, 4.8);
     // A folded porcelain clasp, with a tiny raised brass snap.
     final clasp = _box(83, 62, 117, 88, 12);
     c.drawRRect(clasp.shift(const Offset(-1, 4)), _shadow(0x83050e5d, 3));

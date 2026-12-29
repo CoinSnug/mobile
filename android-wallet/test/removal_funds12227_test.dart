@@ -110,7 +110,7 @@ void main() {
       history112(address: data.owner, count: 26),
       'Balance unverified',
     ),
-    'new receipt': (empty, 'Your Bitcoin stays on the network'),
+    'new receipt': (empty, 'Your coins and tokens stay on their networks'),
     'connection lost': (data.original, 'Confirmed balance · 0.001 BTC'),
     'cancel recheck': (data.original, 'Confirmed balance · 0.001 BTC'),
   };
@@ -133,12 +133,25 @@ void main() {
       }
 
       warning();
+      expect(
+        find.textContaining('The same 24 words restore your accounts'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('won’t move funds or cancel payments'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('your Bitcoin'), findsNothing);
       await t.ensureVisible(find.byType(Checkbox));
       await t.pumpAndSettle();
       await t.tap(find.byType(Checkbox));
       await t.pumpAndSettle();
       await data.tap(t, 'Continue to final warning');
       expect(find.text('Type DELETE to confirm'), findsOneWidget);
+      expect(
+        find.textContaining('coins and tokens on every network'),
+        findsOneWidget,
+      );
       if (snapshot != empty) warning();
       if ([
         'new receipt',

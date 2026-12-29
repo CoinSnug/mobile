@@ -33,13 +33,15 @@ struct LockFrameGate {
 final class WalletBridge: NSObject {
     private final class Approval {
         var request: WalletRequest
+        let walletID: UUID?
         let context = LAContext()
         let deadline = DispatchTime.now() + .seconds(58)
         let reply: FlutterResult
         var granted = false
         var started = false
-        init(_ request: WalletRequest, _ result: @escaping FlutterResult) {
+        init(_ request: WalletRequest, walletID: UUID?, _ result: @escaping FlutterResult) {
             self.request = request
+            self.walletID = walletID
             reply = result
             context.touchIDAuthenticationAllowableReuseDuration = 0
         }
@@ -88,6 +90,7 @@ final class WalletBridge: NSObject {
             center.addObserver(self, selector: #selector(background(_:)), name: name, object: nil)
         }
         center.addObserver(self, selector: #selector(recording(_:)), name: UIScreen.capturedDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(screenshot(_:)), name: UIApplication.userDidTakeScreenshotNotification, object: nil)
         DispatchQueue.main.async { [weak self] in self?.updateCapture() }
     }
 
@@ -154,6 +157,16 @@ final class WalletBridge: NSObject {
     }
 
     @objc private func recording(_ note: Notification) { updateCapture() }
+
+    // iOS reports a screenshot after it has been taken. End any ongoing
+    // reveal without cancelling other approvals or closing the wallet.
+    @objc private func screenshot(_ note: Notification) {
+        guard session != nil else { return }
+        channels["lifecycle"]?.invokeMethod("hideRecoveryWords", arguments: nil)
+        if let ticket = approval, ticket.request.action == .revealBackup {
+            finish(ticket, "cancelled")
+        }
+    }
 
     private func updateCapture() {
         if UIScreen.main.isCaptured {
@@ -419,6 +432,18 @@ final class WalletBridge: NSObject {
         }
     }
 
+    private func permits(_ action: WalletRequest.Action) -> Bool {
+        guard foreground else { return false }
+        if action == .revealBackup && (needsLockFrame || hiddenByCapture) { return false }
+        return action.permits(walletID: walletID, session: session,
+                              ownerBound: publicAddress != nil, storeGrant: storeGrant)
+    }
+
+    private func validApproval(_ ticket: Approval) -> Bool {
+        approval === ticket && ticket.walletID == walletID && DispatchTime.now() < ticket.deadline &&
+            permits(ticket.request.action)
+    }
+
     private func authorize(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
         guard approval == nil else { reply("busy"); return }
         let request: WalletRequest?
@@ -432,12 +457,10 @@ final class WalletBridge: NSObject {
             request = WalletRequest(call.method, token: call.arguments as? String)
         }
         guard let request = request, !recentTokens.contains(request.token),
-              (request.action == .create) == (walletID == nil),
-              !request.action.isPayment || storeGrant.permitsPayment(),
-              (request.action.isPayment) == (session != nil) else { reply("blocked"); return }
+              permits(request.action) else { reply("blocked"); return }
         recentTokens.append(request.token)
         if recentTokens.count > 128 { recentTokens.removeFirst() }
-        let ticket = Approval(request, reply)
+        let ticket = Approval(request, walletID: walletID, reply)
         cancelHistoryReads()
         approval = ticket
         guard ticket.context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
@@ -460,18 +483,15 @@ final class WalletBridge: NSObject {
     // Dart in an inactive scene or reuse one approval for another request.
     private func advanceApproval() {
         guard let ticket = approval, ticket.granted, !ticket.started, foreground else { return }
-        guard DispatchTime.now() < ticket.deadline else { finish(ticket, "cancelled"); return }
+        guard validApproval(ticket) else { finish(ticket, "cancelled"); return }
         ticket.started = true
         ticket.context.interactionNotAllowed = true
         let action = ticket.request.action
-        let id = walletID
+        let id = ticket.walletID
         let input = ticket.request.input
         queue.async {
             let valid = {
-                DispatchQueue.main.sync {
-                    self.approval === ticket && self.foreground && DispatchTime.now() < ticket.deadline &&
-                        (!action.isPayment || self.storeGrant.permitsPayment())
-                }
+                DispatchQueue.main.sync { self.validApproval(ticket) }
             }
             do {
                 guard valid() else { throw VaultFailure.cancelled }
@@ -483,7 +503,7 @@ final class WalletBridge: NSObject {
                     guard let data = input else { throw VaultFailure.invalid }
                     record = try archive.create(data, valid: valid)
                     secret = try archive.open(record)
-                case .open, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
+                case .open, .revealBackup, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
                     guard let current = id else { throw VaultFailure.invalid }
                     record = current
                     secret = try archive.open(current)
@@ -495,18 +515,17 @@ final class WalletBridge: NSObject {
                 }
                 DispatchQueue.main.async {
                     guard self.approval === ticket else { return }
-                    guard self.foreground, DispatchTime.now() < ticket.deadline,
-                          !action.isPayment || self.storeGrant.permitsPayment() else {
+                    guard self.validApproval(ticket) else {
                         self.finish(ticket, "cancelled")
                         return
                     }
                     if let bytes = secret {
-                        if !action.isPayment {
+                        if action == .create || action == .open {
                             self.publicAddress = nil
                             self.accountAddresses = nil
+                            self.walletID = record
+                            self.session = record
                         }
-                        self.walletID = record
-                        self.session = record
                         self.finish(ticket, [action.rawValue, ticket.request.token, FlutterStandardTypedData(bytes: bytes)])
                     } else {
                         self.walletID = nil

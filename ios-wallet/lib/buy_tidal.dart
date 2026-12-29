@@ -209,21 +209,18 @@ class _Tide extends CustomPainter {
       2.3,
       Paint()..color = const Color(0xffffb111).withValues(alpha: fade),
     );
-    const stars = [
-      Offset(157, 25),
-      Offset(236, 38),
-      Offset(257, 25),
-      Offset(139, 76),
-      Offset(95, 37),
-      Offset(296, 72),
+    const blueStars = [
+      (Offset(236, 38), 1.0),
+      (Offset(139, 76), 3.0),
+      (Offset(296, 72), 5.0),
     ];
-    for (int i = 0; i < stars.length; i++) {
-      final lift = math.sin(p + i);
+    for (final (position, phase) in blueStars) {
+      final lift = math.sin(p + phase);
       _spark(
         c,
-        stars[i].translate(0, 4 * lift),
-        (i.isOdd ? 3 : 5) * (1 + .28 * lift),
-        i.isOdd ? const Color(0xff3c7afa) : const Color(0xffffbb19),
+        position.translate(0, 4 * lift),
+        3 * (1 + .28 * lift),
+        const Color(0xff3c7afa),
       );
     }
     c.restore();

@@ -3,6 +3,7 @@ import Foundation
 struct WalletRequest {
     enum Action: String {
         case create = "saveBTC", open = "openBTC", payment = "sendBTC", delete = "deleteBTC"
+        case revealBackup = "revealBackup"
 
         case eth = "sendETH", sol = "sendSOL", bnb = "sendBNB", xrp = "sendXRP", usdt = "sendUSDT"
 
@@ -17,10 +18,22 @@ struct WalletRequest {
             }
         }
 
+        // A backup review is read-only and available offline, but only
+        // after the current wallet has passed its local owner check.
+        func permits(walletID: UUID?, session: UUID?, ownerBound: Bool, storeGrant: StoreGrant) -> Bool {
+            switch self {
+            case .create: return walletID == nil && session == nil
+            case .open, .delete: return walletID != nil && session == nil
+            case .revealBackup: return walletID != nil && session == walletID && ownerBound
+            default: return isPayment && walletID != nil && session == walletID && storeGrant.permitsPayment()
+            }
+        }
+
         var reason: String {
             switch self {
             case .create: return "Save your CoinSnug wallet on this iPhone."
             case .open: return "Unlock your CoinSnug wallet."
+            case .revealBackup: return "Show the 24 recovery words for all networks in this wallet."
             case .payment: return "Approve the Bitcoin payment you just reviewed."
             case .eth: return "Approve the ETH payment on Ethereum you just reviewed."
             case .sol: return "Approve the SOL payment on Solana you just reviewed."
@@ -48,7 +61,7 @@ struct WalletRequest {
             guard let bytes = input, bytes.count == 32, Set(bytes).count > 1, confirmation == nil else { return nil }
         case .delete:
             guard confirmation == "DELETE", input == nil else { return nil }
-        case .open, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
+        case .open, .revealBackup, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:
             guard input == nil, confirmation == nil else { return nil }
         }
         self.action = action

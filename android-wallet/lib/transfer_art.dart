@@ -6,11 +6,12 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:coinsnug_btc/wallet_material.dart';
 
 part 'send_tiles.dart';
+// Preserve the source path across cumulative updates. This part paints Silk.
 part 'receive_planet.dart';
 
 const _tau = math.pi * 2;
 
-enum TransferScene { mosaic, orbit }
+enum TransferScene { mosaic, silk }
 
 /// Only the space reserved below the balance, or the dimensions of the QR
 /// card and its gutters, enter this layer. There is no wallet data here.
@@ -20,11 +21,11 @@ class TransferArt extends StatefulWidget {
       cardSide = 0,
       bottom = 0;
 
-  const TransferArt.orbit({
+  const TransferArt.silk({
     super.key,
     required this.cardSide,
     required bool compact,
-  }) : scene = TransferScene.orbit,
+  }) : scene = TransferScene.silk,
        height = cardSide + (compact ? 53 : 77),
        bottom = compact ? 38 : 50;
 
@@ -118,7 +119,7 @@ class _TransferPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     c.save();
     c.clipRect(bounds);
-    if (scene == TransferScene.orbit) {
+    if (scene == TransferScene.silk) {
       // Keep the whole quiet zone clear, even while the frame and the code
       // are still fading in independently on the dashboard transition.
       c.clipRect(
@@ -148,14 +149,14 @@ class _TransferPainter extends CustomPainter {
       // The reference card is 277 pt including its padding. Anchor its
       // centre to the actual pixel-snapped card even on a compact phone.
       c.translate(0, size.height - bottom - cardSide / 2);
-      c.scale(size.width / 393, cardSide / 277);
+      c.scale(1, cardSide / 277);
       c.translate(0, -330.5);
-      _paintOrbit(c, p, entry);
+      _paintSilk(c, p, size.width, cardSide);
     }
     c.restore();
     if (fade < 1) c.restore();
-    final orbit = scene == TransferScene.orbit;
-    final top = orbit ? 20.0 : 8.0, tail = orbit ? 12.0 : 18.0;
+    final receive = scene == TransferScene.silk;
+    final top = receive ? 20.0 : 8.0, tail = receive ? 12.0 : 18.0;
     c.drawRect(
       bounds,
       Paint()

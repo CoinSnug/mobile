@@ -1,5 +1,20 @@
 # CoinSnug changelog
 
+## Android and iPhone 12.8.41 · 29 December 2026
+
+**[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.113 (build 116) · Source update**
+
+Changes since [12.8.27](https://github.com/CoinSnug/mobile/tree/866f85cde925d1d0359417176a9e1f464234a0ba) on both platforms
+
+- The Shield coin and gold inner arc appear on the app icon, launch screen, wallet headers and animated emblems. Android includes adaptive and monochrome launcher artwork.
+- Glacier cards and Signature headings appear on setup and lock. The Pearl key opens the device prompt. The Folio panel groups Create wallet and Restore wallet. Saving and restoring play a full animation after approval unless motion is reduced.
+- Ledger rows highlight the selected asset and balance. Send and Receive use matching white buttons that stay white through both transitions. Receive adds the Silk background around the fixed QR code and address, including for custom tokens. Wallet and the optional Buy preview also update the Tidal wave.
+- **Review backup** requires fresh device approval each time you view recovery words. The words disappear when you hide them, leave the screen, lock the wallet or reach the 60-second limit. Viewing them leaves the backup check date unchanged.
+- During creation you can defer the three-word check after acknowledging the risk. The backup remains unverified until you check your copy. The setup, restore and deletion screens explain which accounts and tokens the 24 words cover.
+- The iPhone Face ID usage description now covers recovery-word review. Android retains device authentication, screen protection and optional confirmation alerts. Both projects retain the existing wallet identifiers, storage format and dependency locks.
+
+See [Build and review](BUILDING.md) for the platform checks. This publication contains source only.
+
 ## Android and iPhone 12.8.27 · 28 December 2026
 
 **[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.99 (build 102) · Source update**

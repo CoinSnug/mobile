@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'finish.dart';
 import 'payment_finish.dart' show SilkPaymentButton;
 import 'tidal.dart';
+import 'recovery_scope.dart';
 import 'wallet_emblem.dart';
 
 const _ink = Color(0xff0e1d3a);
@@ -138,6 +139,7 @@ class _Heading extends StatelessWidget {
                     entrance: TidalEntrance.goldTrail,
                     clock: kAlwaysCompleteAnimation,
                     drift: options && !reduced,
+                    showLineStars: true,
                   ),
                 ),
               ),
@@ -409,15 +411,15 @@ class WalletRemovalReview extends StatelessWidget {
                 icon: Icons.phone_iphone_rounded,
                 title: 'You’ll lose access on this phone',
                 body:
-                    'This permanently removes the wallet and its keys from this phone.',
+                    'Deleting removes this wallet’s keys from your iPhone. $walletRecovery',
               ),
               _rule,
               _Notice(
-                icon: Icons.currency_bitcoin_rounded,
-                title: 'Your Bitcoin stays on the network',
+                icon: Icons.account_balance_wallet_outlined,
+                title: 'Your coins and tokens stay on their networks',
                 body: warning.isEmpty
-                    ? 'Deleting this wallet won’t move your Bitcoin or cancel payments. Old addresses can still receive Bitcoin.'
-                    : '$warning Deleting this wallet won’t move your Bitcoin or cancel payments.',
+                    ? 'Deleting won’t move funds or cancel payments. Old addresses can still receive funds.'
+                    : 'Deleting won’t move funds or cancel payments. $warning',
                 color: const Color(0xffad5b00),
               ),
               _rule,
@@ -431,7 +433,7 @@ class WalletRemovalReview extends StatelessWidget {
                 icon: Icons.warning_amber_rounded,
                 title: 'Without your 24 words, you could lose access forever',
                 body:
-                    'If you’ve lost your backup, move every asset to another wallet you control. Wait for confirmation before deleting.',
+                    'Check your copy in Settings → Review backup. If anyone else may have your words, move all assets to a new wallet and wait for confirmation before deleting.',
                 color: _rose,
               ),
             ],
@@ -624,7 +626,7 @@ class WalletRemovalConfirmation extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'iPhone approval will delete this wallet from your phone. CoinSnug won’t check your backup. You’ll need your 24 words to restore the wallet.',
+                'iPhone approval will remove this wallet from your phone. CoinSnug won’t check your backup. You’ll need your 24 words to regain access to your coins and tokens on every network in this wallet.',
                 style: _body.copyWith(fontSize: 15.1, height: 1.42),
               ),
               const Divider(height: 30),

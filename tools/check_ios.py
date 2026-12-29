@@ -1,9 +1,11 @@
 """Offline iPhone project checks. No SDK, wallet, network or signing required."""
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import struct
 import sys
 import xml.etree.ElementTree as xml
@@ -11,19 +13,39 @@ import xml.etree.ElementTree as xml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify import ROOT, check as need, manifest, verify
 
+NATIVE_TESTS = 150
+
+
+def check_summary(summary):
+    """Require a complete Debug simulator run, including checkout fixtures."""
+    need(isinstance(summary, dict) and summary.get('result') == 'Passed' and
+         summary.get('totalTestCount') == summary.get('passedTests') == NATIVE_TESTS and
+         summary.get('failedTests') == 0 and summary.get('skippedTests', 0) == 0 and
+         summary.get('expectedFailures', 0) == 0, 'Incomplete or unsuccessful RunnerTests results')
+    print(f'All {NATIVE_TESTS} native iPhone tests passed.')
+
 
 def validate():
     files = manifest()
     verify(files)
     os.chdir(ROOT / "ios-wallet")
     sources = [name.removeprefix("ios-wallet/") for name in files if name.startswith("ios-wallet/")]
-    need("version: 1.0.99+102" in Path("pubspec.yaml").read_text("utf8").splitlines() and
-         "const String appVersion = '1.0.99';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
+    pub = Path('pubspec.yaml').read_text('utf8')
+    need("version: 1.0.113+116" in pub.splitlines() and
+         "const String appVersion = '1.0.113';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
+    need('family: SnugOpen' in pub and 'assets/SnugOpen_600SemiBold.ttf' in pub and
+         Path('assets/SnugOpen_600SemiBold.ttf').stat().st_size > 0, 'Missing Send and Receive typeface')
+    suites = {Path(name).stem for name in sources if name.startswith('test/') and name.endswith('_test.dart')}
+    need(len(suites) == 122 and {'coin_shield_test', 'inner_arc_test', 'pearl_key_test', 'dashboard_shortcut_test',
+         'reveal_backup_test', 'skip_verification_test'} <= suites, 'Incomplete iPhone test tree')
     need(hashlib.sha256(Path("pubspec.lock").read_bytes()).hexdigest() ==
          "52313a82bc789cba0237e756408143290b09073f6af7824f4bf1c6428592056d", "Unexpected iOS dependencies")
     pbx = Path('ios/Runner.xcodeproj/project.pbxproj').read_text('utf8')
     for path in Path('ios').glob('Runner*/*.swift'):
         need(pbx.count('/* ' + path.name + ' in Sources */') == 2, 'Check target membership ' + str(path))
+    methods = sum(len(re.findall(r'^\s*func\s+test\w+\(\)', Path(name).read_text('utf8'), re.MULTILINE))
+                  for name in sources if name.startswith('ios/RunnerTests/') and name.endswith('.swift'))
+    need(methods == NATIVE_TESTS, f'Expected {NATIVE_TESTS} native iPhone test methods, got {methods}')
     need(pbx.count('PrivacyInfo.xcprivacy in Resources') == 2, 'Privacy manifest missing')
     for ext in ['plist','xcprivacy','storyboard','xcscheme','xcworkspacedata']:
         for name in sources:
@@ -35,6 +57,8 @@ def validate():
          and not meta['FlutterDeepLinkingEnabled'] and 'NSAppTransportSecurity' not in meta, 'Unexpected Info.plist')
     need('UIBackgroundModes' not in meta and 'BGTaskSchedulerPermittedIdentifiers' not in meta,
          'Unexpected background permissions')
+    need(meta.get('CFBundleShortVersionString') == '$(FLUTTER_BUILD_NAME)' and
+         meta.get('CFBundleVersion') == '$(FLUTTER_BUILD_NUMBER)', 'Check iPhone version settings')
     read = Path('ios/Runner/ActivityHistory.swift').read_text('utf8')
     bridge = Path('ios/Runner/WalletBridge.swift').read_text('utf8')
     native = '\n'.join(p.read_text('utf8') for p in Path('ios/Runner').glob('*.swift'))
@@ -53,14 +77,33 @@ def validate():
         need(token not in native + dart + pbx, 'Retired notification feature: ' + token)
     need('removeAllPendingNotificationRequests()' in native and
          'removeAllDeliveredNotifications()' in native, 'Missing cleanup for previous installations')
-    for row in json.loads(Path('ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json').read_text())['images']:
-        data = (Path('ios/Runner/Assets.xcassets/AppIcon.appiconset') / row['filename']).read_bytes()
+    request = Path('ios/Runner/WalletRequest.swift').read_text('utf8')
+    need("unlock('revealBackup', id)" in dart and 'recoveryForOwner(bytes, address)' in dart and
+         'case .revealBackup: return walletID != nil && session == walletID && ownerBound' in request and
+         'action == .revealBackup && (needsLockFrame || hiddenByCapture)' in bridge,
+         'Check the iPhone backup approval, owner binding and privacy cover')
+    icons = Path('ios/Runner/Assets.xcassets/AppIcon.appiconset')
+    rows = json.loads((icons/'Contents.json').read_text())['images']
+    need(len(rows) == 19 and len({row['filename'] for row in rows}) == 15, 'Incomplete iPhone icon catalog')
+    for row in rows:
+        data = (icons / row['filename']).read_bytes()
         dim = int(float(row['size'].split('x')[0]) * int(row['scale'][0]))
         need(struct.unpack('>II', data[16:24]) == (dim,dim) and data[25] == 2, 'Incorrect icon ' + row['filename'])
     need(Path('assets/app.png').read_bytes() == Path('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png').read_bytes(), 'App icon and master must match')
     marks = {'assets/folio.png': (480,440), 'assets/inlay.png': (900,900), 'assets/logo-primary.png': (1800,395), 'assets/reverse.png': (1800,395)}
+    for edge, names in [(840, ['choice-mark']), (384, ['choice-drop', 'choice-coin']), (400, ['touch', 'pearl-key']),
+                        (224, ['new-wallet', 'restore']), (120, ['choice-lock']), (96, ['shield']), (48, ['period'])]:
+        for name in names:
+            marks[f'assets/entry/{name}.png'] = (edge, edge)
+    for side in ('back', 'front'):
+        for card in ('setup', 'locked'):
+            marks[f'assets/entry/choice-{card}-{side}.png'] = (896, 688)
+    need(Path('assets/entry/choice-locked-back.png').read_bytes() == Path('assets/entry/choice-setup-back.png').read_bytes(),
+         'Glacier artwork differs between the two entry screens')
     images = Path('ios/Runner/Assets.xcassets/LaunchImage.imageset')
-    for row in json.loads((images / 'Contents.json').read_text())['images']:
+    launches = json.loads((images / 'Contents.json').read_text())['images']
+    need(sorted(row['scale'] for row in launches) == ['1x','2x','3x'], 'Incomplete launch image catalog')
+    for row in launches:
         height = 42 * int(row['scale'][0])
         marks[images / row['filename']] = (round(1800 * height / 395), height)
     for name, size in marks.items():
@@ -68,10 +111,16 @@ def validate():
         need(struct.unpack('>II', raw[16:24]) == size and raw[25] == 6, 'Incorrect size or transparency in ' + str(name))
     need('image="LaunchImage"' in Path('ios/Runner/Base.lproj/LaunchScreen.storyboard').read_text(), 'Launch mark missing')
     need('UIImage(named: "LaunchImage")' in Path('ios/Runner/WalletBridge.swift').read_text(), 'Privacy cover mark missing')
-    print('CoinSnug 12.8.27 project structure, branded icons and source inputs checked.',flush=True)
+    print(f'CoinSnug 12.8.41 project, icons and {methods} native test declarations checked.', flush=True)
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--test-summary', action='store_true', help='Check Xcode test summary JSON from stdin')
+    args = parser.parse_args()
     try:
-        validate()
-    except (OSError, ValueError, KeyError, xml.ParseError) as exc:
+        if args.test_summary:
+            check_summary(json.load(sys.stdin))
+        else:
+            validate()
+    except (OSError, ValueError, KeyError, IndexError, struct.error, xml.ParseError) as exc:
         sys.exit("iPhone checks stopped. " + str(exc))

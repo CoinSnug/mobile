@@ -18,15 +18,16 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
     const val SEND = "sendBTC"
     const val SIGN = "signPaper1160"
     const val OPEN = "openBTC"
+    const val REVEAL = "revealBackup"
     const val READY = "paper-ready"
     private val payments = setOf(SEND, "sendETH", "sendSOL", "sendBNB", "sendXRP", "sendUSDT",
         "transferCustom", "setTrustLimit", "cancelETH", "cancelBNB", "returnBTC")
     fun payment(action: String) = action in payments
-    fun operation(action: String) = action == DELETE || action == CREATE || action == OPEN || action == SIGN || payment(action)
+    fun operation(action: String) = action == DELETE || action == CREATE || action == OPEN || action == REVEAL || action == SIGN || payment(action)
     fun owns(action: String) = operation(action) || action == STATUS
     private val domain = "CS-BITCOIN-LIVE1".toByteArray(Charsets.US_ASCII)
 
-    // Only entropy from the verified paper exercise. SIGN unwraps once for local review. Never overwrite.
+    // A new or restored wallet is created only once. Reviewing the backup reads the existing record.
     fun exists(context: Context) = stat(location(directory(context))) != null
     // The digest itself is not an identifier sent over a channel. Bind
     // optional files to one encrypted vault instance, even on re-import.
@@ -53,7 +54,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
         val stored = snapshot(context, pin)
         val frame = when (action) {
             STATUS -> return if (stored == null) "absent" else "stored"
-            OPEN, SIGN, DELETE, in payments -> stored ?: return "missing"
+            OPEN, REVEAL, SIGN, DELETE, in payments -> stored ?: return "missing"
             CREATE -> {
                 if (stored != null) return "exists"
                 val header = domain + pin
@@ -89,7 +90,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
                 proceed(valid)
                 publish(dir, location(dir), frame, valid, bound)
             }
-            OPEN, SIGN, DELETE, in payments -> Unit
+            OPEN, REVEAL, SIGN, DELETE, in payments -> Unit
             else -> return "failed"
         }
         bound()

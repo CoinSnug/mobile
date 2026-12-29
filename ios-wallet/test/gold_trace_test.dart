@@ -1,4 +1,6 @@
 import 'package:coinsnug_btc/coin_art.dart' show GoldTraceBand;
+import 'package:coinsnug_btc/dashboard.dart' show DashboardBevel;
+import 'package:coinsnug_btc/finish.dart' show Snug;
 import 'package:coinsnug_btc/gold_trace.dart' show TraceLeadIn;
 import 'package:coinsnug_btc/main.dart' as wallet;
 import 'package:coinsnug_btc/motion.dart';
@@ -75,6 +77,12 @@ void main() {
       (t) async {
         final fixture = await open(t);
         final before = fixture.cues.length;
+        final bevels = find.descendant(
+          of: trace,
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is DashboardBevel,
+          ),
+        );
         await enter(t, action);
         final destination = find.byType(
           action == 'Receive' ? RippleReceive : RippleAmount,
@@ -92,6 +100,22 @@ void main() {
           );
           expect(thread, findsNothing);
           expect(t.element(destination), same(live));
+          // Both controls remain visible during either route's first beat.
+          if (ms == 0 || ms == 90) {
+            expect(bevels, findsNWidgets(2), reason: '$action at $ms ms');
+            for (final label in ['Send', 'Receive']) {
+              final caption = find.descendant(
+                of: bevels,
+                matching: find.text(label, findRichText: true),
+              );
+              final text = t.widget<RichText>(caption).text;
+              expect(text.style?.color, Snug.blue);
+              expect(text.style?.fontFamily, 'SnugOpen');
+              expect(caption.hitTestable(), findsNothing);
+            }
+          } else {
+            expect(bevels, findsNothing);
+          }
           if (code != null) {
             expect(qr, findsOneWidget);
             expect(t.getRect(qr), code);

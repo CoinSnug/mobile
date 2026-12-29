@@ -15,6 +15,10 @@ class FolioSheet extends StatefulWidget {
     required this.saveTimer,
     this.saveCurrency,
     required this.verify,
+    this.reveal,
+    this.revealing = false,
+    this.revealError,
+    this.recoveryGrid,
     required this.privacy,
     required this.interact,
     required this.cue,
@@ -32,6 +36,10 @@ class FolioSheet extends StatefulWidget {
   final FolioStore store;
   final ValueChanged<FolioPage> open;
   final VoidCallback close, verify, privacy, interact, cue;
+  final VoidCallback? reveal;
+  final bool revealing;
+  final String? revealError;
+  final Widget? recoveryGrid;
   final int options;
   final Future<bool> Function(int) saveTimer;
   final Future<bool> Function(int code)? saveCurrency;
@@ -55,6 +63,7 @@ class _FolioSheetState extends State<FolioSheet>
       ? ((widget.options >> 4) & 3)
       : (widget.store.schedule?.months ?? 0);
   bool saving = false, closing = false, failed = false;
+  bool acknowledged = false;
   FiatCurrency? pendingCurrency;
   double drag = 0;
   static const _links = MethodChannel('com.coinsnug.bitcoin/explorer');
@@ -343,7 +352,12 @@ class _FolioSheetState extends State<FolioSheet>
       ),
       const SizedBox(height: 6),
       label('24 recovery words'),
-      const SizedBox(height: 5),
+      const SizedBox(height: 7),
+      text(
+        'One backup restores your accounts on $recoveryNetworks. It also restores access to USDT and custom tokens.',
+        centered: true,
+      ),
+      const SizedBox(height: 10),
       text(
         schedule?.checkedLabel ??
             (store.loading ? 'Checking…' : 'Check your written backup here.'),
@@ -361,19 +375,20 @@ class _FolioSheetState extends State<FolioSheet>
         verify: true,
       ),
       const SizedBox(height: 17),
-      if (schedule != null)
-        _Group([
+      _Group([
+        _Row(
+          'View recovery words',
+          const Icon(Icons.visibility_outlined),
+          onTap: () => widget.open(FolioPage.reveal),
+        ),
+        if (schedule != null)
           _Row(
             'Remind me',
             const Icon(Icons.calendar_month_outlined),
             value: schedule.intervalLabel,
             onTap: store.saving ? null : () => widget.open(FolioPage.reminder),
-          ),
-        ])
-      else if (store.loading)
-        hint('Loading reminder…')
-      else
-        _Group([
+          )
+        else if (!store.loading)
           _Row(
             'Retry reminder settings',
             const Icon(Icons.refresh_rounded),
@@ -382,7 +397,8 @@ class _FolioSheetState extends State<FolioSheet>
               setState(() {});
             },
           ),
-        ]),
+      ]),
+      if (schedule == null && store.loading) hint('Loading reminder…'),
       const _Heading('Recovery details'),
       _Group([
         _Row(
@@ -402,6 +418,109 @@ class _FolioSheetState extends State<FolioSheet>
         ),
       ]),
       hint('Never share your recovery words, even with support.'),
+    ];
+  }
+
+  void authenticate() {
+    if (!active ||
+        !acknowledged ||
+        widget.revealing ||
+        widget.recoveryGrid != null)
+      return;
+    setState(() => acknowledged = false);
+    widget.reveal?.call();
+  }
+
+  List<Widget> recovery() {
+    final grid = widget.recoveryGrid;
+    if (grid != null) {
+      return [
+        text(
+          'These 24 words cover every network in this wallet. Write them on paper in order. Never share them.',
+          centered: true,
+        ),
+        const SizedBox(height: 12),
+        grid,
+      ];
+    }
+    final enabled = acknowledged && !widget.revealing && widget.reveal != null;
+    return [
+      const SizedBox(height: 8),
+      const Center(
+        child: CircleAvatar(
+          radius: 30,
+          backgroundColor: Color(0xfffff2d5),
+          child: Icon(
+            Icons.lock_outline_rounded,
+            color: Color(0xff905807),
+            size: 30,
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      label('Keep these words private'),
+      const SizedBox(height: 8),
+      text(
+        'Anyone with your 24 words can take every asset on every network in this wallet, even without your iPhone.',
+        centered: true,
+      ),
+      const SizedBox(height: 18),
+      _Group([
+        for (final (icon, warning) in const [
+          (
+            Icons.visibility_off_outlined,
+            'Stop screen sharing. Make sure no one can see your screen or hear it read aloud.',
+          ),
+          (
+            Icons.edit_outlined,
+            'Write the words on paper. Never take a screenshot, photo or recording.',
+          ),
+          (
+            Icons.person_off_outlined,
+            'Never share the words. CoinSnug support will never ask for them.',
+          ),
+        ])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                Icon(icon, size: 22, color: _actionBlue),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    warning,
+                    style: _detail.copyWith(color: Snug.ink),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ], indent: 52),
+      const SizedBox(height: 12),
+      CheckboxListTile(
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: const EdgeInsets.only(right: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        activeColor: _actionBlue,
+        value: acknowledged,
+        onChanged: widget.revealing
+            ? null
+            : (checked) => setState(() => acknowledged = checked == true),
+        title: const Text(
+          'I’m in private and no one is asking me for these words.',
+          style: _label,
+        ),
+      ),
+      if (widget.revealError case final error?)
+        Semantics(liveRegion: true, child: hint(error)),
+      Opacity(
+        opacity: enabled || widget.revealing ? 1 : .48,
+        child: action(
+          widget.revealing ? 'Waiting for iPhone…' : 'Authenticate to view',
+          enabled ? authenticate : null,
+          verify: true,
+        ),
+      ),
     ];
   }
 
@@ -535,7 +654,7 @@ class _FolioSheetState extends State<FolioSheet>
       hint(
         timer
             ? 'Your wallet locks as soon as you leave CoinSnug. Choose how long it can stay open without a tap.'
-            : 'Choose how often to see a reminder in Settings. It won’t appear on your lock screen.',
+            : 'One reminder covers all networks in this wallet. Choose how often to check your 24 words. Reminders appear only in Settings.',
       ),
       const SizedBox(height: 22),
       _Group(
@@ -588,9 +707,7 @@ class _FolioSheetState extends State<FolioSheet>
     const SizedBox(height: 3),
     text(coinSnugPublisher, centered: true),
     if (about)
-      hint(
-        'CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP, USDT and custom tokens. One set of 24 words restores your accounts. Add your custom tokens again on a new device.',
-      ),
+      hint('CoinSnug is a self-custody wallet. $walletRecovery $tokenRecovery'),
     const SizedBox(height: 20),
     supportButton(),
     const SizedBox(height: 10),
@@ -941,7 +1058,7 @@ class _FolioSheetState extends State<FolioSheet>
     final watch = widget.watch;
     return [
       text(
-        'Your 24 words restore your accounts. On a new phone, add your custom tokens again using their network and details.',
+        'Your 24 words restore access to tokens on every supported network. The list stays on this phone. To see a token after restoring, add it again using its network and details.',
       ),
       const SizedBox(height: 16),
       if (watch == null || watch.owner != widget.address)
@@ -996,28 +1113,20 @@ class _FolioSheetState extends State<FolioSheet>
 
   List<Widget> format() => [
     const SizedBox(height: 10),
-    text('24 English words (BIP39) · No passphrase'),
-    const _Heading('Bitcoin · Native SegWit (BIP84)'),
-    SnugSurface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          text('Account path, if asked'),
-          const Text("m/84'/0'/0'", style: _label),
-          const SizedBox(height: 12),
-          text('First receiving address'),
-          Text(widget.address, style: _label, textDirection: TextDirection.ltr),
-          const SizedBox(height: 8),
-          text("Address path  m/84'/0'/0'/0/0"),
-        ],
-      ),
+    label('One backup for all networks'),
+    const SizedBox(height: 5),
+    text('24 English words (BIP39) · No passphrase', centered: true),
+    const SizedBox(height: 12),
+    text(
+      'Use the same 24 words for all five networks. Each path tells a compatible wallet which account to open. Tokens use the account on their network.',
     ),
-    const _Heading('Other account paths'),
+    const _Heading('Network paths'),
     _Group([
       for (final (asset, name, path) in const [
+        (Asset.btc, 'Bitcoin · Native SegWit (BIP84)', "m/84'/0'/0'/0/0"),
         (Asset.eth, 'Ethereum · ETH and USDT', "m/44'/60'/0'/0/0"),
-        (Asset.bnb, 'BNB Smart Chain', "m/44'/60'/0'/0/0"),
         (Asset.sol, 'Solana · Ed25519', "m/44'/501'/0'/0'"),
+        (Asset.bnb, 'BNB Smart Chain', "m/44'/60'/0'/0/0"),
         (Asset.xrp, 'XRP Ledger · secp256k1', "m/44'/144'/0'/0/0"),
       ])
         Padding(
@@ -1044,15 +1153,29 @@ class _FolioSheetState extends State<FolioSheet>
         ),
     ]),
     hint(
-      'Ethereum and BNB Smart Chain use the same address. Match the network and compare each address after restoring.',
+      'Compare each address with Settings → Wallet addresses. Ethereum and BNB Smart Chain share an address but use separate networks.',
     ),
     hint(
-      'Use Custom tokens in Settings to review your saved contracts, mints and issuers.',
+      'For custom tokens, save the network and contract, mint or issuer and currency code from Settings → Custom tokens.',
+    ),
+    const _Heading('Bitcoin details for BIP84 wallets'),
+    SnugSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          text('Account path, if asked'),
+          const Text("m/84'/0'/0'", style: _label),
+          const SizedBox(height: 12),
+          text('First receiving address'),
+          Text(widget.address, style: _label, textDirection: TextDirection.ltr),
+        ],
+      ),
     ),
   ];
 
   List<Widget> content() => switch (widget.pane) {
     FolioPage.backup => backup(),
+    FolioPage.reveal => recovery(),
     FolioPage.currency => currencies(),
     FolioPage.reminder || FolioPage.timer => editor(),
     FolioPage.help || FolioPage.about => help(widget.pane == FolioPage.about),
@@ -1066,6 +1189,17 @@ class _FolioSheetState extends State<FolioSheet>
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final showingWords =
+        widget.pane == FolioPage.reveal && widget.recoveryGrid != null;
+    // With large type the fixed header and footer can crowd out every word.
+    // Keep Hide visible in the header and scroll the notice with the list.
+    final hideInHeader =
+        showingWords && MediaQuery.textScalerOf(context).scale(16) > 22;
+    const hideNotice = Text(
+      'Hides after 60 seconds or when your wallet locks.',
+      style: _menuDetail,
+      textAlign: TextAlign.center,
+    );
     final preference =
         widget.pane == FolioPage.currency ||
         widget.pane == FolioPage.address ||
@@ -1115,22 +1249,35 @@ class _FolioSheetState extends State<FolioSheet>
                     padding: EdgeInsets.symmetric(horizontal: padding - 4),
                     child: Row(
                       children: [
-                        SizedBox(width: preference ? 4 : 48),
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              widget.pane.title,
-                              textAlign: preference
-                                  ? TextAlign.start
-                                  : TextAlign.center,
-                              style: _label.copyWith(
-                                fontSize: preference ? 24.5 : 18.5,
-                                letterSpacing: -.55,
+                        if (hideInHeader)
+                          Expanded(
+                            child: TextButton(
+                              onPressed: dismiss,
+                              child: Text(
+                                'Hide words',
+                                textAlign: TextAlign.center,
+                                style: _label.copyWith(color: _actionBlue),
+                              ),
+                            ),
+                          )
+                        else ...[
+                          SizedBox(width: preference ? 4 : 48),
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                widget.pane.title,
+                                textAlign: preference
+                                    ? TextAlign.start
+                                    : TextAlign.center,
+                                style: _label.copyWith(
+                                  fontSize: preference ? 24.5 : 18.5,
+                                  letterSpacing: -.55,
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
                         _RoundControl(
                           label: 'Close',
                           close: true,
@@ -1144,14 +1291,34 @@ class _FolioSheetState extends State<FolioSheet>
             ),
             Flexible(
               child: SingleChildScrollView(
+                key: showingWords ? const ValueKey('visible-backup') : null,
                 primary: false,
-                padding: EdgeInsets.fromLTRB(padding, 3, padding, bottom + 14),
+                padding: EdgeInsets.fromLTRB(
+                  padding,
+                  3,
+                  padding,
+                  showingWords && !hideInHeader ? 4 : bottom + 14,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: content(),
+                  children: [
+                    if (hideInHeader) ...[
+                      hideNotice,
+                      const SizedBox(height: 8),
+                    ],
+                    ...content(),
+                  ],
                 ),
               ),
             ),
+            if (showingWords && !hideInHeader)
+              Padding(
+                padding: EdgeInsets.fromLTRB(padding, 8, padding, bottom + 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [hideNotice, action('Hide words', dismiss)],
+                ),
+              ),
           ],
         ),
       ),

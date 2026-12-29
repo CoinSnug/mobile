@@ -1,9 +1,8 @@
 import 'dart:io';
-
+import 'package:coinsnug_btc/motion.dart' show wordmark;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'motion122_test.dart' show MotionFixture;
 
 void main() {
@@ -23,6 +22,9 @@ void main() {
             ..addFont(rootBundle.load('assets/${family}_700Bold.ttf')))
           .load();
     }
+    await (FontLoader(
+      'Manrope',
+    )..addFont(rootBundle.load('assets/Manrope_700Bold.ttf'))).load();
     await (FontLoader(
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
@@ -55,6 +57,64 @@ void main() {
             );
             final head = find.byTooltip('Privacy and support');
             expect(head, findsOneWidget);
+            final mark = find.image(wordmark);
+            final rule = find.byKey(const ValueKey('signature-divider'));
+            final prefix = find.text(empty ? 'Set up your' : 'Wallet');
+            final accent = find.text(empty ? 'wallet' : 'locked');
+            final details = find.text(
+              empty
+                  ? 'Create a new wallet or restore one.'
+                  : 'Your balance and activity are hidden.',
+            );
+            expect(t.getCenter(mark).dy, closeTo(t.getCenter(head).dy, .01));
+            expect(t.getRect(mark).left, closeTo(28 * w / 393, .01));
+            expect(t.getRect(head).bottom, lessThan(t.getRect(rule).top));
+            expect(t.getRect(rule).bottom, lessThan(t.getRect(prefix).top));
+            expect(
+              t.getCenter(prefix).dy,
+              closeTo(t.getCenter(accent).dy, .01),
+            );
+            expect(t.getRect(prefix).right, lessThan(t.getRect(accent).left));
+            expect(t.getRect(accent).right, lessThan(t.getRect(rule).right));
+            expect(t.getRect(accent).bottom, lessThan(t.getRect(details).top));
+            final cards = t.getRect(
+              find.byKey(ValueKey(empty ? 'setup-orbit' : 'silk-wave')),
+            );
+            expect(
+              t.getRect(details).bottom,
+              lessThan(cards.top + cards.height * (empty ? 292 : 310) / 852),
+            );
+            final panel = find.byKey(const ValueKey('setup-folio'));
+            expect(panel, empty ? findsOneWidget : findsNothing);
+            final state = empty ? 'setup' : 'locked';
+            for (final side in ['front', 'back']) {
+              expect(
+                find.image(AssetImage('assets/entry/choice-$state-$side.png')),
+                findsOneWidget,
+              );
+            }
+            if (empty) {
+              for (final row in [first, second]) {
+                expect(
+                  find.descendant(of: panel, matching: row),
+                  findsOneWidget,
+                );
+                expect(t.getRect(row).width, t.getRect(panel).width);
+                expect(t.getRect(row).height, greaterThanOrEqualTo(44));
+              }
+              expect(
+                t.getRect(second).top - t.getRect(first).bottom,
+                closeTo(1, .01),
+              );
+              expect(
+                find.text('Start with a new recovery phrase.'),
+                findsOneWidget,
+              );
+              expect(
+                find.text('Use your existing recovery phrase.'),
+                findsOneWidget,
+              );
+            }
             expect(t.getRect(head).top, greaterThanOrEqualTo(top - .01));
             expect(t.getRect(head).height, greaterThanOrEqualTo(44));
             expect(t.getRect(head).bottom, lessThan(t.getRect(first).top));
@@ -63,8 +123,9 @@ void main() {
             if (w == 393 && scale == 1) {
               if (empty) {
                 expect(t.getSize(first).width, 341);
-                expect(t.getCenter(first).dy, closeTo(591.5, .01));
-                expect(t.getCenter(second).dy, closeTo(695.5, 1));
+                expect(t.getSize(panel), const Size(341, 193));
+                expect(t.getCenter(first).dy, closeTo(595, .01));
+                expect(t.getCenter(second).dy, closeTo(692, .01));
               } else {
                 final touch = find.image(
                   const AssetImage('assets/entry/touch.png'),
@@ -99,5 +160,48 @@ void main() {
         );
       }
     }
+  }
+
+  for (final restore in [false, true]) {
+    final id = restore ? 'restore' : 'create';
+    testWidgets(
+      'Folio routes $id from the illustration and the trailing edge',
+      (t) async {
+        final fixture = MotionFixture();
+        await fixture.start(t, empty: true, systemQuiet: true);
+        await t.pumpAndSettle();
+        final row = find.byKey(ValueKey('button-$id'));
+        final asset = restore ? 'restore' : 'new-wallet';
+        final icon = find.descendant(
+          of: row,
+          matching: find.image(AssetImage('assets/entry/$asset.png')),
+        );
+        expect(t.getSize(icon), const Size.square(56));
+        final region = t.getRect(row);
+        for (final point in [
+          t.getCenter(icon),
+          region.centerRight - const Offset(25, 0),
+        ]) {
+          await t.tapAt(point);
+          await t.pumpAndSettle();
+          expect(
+            find.text(restore ? 'Restore your wallet' : 'Back up your wallet'),
+            findsOneWidget,
+          );
+          expect(
+            find.text(restore ? 'Back up your wallet' : 'Restore your wallet'),
+            findsNothing,
+          );
+          await t.tap(find.byType(BackButton));
+          await t.pumpAndSettle();
+          expect(row.hitTestable(), findsOneWidget);
+        }
+        expect(fixture.calls, isNot(contains('saveBTC')));
+        expect(fixture.service.events, isEmpty);
+        expect(t.takeException(), isNull);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   }
 }
