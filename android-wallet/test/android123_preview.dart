@@ -101,7 +101,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
 
   label('CoinSnug for Android', 58, 51, 38, const Color(0xff101932));
   label(
-    '12.8.41   /   Sample wallet   /   390 dp',
+    '12.8.45   /   Sample wallet   /   390 dp',
     w - 58,
     51,
     21,
@@ -139,7 +139,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
   final picture = recorder.endRecording();
   final image = await picture.toImage((w * 2).round(), (h * 2).round());
   try {
-    await save(output, 'CoinSnug-Android-12.8.41', image);
+    await save(output, 'CoinSnug-Android-12.8.45', image);
   } finally {
     image.dispose();
     picture.dispose();
@@ -166,7 +166,7 @@ void main() {
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
   testWidgets(
-    'Android 12.8.41 offline screen review at 390 dp',
+    'Android 12.8.45 offline screen review at 390 dp',
     (t) async {
       final output = Directory(Platform.environment['COINSNUG_FRAMES']!);
       expect(output.listSync(), isEmpty);

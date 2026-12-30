@@ -286,10 +286,9 @@ extension _TokenFlow on _Home {
     }
   }
 
-  List<Widget> _customReview(NativePlan p) {
+  List<Widget> _trustReview(NativePlan p) {
+    if (!p.trustSet) throw StateError('Expected a trust limit');
     final type = p.token!;
-    final a = type.network;
-    final cost = p.fee + (p.rent ?? BigInt.zero);
     Widget field(String key, String value) => Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
@@ -303,52 +302,27 @@ extension _TokenFlow on _Home {
     );
     return [
       card([
-        Text(
-          p.trustSet ? 'New trust limit' : 'Token amount',
-          style: const TextStyle(color: Snug.muted),
-        ),
+        const Text('New trust limit', style: TextStyle(color: Snug.muted)),
         const SizedBox(height: 6),
         Text(
           type.format(p.amount),
           style: Snug.title.copyWith(color: Snug.navy),
         ),
-        field('Network', '${a.network} · Mainnet'),
+        field('Network', '${type.network.network} · Mainnet'),
         if (type.currency.isNotEmpty) field('Currency', type.currency),
         field(type.identifier, type.address),
-        if (!p.trustSet) field('Recipient address', p.to),
-        if (a == Asset.xrp && !p.trustSet)
-          field('Destination tag', p.tag?.toString() ?? 'None'),
         field('Fee setting', p.level.label),
-        field(a.evm ? 'Maximum network fee' : 'Network fee', a.format(p.fee)),
-        if (cost > p.fee)
-          field(
-            p.trustSet
-                ? 'Estimated XRP reserve increase'
-                : 'Estimated recipient account funding',
-            a.format(p.rent!),
-          ),
-        if (!p.trustSet)
-          field(
-            cost > p.fee ? 'Estimated total' : 'Maximum total',
-            '${type.format(p.amount)} + ${a.format(cost)}',
-          ),
+        field('Network fee', type.network.format(p.fee)),
+        if ((p.rent ?? BigInt.zero) > BigInt.zero)
+          field('Estimated XRP reserve increase', type.network.format(p.rent!)),
       ]),
       note(
-        p.trustSet ? 'Verify the issuer' : 'Verify the token and recipient',
-        p.trustSet
-            ? 'You are authorising this issuer and limit. The network charges an XRP fee. No tokens will be sent.'
-            : 'The symbol is your label. Check the full ${type.identifier.toLowerCase()} and network before approving.${a == Asset.xrp && p.tag == null ? ' Continue only if no destination tag is required.' : ''}${a.evm ? ' Token contracts can charge their own transfer fees.' : ''}',
+        'Verify the issuer',
+        'You are authorising this issuer and limit. The network charges an XRP fee. No tokens will be sent.',
         Icons.shield_outlined,
       ),
-      SilkPaymentButton(
-        label: p.trustSet ? 'Confirm trust limit' : 'Confirm and send',
-        action: submitNative,
-      ),
-      button(
-        p.trustSet ? 'Edit limit' : 'Edit payment',
-        () => go(View.send),
-        plain: true,
-      ),
+      SilkPaymentButton(label: 'Confirm trust limit', action: submitNative),
+      button('Edit limit', () => go(View.send), plain: true),
     ];
   }
 }

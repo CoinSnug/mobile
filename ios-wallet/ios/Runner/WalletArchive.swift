@@ -46,7 +46,10 @@ struct WalletArchive {
               let size = attrs[.size] as? NSNumber, (1...8_000_000).contains(size.intValue)
         else { throw VaultFailure.corrupt }
         let r = try PropertyListDecoder().decode(Record.self, from: Data(contentsOf: url))
-        guard r.version == 1, r.secret.count == 60, r.state.count > 28 else { throw VaultFailure.corrupt }
+        // v1 seals unpadded entropy with a 12-byte nonce and 16-byte tag.
+        // Existing 24-word records still have a 60-byte combined box.
+        guard r.version == 1, WalletEntropy.byteCounts.contains(r.secret.count - 28),
+              r.state.count > 28 else { throw VaultFailure.corrupt }
         return r
     }
 
@@ -137,7 +140,7 @@ struct WalletArchive {
     }
 
     func create(_ secret: Data, valid: () -> Bool) throws -> UUID {
-        guard secret.count == 32, Set(secret).count > 1, valid() else { throw VaultFailure.invalid }
+        guard WalletEntropy.valid(secret), valid() else { throw VaultFailure.invalid }
         guard try status() == nil else { throw VaultFailure.exists }
         let id = UUID()
         var mayHavePublished = false
@@ -163,7 +166,7 @@ struct WalletArchive {
         let (r, _, _) = try load(id)
         let data = try AES.GCM.open(AES.GCM.SealedBox(combined: r.secret),
                                     using: key(id, .approval), authenticating: label(id))
-        guard data.count == 32, Set(data).count > 1 else { throw VaultFailure.corrupt }
+        guard WalletEntropy.valid(data) else { throw VaultFailure.corrupt }
         return data
     }
 

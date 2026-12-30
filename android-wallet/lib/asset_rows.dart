@@ -81,7 +81,8 @@ class AssetRows extends StatelessWidget {
     this.progressLabel,
   });
 
-  final Asset selected;
+  // No check mark or selected accessibility label until the opening reads settle.
+  final Asset? selected;
   final List<Asset> order;
   final Map<Asset, String> balances;
   final bool concealed;

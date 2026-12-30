@@ -109,11 +109,13 @@ class SilkPaymentButton extends StatelessWidget {
     required this.action,
     required this.label,
     this.icon,
+    this.trailing,
     this.success = false,
   });
   final VoidCallback? action;
   final String label;
   final Widget? icon;
+  final Widget? trailing;
   final bool success;
   @override
   Widget build(BuildContext context) {
@@ -187,6 +189,10 @@ class SilkPaymentButton extends StatelessWidget {
                       child: Text(label, textAlign: TextAlign.center),
                     ),
                   ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 9),
+                    trailing!,
+                  ],
                 ],
               ),
             ),

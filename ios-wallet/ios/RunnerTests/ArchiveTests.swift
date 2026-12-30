@@ -444,6 +444,45 @@ final class ArchiveTests: XCTestCase {
         XCTAssertEqual(fresh as? [Int64], [0, 0, 0])
     }
 
+    func testAllRecoveryLengthsSurviveSaveStateAndReopenWithFullSizeKeys() throws {
+        for count in [16, 20, 24, 28, 32] {
+            let bytes = Data(sample.prefix(count))
+            let id = try archive.create(bytes, valid: { true })
+            XCTAssertEqual(keys.data.count, 2)
+            XCTAssertTrue(keys.data.values.allSatisfy { $0.count == 32 })
+            try bind(id)
+            let saved = try Data(contentsOf: current)
+            let plist = try PropertyListSerialization.propertyList(from: saved, options: [], format: nil)
+            let record = try XCTUnwrap(plist as? [String: Any])
+            XCTAssertEqual(record["version"] as? Int, 1)
+            XCTAssertEqual((record["secret"] as? Data)?.count, count + 28)
+            let reopened = WalletArchive(root: root, keys: keys)
+            keys.denyRead = .approval
+            XCTAssertEqual(try reopened.status(), id)
+            XCTAssertThrowsError(try reopened.open(id))
+            XCTAssertThrowsError(try reopened.delete(id, valid: { true }))
+            keys.denyRead = nil
+            XCTAssertEqual(try reopened.open(id), bytes)
+            XCTAssertThrowsError(try reopened.create(sample, valid: { true }))
+            XCTAssertEqual(try Data(contentsOf: current), saved)
+            try reopened.delete(id, valid: { true })
+            XCTAssertTrue(keys.data.isEmpty)
+            XCTAssertNil(try reopened.status())
+        }
+    }
+
+    func testRecoveryRejectsUnsupportedAndUniformInputsBeforeCreatingKeys() throws {
+        for count in 0...64 {
+            if ![16, 20, 24, 28, 32].contains(count) {
+                let bytes = Data((0..<count).map { UInt8($0) })
+                XCTAssertThrowsError(try archive.create(bytes, valid: { true }))
+            }
+            XCTAssertThrowsError(try archive.create(Data(repeating: 7, count: count), valid: { true }))
+            XCTAssertTrue(keys.data.isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+        }
+    }
+
     func testExistingRecordCannotBeOverwrittenOrAccessedByPreviousSession() throws {
         let first = try archive.create(sample, valid: { true })
         let before = try Data(contentsOf: current)

@@ -17,6 +17,22 @@ private fun wrong(action: () -> Any?) { check(runCatching(action).isFailure) }
 private fun again(outbox: MultiOutbox): MultiOutbox =
     MultiOutbox.decode(outbox.encode()).also { check(it == outbox) }
 
+private fun walletEntropy() {
+    val header = "CS-BITCOIN-LIVE1".toByteArray(Charsets.US_ASCII) + ByteArray(32) { it.toByte() }
+    check(header.size == 48)
+    check(!WalletEntropy.valid(null))
+    check(!WalletEntropy.valid(header, header.size + 1))
+    for (size in 0..64) {
+        val supported = size in listOf(16, 20, 24, 28, 32)
+        val input = ByteArray(size) { if (it == size - 1) 1 else 0 }
+        check(WalletEntropy.valid(input) == supported)
+        check(WalletEntropy.valid(header + input, 48) == supported)
+        val repeated = ByteArray(size) { 7 }
+        check(!WalletEntropy.valid(repeated))
+        check(!WalletEntropy.valid(header + repeated, 48))
+    }
+}
+
 private fun storedPayments() {
     fun row(id: String, n: Int) = "[\"$id\",2,{\"$input:$n\":1500},1000,100,500,false,\"$differentOwner\",1800000000000]"
     fun change(box: MultiOutbox, next: String) =
@@ -161,6 +177,7 @@ private fun channelChecks() {
 }
 
 fun main() {
+    walletEntropy()
     storedPayments()
     networkQueues()
     watchedTokens()

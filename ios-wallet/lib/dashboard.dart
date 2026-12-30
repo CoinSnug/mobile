@@ -33,7 +33,8 @@ class BitcoinPanel extends StatelessWidget {
   final bool enableWeek, loadingWeek;
   final PriceWeek? week;
   final String? value, fiatValue;
-  final Asset asset;
+  // Null reserves the usual panel during the initial multi-network lookup.
+  final Asset? asset;
   final String fiatCode;
   final int? sentVisit;
   final String status;
@@ -56,12 +57,29 @@ class BitcoinPanel extends StatelessWidget {
         ? 0.0
         : 3 + (fiatSize - 18) / 2;
     final receiptGap = fiat == null ? 0.0 : 3.0;
-    final amount = BalanceFigure(
-      asset: asset,
-      compact: withChart,
-      value: value,
-      concealed: concealed,
-    );
+    final coin = asset;
+    final title = coin == null ? 'Wallet balance' : '${coin.title} balance';
+    final amount = coin == null
+        ? Align(
+            key: const ValueKey('opening-balance'),
+            alignment: withChart ? Alignment.centerLeft : Alignment.center,
+            child: const SizedBox(
+              width: 142,
+              height: 26,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: Color(0xffedf1fa),
+                  shape: StadiumBorder(),
+                ),
+              ),
+            ),
+          )
+        : BalanceFigure(
+            asset: coin,
+            compact: withChart,
+            value: value,
+            concealed: concealed,
+          );
     final summary = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -70,16 +88,16 @@ class BitcoinPanel extends StatelessWidget {
               ? MainAxisAlignment.start
               : MainAxisAlignment.center,
           children: [
-            if (withChart) ...[
+            if (withChart && coin != null) ...[
               Transform.translate(
                 offset: Offset(0, -tuck / 2),
                 child: SizedBox.square(
                   dimension: 21,
-                  child: CoinMark(asset: asset, selected: false),
+                  child: CoinMark(asset: coin, selected: false),
                 ),
               ),
               const SizedBox(width: 7),
-            ] else
+            ] else if (!withChart)
               const SizedBox(width: 16),
             Flexible(
               child: Transform.translate(
@@ -87,8 +105,8 @@ class BitcoinPanel extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    withChart ? asset.title : '${asset.title} balance',
-                    semanticsLabel: '${asset.title} balance',
+                    withChart && coin != null ? coin.title : title,
+                    semanticsLabel: title,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: withChart ? 16.4 : 15.5,

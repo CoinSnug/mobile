@@ -42,7 +42,11 @@ class _DashboardPhysics extends AlwaysScrollableScrollPhysics {
 /// Uses the same single secure route as Bitcoin. No payment form survives lock.
 extension _NativeFlow on _Home {
   void selectAsset(Asset a) {
-    if (!mounted || owner == null || page != View.home || busy || selected == a)
+    if (!mounted ||
+        owner == null ||
+        page != View.home ||
+        busy ||
+        (selected == a && !_needsInitialAsset))
       return;
     feedback();
     touch();
@@ -69,6 +73,7 @@ extension _NativeFlow on _Home {
       }
     }
     _mutate(() {
+      _needsInitialAsset = false;
       selected = a;
       message = '';
       outcomeId = null;
@@ -346,56 +351,6 @@ extension _NativeFlow on _Home {
     }
   }
 
-  List<Widget> nativeReview(NativePlan p) {
-    final a = p.asset;
-    if (p.token != null) return _customReview(p);
-    Widget field(String label, String value) => Padding(
-      padding: const EdgeInsets.only(top: 15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(color: Snug.muted, fontSize: 14)),
-          const SizedBox(height: 4),
-          Text(value, style: Snug.action),
-        ],
-      ),
-    );
-    return [
-      card([
-        const Text('Recipient gets', style: TextStyle(color: Snug.muted)),
-        const SizedBox(height: 5),
-        Text(a.format(p.amount), style: Snug.title.copyWith(color: Snug.navy)),
-        field('Network', '${a.networkLabel} · Mainnet'),
-        field('Recipient address', p.to),
-        field('Fee setting', p.level.label),
-        if (a == Asset.xrp)
-          field('Destination tag', p.tag?.toString() ?? 'None'),
-        field(
-          a == Asset.usdt ? 'Maximum network fee' : 'Network fee',
-          a.feeAsset.format(p.fee),
-        ),
-        const SizedBox(height: 14),
-        const Divider(height: 1),
-        if (a == Asset.usdt)
-          field(
-            'Maximum total',
-            '${a.format(p.amount)} + ${a.feeAsset.format(p.fee)}',
-          )
-        else
-          field('Total including fee', a.format(p.amount + p.fee)),
-      ]),
-      note(
-        'Check the network and address',
-        a == Asset.xrp && p.tag == null
-            ? 'No destination tag is set. Only continue if the recipient confirms they do not need one.'
-            : 'This sends real ${a.symbol} on ${a.networkLabel}. A confirmed payment cannot be reversed.',
-        Icons.shield_outlined,
-      ),
-      SilkPaymentButton(label: 'Confirm and send', action: submitNative),
-      button('Edit payment', () => go(View.send), plain: true),
-    ];
-  }
-
   Future<void> submitNative() async {
     final session = networks;
     final p = nativePlan;
@@ -426,7 +381,7 @@ extension _NativeFlow on _Home {
           _custom?.id != p.token?.id ||
           _settingLimit != p.trustSet ||
           (p.token != null && !_customPlanMatches(session, p)) ||
-          clock.elapsed >= const Duration(seconds: 45)) {
+          clock.elapsed >= nativeReviewWindow) {
         throw const NativeError(
           'Review expired. Check the fee and review again.',
         );

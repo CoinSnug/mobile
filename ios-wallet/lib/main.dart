@@ -30,6 +30,7 @@ import 'artwork.dart';
 import 'entry_screen.dart';
 import 'inlay.dart' show inlayMark;
 import 'payment_finish.dart';
+import 'silk_review.dart';
 import 'bitcoin_address.dart';
 import 'bitcoin_reader.dart';
 import 'bitcoin_activity.dart';
@@ -62,7 +63,7 @@ part 'bitcoin_return.dart';
 part 'token_flow.dart';
 part 'native_fees.dart';
 
-const String appVersion = '1.0.113';
+const String appVersion = '1.0.117';
 // Set only by run-iphone.sh for pre-publication testing. An ordinary release
 // needs a verified listing. No runtime preference can enable review mode.
 const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
@@ -72,6 +73,9 @@ void main() {
     yield LicenseEntryWithLineBreaks([
       'DM Sans and SnugFigures',
     ], await rootBundle.loadString('assets/OFL.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'DM Mono',
+    ], await rootBundle.loadString('assets/DMMono-OFL.txt'));
     yield LicenseEntryWithLineBreaks([
       'Manrope',
     ], await rootBundle.loadString('assets/Manrope-OFL.txt'));
@@ -421,6 +425,9 @@ class _Home extends State<Home>
       _custom = null;
       _settingLimit = false;
     }
+    // An explicit transfer (including a custom token or a BTC retry) owns
+    // its network even if the initial balance requests are still in flight.
+    if (next == View.send || next == View.receive) _needsInitialAsset = false;
     page = next;
     _updateFiatVisibility();
     if (_threadEntry && !reduced) {
@@ -499,6 +506,8 @@ class _Home extends State<Home>
   bool get retryingOriginal => retryId != null;
   String message = '', prefix = '';
   List<int> words = <int>[];
+  int _restoreCount = 24;
+  bool _choosingCount = false;
   final positions = <int>[];
   final answers = <int>[];
   _SkipReview? _skipReview;
@@ -576,6 +585,50 @@ class _Home extends State<Home>
 
   void _mutate(VoidCallback action) => setState(action);
   Asset selected = Asset.btc;
+  bool _needsInitialAsset = false;
+
+  // A private dashboard uses the public default order until first reveal.
+  // Offline access must still work without any network replies.
+  bool get _choosingAsset =>
+      _needsInitialAsset &&
+      !hidden &&
+      (onlineAllowed || updateState == 'checking' || updateState.isEmpty);
+
+  // The rows and the initial choice must see exactly the same pending-send
+  // limits and full precision amounts, even if the displayed values round.
+  int? get _shownBitcoin => _initiallyEmpty ? 0 : displayedBalance;
+  Map<Asset, BigInt?> _dashboardUnits(int? bitcoin) => {
+    Asset.btc: bitcoin == null ? null : BigInt.from(bitcoin),
+    for (final a in Asset.values.skip(1)) a: networks?.balance(a),
+  };
+
+  // Called in the state change that supplies the last input. Never infer
+  // completion from an empty request queue: pending payments can delay a
+  // network's first balance lookup. A failed read is a completed attempt.
+  void _resolveInitialAsset() {
+    if (!_choosingAsset || page != View.home || !onlineAllowed) return;
+    final session = networks;
+    if (session == null ||
+        !session.connected ||
+        (checked == null && readFailures == 0))
+      return;
+    final units = _dashboardUnits(_shownBitcoin);
+    if (session.addresses.keys.any(
+      (a) => units[a] == null && !session.unavailable(a),
+    ))
+      return;
+    if (_fiat?.awaitingRates == true &&
+        units.values.where((u) => u != null && u > BigInt.zero).length > 1) {
+      return;
+    }
+    selected = dashboardAssetOrder(
+      units,
+      _fiat?.rates,
+      FiatCurrency.fromOptions(options),
+    ).first;
+    _needsInitialAsset = false;
+  }
+
   NativeSession? networks;
   NativePlan? nativePlan;
   WatchedToken? _custom;
@@ -752,15 +805,19 @@ class _Home extends State<Home>
   void _updateFiatVisibility() {
     _updateTokenPrices();
     final open = widget.prices;
-    if (open == null) return;
+    if (open == null) {
+      _resolveInitialAsset();
+      return;
+    }
     if (!_showPrices) {
       _fiat?.show(false);
       return;
     }
     _fiat ??= FiatFeed(open, () {
-      if (mounted && _showPrices) setState(() {});
+      if (mounted && _showPrices) setState(_resolveInitialAsset);
     });
     _fiat!.show(true);
+    _resolveInitialAsset();
   }
 
   // Recalculate from exactly the satoshis displayed above, including pending
@@ -1450,6 +1507,8 @@ class _Home extends State<Home>
   DateTime? checked;
   Plan? plan;
   Stopwatch? reviewClock;
+  final _silkReviewKey = GlobalKey<SilkReviewState>();
+  bool get _showSilkReview => page == View.review && !busy && !_settingLimit;
   Timer? idle, refreshTimer, expiryTimer, sessionTimer;
   bool expired = false;
   bool get snapshotStale => history == null || expired;
@@ -1606,6 +1665,7 @@ class _Home extends State<Home>
   // Share one mark across the initial connection gate and Bitcoin read.
   // Automatic polls and retries after a failure stay quiet.
   bool get _connectingWallet =>
+      _choosingAsset ||
       updateState == 'checking' ||
       (onlineAllowed && refreshing && checked == null && readFailures == 0);
 
@@ -1813,6 +1873,8 @@ class _Home extends State<Home>
   }
 
   void forget() {
+    _restoreCount = 24;
+    _choosingCount = false;
     _skipReview = null;
     clearAnswers();
     positions.clear();
@@ -1850,6 +1912,7 @@ class _Home extends State<Home>
     networks?.close();
     networks = null;
     selected = Asset.btc;
+    _needsInitialAsset = false;
     _custom = null;
     _settingLimit = false;
     nativePlan = null;
@@ -2060,6 +2123,11 @@ class _Home extends State<Home>
       guard(id);
       token = challenge();
       auth = token;
+      // All subsequent approvals must match the authenticated wallet. A save
+      // must return the original size, even if another size is also valid.
+      final requiredCount = input == null
+          ? folio?.wordCount
+          : recoveryWordCountForBytes(input.length);
       final job = vault.invokeMethod<Object?>(
         method,
         input == null ? token : [token, input],
@@ -2069,12 +2137,14 @@ class _Home extends State<Home>
           .then((r) {
             if (r is List && r.length == 3 && r[2] is Uint8List) {
               final bytes = r[2] as Uint8List;
+              final count = recoveryWordCountForBytes(bytes.length);
               try {
                 if (valid(id) &&
                     auth == token &&
                     r[0] == method &&
                     r[1] == token &&
-                    bytes.length == 32)
+                    count != null &&
+                    (requiredCount == null || count == requiredCount))
                   return Uint8List.fromList(bytes);
               } finally {
                 try {
@@ -2112,7 +2182,13 @@ class _Home extends State<Home>
         save && (page == View.verify || page == View.skipVerification);
     if (skip != null && (!save || page != View.skipVerification)) return;
     if (save) {
-      if (!creating && page != View.restore) return;
+      if (!creating &&
+          (page != View.restore ||
+              _choosingCount ||
+              words.length != _restoreCount ||
+              prefix.isNotEmpty)) {
+        return;
+      }
       if (creating && !_generatedBackup) return;
       if (!backupValid(words)) return;
       if (page == View.skipVerification) {
@@ -2182,6 +2258,7 @@ class _Home extends State<Home>
         }
         guard(id);
       }
+      final wordCount = recoveryWordCountForBytes(bytes.length)!;
       final result = await rebuildFromEntropy(bytes);
       guard(id);
       if (save && result != expected) throw StateError('Mismatch');
@@ -2215,28 +2292,24 @@ class _Home extends State<Home>
         guard(id);
       }
       if (nativeFactory != null && accounts != null) {
-        final session = NativeSession(
-          result,
-          accounts,
-          local,
-          nativeFactory,
-          () {
-            if (!mounted || owner != result) return;
-            setState(() {
-              final key = _nativeUncertain;
-              if (key == null ||
-                  page != View.home ||
-                  selected == Asset.btc ||
-                  message != _uncertain)
-                return;
-              final status = networks?.statusFor(selected, key);
-              if (status != null && status != NativeStatus.unknown) {
-                message = '';
-                _nativeUncertain = null;
-              }
-            });
-          },
-        );
+        late final NativeSession session;
+        session = NativeSession(result, accounts, local, nativeFactory, () {
+          if (!mounted || networks != session || owner != result) return;
+          setState(() {
+            _resolveInitialAsset();
+            final key = _nativeUncertain;
+            if (key == null ||
+                page != View.home ||
+                selected == Asset.btc ||
+                message != _uncertain)
+              return;
+            final status = networks?.statusFor(selected, key);
+            if (status != null && status != NativeStatus.unknown) {
+              message = '';
+              _nativeUncertain = null;
+            }
+          });
+        });
         networks = session;
         session.watch.addListener(() {
           if (mounted && networks == session) _updateTokenPrices();
@@ -2275,6 +2348,7 @@ class _Home extends State<Home>
       // Only a newly generated wallet starts empty, with or without the
       // optional word check. Local records always take priority.
       _initiallyEmpty = creating && last.isEmpty && lastBalance == null;
+      _needsInitialAsset = !offline && !_initiallyEmpty && networks != null;
       stored = true;
       owner = result;
       updateState = offline ? 'offline' : '';
@@ -2282,7 +2356,7 @@ class _Home extends State<Home>
         if (mounted && (page == View.settings || page == View.backupMatched)) {
           setState(() {});
         }
-      });
+      }, wordCount: wordCount);
       unawaited(precacheImage(folioArt, context));
       feedback(SnugCue.success);
       expected = null;
@@ -2615,7 +2689,13 @@ class _Home extends State<Home>
   }
 
   void back() {
+    if (page == View.restore && !busy && _choosingCount) {
+      setState(() => _choosingCount = false);
+      return;
+    }
     if (departure != null) return;
+    if (_showSilkReview && _silkReviewKey.currentState?.dismissPanel() == true)
+      return;
     if (!busy && page == View.skipVerification && _skipReview != null) {
       go(_skipReview!.from);
       return;
@@ -2835,8 +2915,9 @@ class _Home extends State<Home>
           refreshing = manualRefresh = false;
           link = null;
           if (!review) resolveMaximum();
+          scheduleRefresh(failed: history == null);
+          _resolveInitialAsset();
         });
-        scheduleRefresh(failed: history == null);
         // Send may have opened while the dashboard lookup was in flight.
         if (!review) startPricingIfReady();
       }
@@ -2873,7 +2954,8 @@ class _Home extends State<Home>
     try {
       void fresh() {
         guard(id);
-        if (reviewClock!.elapsed.inSeconds >= 90) throw _PaymentStop.expired;
+        if (reviewClock!.elapsed >= bitcoinReviewWindow)
+          throw _PaymentStop.expired;
       }
 
       fresh();
@@ -3443,11 +3525,135 @@ class _Home extends State<Home>
       children: children,
     ),
   );
+  // Keep the chooser inside the private page. No overlay route should
+  // retain the keyboard, a word suggestion, or the last word after lock.
+  Widget _restoreHeading() {
+    const heading = HaloHeading('Restore wallet', 2, 2);
+    final visit = _viewVisit;
+    final selector = TextButton.icon(
+      key: const Key('restore-word-count'),
+      onPressed: () {
+        if (!mounted || busy || page != View.restore || visit != _viewVisit)
+          return;
+        feedback();
+        setState(() => _choosingCount = !_choosingCount);
+      },
+      iconAlignment: IconAlignment.end,
+      icon: Icon(
+        _choosingCount ? Icons.expand_less : Icons.expand_more,
+        size: 19,
+      ),
+      label: Text('$_restoreCount words'),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        foregroundColor: Snug.blue,
+        backgroundColor: const Color(0xffe9efff),
+        textStyle: Snug.action.copyWith(fontSize: 14),
+        shape: const StadiumBorder(),
+      ),
+    );
+    final directions = Text(
+      _choosingCount ? 'Backup length' : 'Enter each word in order.',
+      style: SetupType.guidance,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        heading,
+        if (MediaQuery.textScalerOf(context).scale(14) > 19) ...[
+          directions,
+          const SizedBox(height: 6),
+          selector,
+        ] else
+          Row(
+            children: [
+              Expanded(child: directions),
+              const SizedBox(width: 6),
+              selector,
+            ],
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _lengthChoices() {
+    final visit = _viewVisit;
+    return [
+      const SizedBox(height: 16),
+      const Text('How many words are in your backup?', style: Snug.action),
+      const SizedBox(height: 6),
+      Text(
+        words.isEmpty && prefix.isEmpty
+            ? 'Choose the full length of your English BIP39 phrase.'
+            : 'Changing the length clears the words entered so far.',
+        style: SetupType.guidance,
+      ),
+      const SizedBox(height: 16),
+      for (final n in recoveryWordCounts) ...[
+        Semantics(
+          selected: n == _restoreCount,
+          child: OutlinedButton(
+            key: Key('restore-count-$n'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              minimumSize: const Size(48, 54),
+              backgroundColor: n == _restoreCount
+                  ? const Color(0xffedf2ff)
+                  : Colors.white,
+              foregroundColor: n == _restoreCount ? Snug.blue : Snug.ink,
+              textStyle: Snug.action,
+              side: BorderSide(
+                color: n == _restoreCount ? Snug.blue : Snug.rule,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            onPressed: () {
+              if (!mounted ||
+                  busy ||
+                  page != View.restore ||
+                  visit != _viewVisit ||
+                  !_choosingCount)
+                return;
+              feedback();
+              setState(() {
+                if (_restoreCount != n) {
+                  // Never reinterpret a shorter prefix of a longer phrase.
+                  forget();
+                  _restoreCount = n;
+                  message = '';
+                }
+                _choosingCount = false;
+              });
+            },
+            child: Row(
+              children: [
+                Expanded(child: Text('$n words')),
+                if (n == _restoreCount)
+                  const Icon(Icons.check_circle_rounded, size: 21),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    ];
+  }
+
   List<Widget> editor() {
     final checking = page == View.verify;
     final comparing = page == View.checkBackup;
     final entered = checking ? answers : words;
-    final count = checking ? 3 : 24;
+    final count = checking
+        ? 3
+        : comparing
+        ? folio!.wordCount
+        : _restoreCount;
+    if (page == View.restore && _choosingCount) {
+      return [_restoreHeading(), ..._lengthChoices()];
+    }
     final matches = prefix.isEmpty
         ? <String>[]
         : backupEnglish.where((w) => w.startsWith(prefix)).toList();
@@ -3583,15 +3789,14 @@ class _Home extends State<Home>
       else if (checking)
         const HaloHeading('Confirm your backup', 3, 3)
       else
-        const HaloHeading('Restore wallet', 2, 2),
-      Text(
-        comparing
-            ? 'One backup covers all your networks. Enter your 24 words in order. This check stays on your phone and won’t change your wallet.'
-            : checking
-            ? 'Check the backup for all your networks. Find these three words on paper, starting with the highlighted number.'
-            : 'Enter your 24 words in order to restore this wallet on all supported networks.',
-        style: helper,
-      ),
+        _restoreHeading(),
+      if (checking || comparing)
+        Text(
+          comparing
+              ? 'One backup covers all your networks. Enter your $count words in order. This check stays on your phone and won’t change your wallet.'
+              : 'Check the backup for all your networks. Find these three words on paper, starting with the highlighted number.',
+          style: helper,
+        ),
       const SizedBox(height: 6),
       Row(
         children: [
@@ -3840,7 +4045,7 @@ class _Home extends State<Home>
     ),
     (
       'Device data',
-      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your 24 words offline. They restore access to every network in this wallet. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change, first attempt time and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
+      'Your iPhone checks Face ID, Touch ID or your passcode. CoinSnug never sees your passcode or biometric data. Removing your iPhone passcode makes the saved wallet inaccessible. Keep your recovery words offline. They restore access to every network in this wallet. Your encrypted wallet stays until you delete it or remove the app. Your last balance, block number, update time and payment history are encrypted on this phone and cleared when you delete the wallet. To prevent reuse of funds, the phone keeps an encrypted record of each new pending payment, including the recipient address, transaction and input IDs, amounts, fees, change, first attempt time and submission status. CoinSnug clears an unsent preparation when interrupted. It removes a pending record when the payment confirms or a confirmed transaction rules it out. Screen contents are cleared when the app locks.',
     ),
     (
       'Camera and display settings',
@@ -3936,7 +4141,7 @@ class _Home extends State<Home>
     Text(
       needsPasscode
           ? 'Add a passcode in Settings, then try again. Your passcode protects access to this wallet.'
-          : 'Check your iPhone passcode and try again. Keep your app data. If you removed your passcode, use your 24 words on a separate trusted device to restore all your accounts.',
+          : 'Check your iPhone passcode and try again. Keep your app data. If you removed your passcode, use your recovery words on a separate trusted device to restore all your accounts.',
     ),
     button('Try again', status),
   ];
@@ -4202,6 +4407,7 @@ class _Home extends State<Home>
 
   List<Widget> removePage() => [
     WalletRemovalReview(
+      wordCount: folio?.wordCount,
       reduced: reduced,
       warning: removalWarning,
       otherAssets: otherRemovalWarning(),
@@ -4214,6 +4420,7 @@ class _Home extends State<Home>
 
   List<Widget> confirmRemoval() => [
     WalletRemovalConfirmation(
+      wordCount: folio?.wordCount,
       reduced: reduced,
       warning: removalWarning,
       typed: typed,
@@ -4267,18 +4474,17 @@ class _Home extends State<Home>
   List<Widget> dashboard({bool leadIn = false}) {
     final visit = _viewVisit;
     final asset = selected;
+    final choosing = _choosingAsset;
     bool active() => !leadIn && _currentTab(View.home, visit);
     void shortcutTo(View next) {
-      if (active() && selected == asset) go(next, fromShortcut: true);
+      if (active() && !_choosingAsset && selected == asset) {
+        go(next, fromShortcut: true);
+      }
     }
 
     final bitcoin = asset == Asset.btc;
-    final shown = _initiallyEmpty ? 0 : displayedBalance;
-    // Rank the same amounts shown in the rows, including pending-send limits.
-    final units = <Asset, BigInt?>{
-      Asset.btc: shown == null ? null : BigInt.from(shown),
-      for (final a in Asset.values.skip(1)) a: networks?.balance(a),
-    };
+    final shown = _shownBitcoin;
+    final units = _dashboardUnits(shown);
     final native = units[asset];
     final currency = FiatCurrency.fromOptions(options);
     final block = MaterialLocalizations.of(context).formatDecimal(payments.tip);
@@ -4327,7 +4533,8 @@ class _Home extends State<Home>
             _sendShortcut,
             SnugGlyph.send,
             'Send',
-            onlineAllowed &&
+            !choosing &&
+                    onlineAllowed &&
                     receiveAddress != null &&
                     (bitcoin || networks?.ready == true)
                 ? () => shortcutTo(View.send)
@@ -4339,13 +4546,15 @@ class _Home extends State<Home>
             _receiveShortcut,
             SnugGlyph.receive,
             'Receive',
-            receiveAddress == null ? null : () => shortcutTo(View.receive),
+            choosing || receiveAddress == null
+                ? null
+                : () => shortcutTo(View.receive),
           );
     return [
       KeyedSubtree(
         key: leadIn ? null : _dashboardPanel,
         child: WeekView(
-          open: weekSource,
+          open: choosing ? null : weekSource,
           asset: asset,
           currency: currency,
           refresh: _weekRefresh,
@@ -4354,17 +4563,21 @@ class _Home extends State<Home>
           builder: (week, loading) => BitcoinPanel(
             enableWeek: widget.weeks != null,
             week: week,
-            loadingWeek: loading,
+            loadingWeek: loading || (choosing && widget.weeks != null),
             key: leadIn ? null : const ValueKey('balance panel'),
             showWave: !leadIn,
-            asset: asset,
+            asset: choosing ? null : asset,
             sentVisit: leadIn || justSubmitted == null ? null : outcomeVisit,
-            value: bitcoin
+            value: choosing
+                ? null
+                : bitcoin
                 ? (shown == null ? null : displayAmount(shown, useSats))
                 : (native == null
                       ? '— ${asset.symbol}'
                       : asset.format(native, places: 8)),
-            fiatValue: bitcoin
+            fiatValue: choosing
+                ? null
+                : bitcoin
                 ? _fiatValue(shown, currency)
                 : hidden || !onlineAllowed
                 ? null
@@ -4373,8 +4586,14 @@ class _Home extends State<Home>
                 : _fiat?.rates?.nativeValue(asset, native, currency) ?? '—',
             fiatCode: currency.code,
             concealed: hidden,
-            status: bitcoin ? status : nativeStatusLabel(),
-            pending: bitcoin
+            status: choosing
+                ? 'Checking balances…'
+                : bitcoin
+                ? status
+                : nativeStatusLabel(),
+            pending: choosing
+                ? false
+                : bitcoin
                 ? cached || count > 0
                 : networks?.held(asset) == true ||
                       networks?.loading(asset) == true,
@@ -4446,8 +4665,8 @@ class _Home extends State<Home>
                   : connecting
                   ? 'Connecting wallet'
                   : null,
-              selected: selected,
-              order: hidden
+              selected: choosing ? null : asset,
+              order: hidden || choosing
                   ? defaultDashboardOrder
                   : dashboardAssetOrder(units, _fiat?.rates, currency),
               balances: {
@@ -4481,7 +4700,7 @@ class _Home extends State<Home>
                   if (active()) touch();
                 },
               ),
-            if (bitcoin && !hidden && payments.incomplete)
+            if (!choosing && bitcoin && !hidden && payments.incomplete)
               const Text('History incomplete. Spending paused.'),
           ],
         ),
@@ -4499,11 +4718,15 @@ class _Home extends State<Home>
         final columns = pairs ? 2 : 1;
         return Column(
           children: [
-            for (int first = 0; first < 24; first += columns) ...[
+            for (int first = 0; first < words.length; first += columns) ...[
               if (first != 0) const Divider(height: 1),
               Row(
                 children: [
-                  for (int i = first; i < first + columns; i++) ...[
+                  for (
+                    int i = first;
+                    i < first + columns && i < words.length;
+                    i++
+                  ) ...[
                     if (i != first) const SizedBox(width: 16),
                     Expanded(
                       child: Padding(
@@ -4537,6 +4760,7 @@ class _Home extends State<Home>
     if (page != View.checkBackup ||
         address == null ||
         busy ||
+        words.length != folio?.wordCount ||
         !backupValid(words))
       return;
     // Consume the entry pad immediately. No separate caller copy survives
@@ -4571,8 +4795,8 @@ class _Home extends State<Home>
       border: Border.all(color: const Color(0xfff7dfab)),
       borderRadius: BorderRadius.circular(16),
     ),
-    child: const DefaultTextStyle(
-      style: TextStyle(
+    child: DefaultTextStyle(
+      style: const TextStyle(
         fontFamily: 'DMSans',
         fontSize: 14,
         height: 1.48,
@@ -4591,7 +4815,7 @@ class _Home extends State<Home>
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Lost your 24 words?',
+                  'Lost your ${folio!.wordCount} words?',
                   style: TextStyle(
                     fontSize: 16,
                     height: 1.3,
@@ -4603,7 +4827,7 @@ class _Home extends State<Home>
           ),
           SizedBox(height: 10),
           Text(
-            '$walletRecovery Keep this wallet installed. If your paper copy was destroyed and stayed private, open Review backup, tap View recovery words and authenticate to write a new copy.',
+            '${walletRecovery(folio!.wordCount)} Keep this wallet installed. If your paper copy was destroyed and stayed private, open Review backup, tap View recovery words and authenticate to write a new copy.',
           ),
           SizedBox(height: 8),
           Text(
@@ -4648,7 +4872,7 @@ class _Home extends State<Home>
         const SizedBox(height: 10),
         Text(
           matched
-              ? '$walletRecovery Keep your written backup safe and private.'
+              ? '${walletRecovery(folio!.wordCount)} Keep your written backup safe and private.'
               : mismatch
               ? 'These words belong to a different wallet. Check your written backup and the order of the words. Your wallet is unchanged.'
               : 'The check could not finish. Your wallet is unchanged. Please try again.',
@@ -4759,7 +4983,10 @@ class _Home extends State<Home>
                   sheets.isNotEmpty &&
                   sheets.last == pane,
               version: appVersion,
-              guide: const _RecoveryGuide(key: ValueKey('recovery-guide')),
+              guide: _RecoveryGuide(
+                folio!.wordCount,
+                key: const ValueKey('recovery-guide'),
+              ),
               lost: lostBackupNote(),
             ),
         ],
@@ -4867,6 +5094,50 @@ class _Home extends State<Home>
         ],
       ),
     ),
+  ];
+
+  Widget _paymentReview() {
+    final btc = selected == Asset.btc ? plan! : null;
+    final notice = message.isEmpty ? null : WalletNotice(message);
+    return SilkReview(
+      key: _silkReviewKey,
+      clock: reviewClock!,
+      notice: notice,
+      details: btc == null
+          ? ReviewDetails.native(nativePlan!)
+          : ReviewDetails.bitcoin(
+              recipient: btc.recipient,
+              satoshis: btc.amount,
+              feeSats: btc.fee,
+            ),
+      confirm: btc == null ? submitNative : send,
+      edit: () => go(View.send),
+      retry: btc != null && retryingOriginal,
+      warnings: btc == null ? const [] : _bitcoinWarnings(btc),
+    );
+  }
+
+  List<Widget> _bitcoinWarnings(Plan p) => [
+    if (maximumWarning(p) case final warning?)
+      Padding(padding: const EdgeInsets.only(top: 12), child: warning),
+    if (retryingOriginal) Text('Same transaction ID · ${p.txid}'),
+    if (!retryingOriginal &&
+        outbox.items.values.any(
+          (r) => r.recipient == p.recipient && r.total - r.fee == p.amount,
+        ))
+      note(
+        'Possible duplicate payment',
+        'An unresolved payment has this same address and amount. Approving sends a separate payment. Check Activity first.',
+        Icons.warning_amber_rounded,
+        warning: true,
+      ),
+    if (p.coins.any((c) => outbox.items.containsKey(c.txid)))
+      const Padding(
+        padding: EdgeInsets.only(top: 12),
+        child: Text(
+          'This payment uses change from a pending send. It depends on that payment confirming.',
+        ),
+      ),
   ];
 
   List<Widget> content(BoxConstraints viewport) {
@@ -5122,108 +5393,9 @@ class _Home extends State<Home>
           ),
         ];
       case View.review:
-        if (selected != Asset.btc) return nativeReview(nativePlan!);
-        final p = plan!;
-        return [
-          card([
-            const Row(
-              children: [
-                SnugIcon(SnugGlyph.send, size: 18, color: Snug.blue),
-                SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'Recipient gets',
-                    style: TextStyle(color: Snug.muted),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              bitcoinText(p.amount),
-              style: const TextStyle(
-                color: Snug.navy,
-                letterSpacing: -.5,
-                fontSize: 29,
-                fontWeight: FontWeight.bold,
-                fontFamily: 'SnugFigures',
-                fontFamilyFallback: ['DMSans'],
-                fontFeatures: [ui.FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 21),
-            const Text(
-              'Bitcoin address',
-              style: TextStyle(color: Color(0xff465572)),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              p.recipient,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-                height: 1.5,
-                fontFamily: 'SnugFigures',
-                fontFamilyFallback: ['DMSans'],
-                fontFeatures: [ui.FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 10),
-            const ReceiptLine(),
-            costLine('Network fee', p.fee),
-            costLine('Total to pay', p.amount + p.fee, strong: true),
-          ]),
-          const SizedBox(height: 16),
-          const Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.info_outline_rounded,
-                size: 20,
-                color: Color(0xff465572),
-              ),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Check every character. Confirming sends Bitcoin. You cannot undo this payment. Review expires in 90 seconds.',
-                  style: TextStyle(height: 1.45, color: Color(0xff3e4e69)),
-                ),
-              ),
-            ],
-          ),
-          if (maximumWarning(p) case final warning?)
-            Padding(padding: const EdgeInsets.only(top: 12), child: warning),
-          if (retryingOriginal) Text('Same transaction ID · ${p.txid}'),
-          if (!retryingOriginal &&
-              outbox.items.values.any(
-                (r) =>
-                    r.recipient == p.recipient && r.total - r.fee == p.amount,
-              ))
-            note(
-              'Possible duplicate payment',
-              'An unresolved payment has this same address and amount. Approving sends a separate payment. Check Activity first.',
-              Icons.warning_amber_rounded,
-              warning: true,
-            ),
-          if (p.coins.any((c) => outbox.items.containsKey(c.txid)))
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'This payment uses change from a pending send. It depends on that payment confirming.',
-              ),
-            ),
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 18, 2, 0),
-            child: SilkPaymentButton(
-              label: retryingOriginal
-                  ? 'Submit same transaction'
-                  : 'Confirm and send',
-              action: send,
-            ),
-          ),
-          button('Edit payment', () => go(View.send), plain: true),
-        ];
+        // Payment reviews have their own scroll view and address panel.
+        // A trust limit is an issuer operation, never a transfer.
+        return _trustReview(nativePlan!);
       case View.buy:
         if (!sandboxBuyEnabled || owner == null) return const [];
         final visit = epoch;
@@ -5242,6 +5414,9 @@ class _Home extends State<Home>
             addressFor: (asset) =>
                 valid(visit) && buyer == owner ? _buyAddress(asset) : null,
             key: buyKey,
+            // The scroll view below provides the outer insets.
+            availableHeight: (viewport.maxHeight - 18).clamp(0.0, 1000.0),
+            onSheetTouch: touch,
             initialCurrency: FiatCurrency.fromOptions(options),
             online: onlineAllowed,
             checkoutFactory: kDebugMode ? widget.checkoutFactory : null,
@@ -5587,6 +5762,7 @@ class _Home extends State<Home>
         };
 
   bool get _whiteSurface =>
+      _showSilkReview ||
       _walletStage != null ||
       _paymentWait ||
       page == View.buy ||
@@ -5757,15 +5933,18 @@ class _Home extends State<Home>
                           _ => HaloStage.saving,
                         },
                       )
+                    : _showSilkReview
+                    ? _paymentReview()
                     : page == View.activity && (!busy || _cancelling) && !hidden
                     ? _activity()
                     : LayoutBuilder(
                         builder: (context, space) {
                           final landingPage = page == View.lock;
-                          final topPadding =
-                              landingPage ||
-                                  page == View.settings ||
-                                  _walletStage != null
+                          final topPadding = page == View.buy
+                              ? 6.0
+                              : landingPage ||
+                                    page == View.settings ||
+                                    _walletStage != null
                               ? 0.0
                               : page == View.home
                               ? 13.0
@@ -5776,7 +5955,9 @@ class _Home extends State<Home>
                               ? 16.0
                               : 20.0;
                           final bottomPadding =
-                              page == View.lock || page == View.remove
+                              page == View.buy ||
+                                  page == View.lock ||
+                                  page == View.remove
                               ? 12.0
                               : page == View.send || page == View.receive
                               ? 19.0
@@ -5815,13 +5996,19 @@ class _Home extends State<Home>
                             ),
                           );
                           if (page != View.home) {
-                            return SingleChildScrollView(
+                            final scroll = SingleChildScrollView(
                               key: scrollKey,
                               keyboardDismissBehavior:
                                   ScrollViewKeyboardDismissBehavior.onDrag,
                               padding: insets,
                               child: content,
                             );
+                            return page == View.buy
+                                ? DecoratedBox(
+                                    decoration: BuySandbox.background,
+                                    child: scroll,
+                                  )
+                                : scroll;
                           }
                           // Keep the iOS spring intact when the header changes
                           // mid-drag. SingleChildScrollView clamps overscroll
@@ -5867,20 +6054,20 @@ class _Home extends State<Home>
   );
 }
 
-/// Static instructions only. No wallet data or recovery words are needed.
+/// Only the word count is needed here, never the recovery words.
 class _RecoveryGuide extends StatelessWidget {
-  const _RecoveryGuide({super.key});
-
-  static const steps = [
-    'On a trusted device, install a BIP39 wallet from its official source. Check that it supports the networks and paths in Wallet format.',
-    'Choose Restore or Import. Enter your 24 words in order and leave the optional BIP39 passphrase blank.',
-    'Select each network and match its path in Wallet format. For Bitcoin, choose Native SegWit (BIP84). Compare each receiving address.',
-    'Add custom tokens on the correct network. Verify the contract for Ethereum or BNB Smart Chain, the mint for Solana, or the issuer and currency code for XRP Ledger.',
-    'Let the wallet sync, then check your balance and past payments on each network.',
-  ];
+  const _RecoveryGuide(this.wordCount, {super.key});
+  final int wordCount;
 
   @override
   Widget build(BuildContext context) {
+    final steps = [
+      'On a trusted device, install a BIP39 wallet from its official source. Check that it supports the networks and paths in Wallet format.',
+      'Choose Restore or Import. Enter your $wordCount words in order and leave the optional BIP39 passphrase blank.',
+      'Select each network and match its path in Wallet format. For Bitcoin, choose Native SegWit (BIP84). Compare each receiving address.',
+      'Add custom tokens on the correct network. Verify the contract for Ethereum or BNB Smart Chain, the mint for Solana, or the issuer and currency code for XRP Ledger.',
+      'Let the wallet sync, then check your balance and past payments on each network.',
+    ];
     final scaler = MediaQuery.textScalerOf(context);
     final large = scaler.scale(14) > 21;
     final badgeSize = scaler.scale(12) * 1.5 + 3;
@@ -5909,8 +6096,8 @@ class _RecoveryGuide extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
-              '$walletRecovery You can regain access to your coins and tokens, including USDT, without CoinSnug or your original phone.',
+            Text(
+              '${walletRecovery(wordCount)} You can regain access to your coins and tokens, including USDT, without CoinSnug or your original phone.',
             ),
             for (var i = 0; i < steps.length; i++) ...[
               const SizedBox(height: 12),

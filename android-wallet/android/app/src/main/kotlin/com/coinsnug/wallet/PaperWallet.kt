@@ -9,8 +9,8 @@ import java.security.KeyStore
 import java.security.MessageDigest
 
 // Keep the original Bitcoin vault for all derived accounts. The fixed
-// 48-byte header is followed by the
-// Android RSA-OAEP ciphertext. The entire header is repeated inside OAEP.
+// 48-byte header is followed by the 256-byte Android RSA-OAEP ciphertext.
+// Inside OAEP the same header precedes the exact, unpadded BIP39 entropy.
 internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
     const val DELETE = "deleteBTC"
     const val STATUS = "statusBTC"
@@ -57,13 +57,11 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
             OPEN, REVEAL, SIGN, DELETE, in payments -> stored ?: return "missing"
             CREATE -> {
                 if (stored != null) return "exists"
+                val input = entropy ?: throw Damage()
+                checkData(WalletEntropy.valid(input))
                 val header = domain + pin
-                val clear = ByteArray(80)
+                val clear = header + input
                 try {
-                    checkData(entropy != null && entropy.size == 32)
-                    entropy!!.copyInto(clear, 48)
-                    header.copyInto(clear)
-                    checkData((49..79).any { clear[it] != clear[48] })
                     header + wrap(clear)
                 } finally { clear.fill(0) }
             }
@@ -78,8 +76,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
                  clear: ByteArray, valid: () -> Boolean, bound: () -> Unit,
                  deliver: (ByteArray) -> Unit): String {
         val frame = envelope.frame
-        checkData(clear.size == 80 && clear.copyOf(48).contentEquals(domain + pin))
-        checkData((49..79).any { clear[it] != clear[48] })
+        checkData(WalletEntropy.valid(clear, 48) && clear.copyOf(48).contentEquals(domain + pin))
         checkData(frame.size == size && frame.copyOf(48).contentEquals(domain + pin) &&
             MessageDigest.isEqual(frame.copyOfRange(48, size), envelope.encrypted))
         proceed(valid)
@@ -116,7 +113,7 @@ internal object PaperWallet : SampleStorage("bitcoin1165.v1", 304) {
             }
             return "deleted"
         }
-        deliver(clear.copyOfRange(48, 80))
+        deliver(clear.copyOfRange(48, clear.size))
         return READY
     }
 

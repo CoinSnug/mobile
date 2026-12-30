@@ -222,7 +222,9 @@ internal object DeviceDecrypt {
     fun beginVault(context: Context, action: String, challenge: String?, entropy: ByteArray?, valid: () -> Boolean,
                    onPrepared: (VaultAttempt) -> Unit): String = VaultRecord.report {
         checked {
-            if ((action == PaperWallet.CREATE) != (entropy != null) || (entropy != null && entropy.size != 32)) return@checked "failed"
+            if (action == PaperWallet.CREATE) {
+                if (!WalletEntropy.valid(entropy)) return@checked "failed"
+            } else if (entropy != null) return@checked "failed"
             val proof = PaperWallet.operation(action) || SavedWallet.operation(action) || action == "saveVault1123" || action == "openVault1123" ||
                 action == "rehearse1124" || action == "recheck1124"
             if (!proof && action != PaperWallet.STATUS && action != SavedWallet.STATUS && action != "vaultStatus1123") return@checked "failed"

@@ -324,10 +324,33 @@ final class RunnerTests: XCTestCase {
         XCTAssertNotEqual(WalletRequest.Action.payment.reason, WalletRequest.Action.open.reason)
     }
 
+    func testSaveAcceptsOnlySupportedRecoveryLengthsAndPreservesApprovalRules() throws {
+        let supported = [16, 20, 24, 28, 32]
+        for count in 0...64 {
+            let bytes = Data((0..<count).map { UInt8($0) })
+            let request = WalletRequest("saveBTC", token: id, input: bytes)
+            guard supported.contains(count) else {
+                XCTAssertNil(request)
+                continue
+            }
+            var save = try XCTUnwrap(request)
+            XCTAssertEqual(save.input, bytes)
+            XCTAssertTrue(save.action.permits(walletID: nil, session: nil, ownerBound: false, storeGrant: StoreGrant()))
+            XCTAssertFalse(save.action.permits(walletID: UUID(), session: nil, ownerBound: false, storeGrant: StoreGrant()))
+            save.clear()
+            XCTAssertNil(save.input)
+            XCTAssertNil(WalletRequest("saveBTC", token: id, input: Data(repeating: 7, count: count)))
+            XCTAssertNil(WalletRequest("saveBTC", token: id, input: bytes, confirmation: "DELETE"))
+            for method in ["openBTC", "sendBTC", "revealBackup", "deleteBTC"] {
+                XCTAssertNil(WalletRequest(method, token: id, input: bytes))
+            }
+        }
+    }
+
     func testBackupRevealHasItsOwnPurposeAndAcceptsOnlyAToken() throws {
         let request = try XCTUnwrap(WalletRequest("revealBackup", token: id))
         XCTAssertEqual(request.action, .revealBackup)
-        XCTAssertEqual(request.action.reason, "Show the 24 recovery words for all networks in this wallet.")
+        XCTAssertEqual(request.action.reason, "Show the recovery words for all networks in this wallet.")
         XCTAssertNotEqual(request.action.reason, WalletRequest.Action.open.reason)
         XCTAssertFalse(request.action.isPayment)
         XCTAssertEqual(request.token, id)

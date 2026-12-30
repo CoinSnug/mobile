@@ -200,7 +200,10 @@ void main() {
                 matching: find.text(text),
               );
         expect(value, findsOneWidget);
-        return t.widget<Text>(value).data!;
+        // Silk uses two font sizes for the quantity and its currency.
+        // Read the complete rendered label, including both spans.
+        final labelWidget = t.widget<Text>(value);
+        return labelWidget.data ?? labelWidget.textSpan!.toPlainText();
       }
       final observed = [
         displayed(address),

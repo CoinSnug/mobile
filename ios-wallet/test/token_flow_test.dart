@@ -327,6 +327,8 @@ void main() {
       // Find the live scrollable after each rebuild. Retaining the old
       // position object would miss a replacement scroll view at offset 0.
       double offset() => Scrollable.of(t.element(eth)).position.pixels;
+      expect(panel().asset, Asset.eth);
+      await _tap(t, _key('asset-BTC'));
       expect(panel().asset, Asset.btc);
       await Scrollable.ensureVisible(t.element(eth), alignment: 0.12);
       await t.pumpAndSettle();

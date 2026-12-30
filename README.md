@@ -4,18 +4,20 @@ CoinSnug is a self-custody wallet for BTC, ETH, SOL, BNB, XRP and USDT on Ethere
 
 | Platform | Source milestone | App version (build) | Native code | Minimum OS |
 | --- | --- | --- | --- | --- |
-| [Android](android-wallet/) | [12.8.41](android-wallet/REVIEW.md) | 1.0.113 (116) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
-| [iPhone](ios-wallet/) | [12.8.41](ios-wallet/REVIEW.md) | 1.0.113 (116) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
+| [Android](android-wallet/) | [12.8.45](android-wallet/REVIEW.md) | 1.0.117 (120) | [Kotlin and Java](android-wallet/android/app/src/main/) | Android 11 |
+| [iPhone](ios-wallet/) | [12.8.45](ios-wallet/REVIEW.md) | 1.0.117 (120) | [Swift](ios-wallet/ios/Runner/) | iOS 15 |
 
 > **For source review.** These apps can access mainnet. Use disposable wallets on empty test devices. Never enter real recovery words or send funds to any example address.
 
 [Changes](CHANGELOG.md) · [Build and review](BUILDING.md) · [Source snapshot](SNAPSHOT.md) · [Report a security issue](SECURITY.md)
 
-## Changes in 12.8.41
+## Changes in 12.8.45
 
-Both apps now use the Shield icon on the home screen and inside the wallet. The lock and setup screens share the Glacier cards, and the wallet shows which asset is selected for Send and Receive. The QR code and address stay still as the new background moves.
+**Restore wallet** accepts English BIP39 backups of 12, 15, 18, 21 or 24 words. Select the length before entering the first word. Changing the length clears the current entry. New wallets still generate 24 words. CoinSnug uses an empty BIP39 passphrase and the first account on each supported path.
 
-**Settings → Review backup** lets you view the 24 recovery words after fresh device authentication. Viewing them leaves the verification date unchanged. The [changelog](CHANGELOG.md) explains the setup and recovery changes, including the option to defer verification during wallet creation.
+**Wallet** opens on the highest-value built-in asset once the balances and prices are ready. An empty wallet opens on Bitcoin. If you pick an asset during loading, the dashboard keeps your choice.
+
+**Review payment** shows the destination, network, amount and fee together. A payment with a fee in another asset displays the amounts separately. The optional Buy preview adds a keypad and a currency picker. See the [changelog](CHANGELOG.md) for details.
 
 ## Explore the source
 
@@ -24,12 +26,12 @@ Each folder contains its own Flutter project and locked dependencies. Select one
 | Review area | Files |
 | --- | --- |
 | Setup and unlocking | `lib/main.dart`, `lib/entry_screen.dart`, `lib/choice_art.dart`, `lib/wallet.dart` |
-| Backup review | `lib/folio_sheets.dart`, `lib/recovery_scope.dart`, `test/reveal_backup_test.dart` |
-| Dashboard and price history | `lib/price_line.dart`, `lib/price_week.dart`, `lib/week_feed.dart` |
-| Payments and recovery | `lib/pending_sends.dart`, `lib/payment_log.dart`, `lib/activity_recovery.dart` |
+| Restore and backup review | `lib/folio_sheets.dart`, `lib/recovery_scope.dart`, `test/restore_lengths_test.dart`, `test/recovery_interop_test.dart`, `test/reveal_backup_test.dart` |
+| Dashboard and price history | `lib/dashboard.dart`, `test/dashboard_order_test.dart`, `lib/price_line.dart`, `lib/price_week.dart`, `lib/week_feed.dart` |
+| Payments and recovery | `lib/silk_review.dart`, `lib/pending_sends.dart`, `lib/payment_log.dart`, `lib/activity_recovery.dart` |
 | Custom assets | `lib/token_sheet.dart`, `lib/token_payments.dart`, `lib/token_history.dart` |
 | Activity and portfolio history | `lib/activity_feed.dart`, `lib/eth_activity.dart`, `lib/portfolio_activity.dart` |
-| Optional checkout preview | `lib/buy_sandbox.dart` |
+| Optional checkout preview | `lib/buy_sandbox.dart`, `lib/buy_keypad.dart`, `lib/buy_picker.dart` |
 | Tests | `test/` in each project, plus [Android native tests](android-wallet/tools/native/) and [iPhone native tests](ios-wallet/ios/RunnerTests/) |
 
 The Buy preview uses a private MoonPay sandbox. Normal builds leave it disabled. The repository excludes the hosted service, client configuration, deployment tools and signing credentials. No production checkout or installer accompanies this snapshot.

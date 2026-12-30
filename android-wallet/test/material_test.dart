@@ -255,9 +255,7 @@ void main() {
     ),
   );
 
-  testWidgets('Dashboard and Buy keep the wave and line without gold stars', (
-    t,
-  ) async {
+  testWidgets('Dashboard and legacy Buy waves avoid gold stars', (t) async {
     // Inspect only the wave layer, leaving the coin and its reflection alone.
     List<Paint> paths(Finder band, double lineWidth) {
       final layer = find

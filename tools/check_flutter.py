@@ -81,7 +81,7 @@ def main():
         run('analyze','--no-pub')
         app = ROOT / name
         tests = sorted((app / 'test').glob('*_test.dart'))
-        check(len(tests) == {'android-wallet': 123, 'ios-wallet': 122}[name], 'Unexpected suite count')
+        check(len(tests) == {'android-wallet': 128, 'ios-wallet': 127}[name], 'Unexpected suite count')
         total = 0
         with tempfile.TemporaryDirectory(prefix='cs-check-', dir=app) as folder:
             for start in range(0, len(tests), 16):
@@ -91,7 +91,7 @@ def main():
                     '--file-reporter=json:' + report.relative_to(app).as_posix(),
                     *(f.relative_to(app).as_posix() for f in files_in_group))
                 total += completed(report, files_in_group)
-        expected = {'android-wallet': 1396, 'ios-wallet': 1380}[name]
+        expected = {'android-wallet': 1450, 'ios-wallet': 1434}[name]
         check(total == expected, f'Expected {expected} tests for {name}, got {total}')
         print(name, total, 'tests passed in', len(tests), 'suites.', flush=True)
         if name == 'android-wallet':
@@ -106,7 +106,7 @@ def main():
                     check(completed(report, [suite]) == 20, f'Incomplete {channel} checks')
                     print(channel, '20 connection tests passed.', flush=True)
         # The optional checkout uses only the test fixtures in this process.
-        checkout = ['moonpay', 'moonpay_return']
+        checkout = ['moonpay', 'moonpay_return', 'buy_keypad']
         flags = ['--dart-define=COINSNUG_BUY_SANDBOX=true']
         if name == 'android-wallet':
             checkout += ['connection', 'portfolio_activity', 'portfolio_graph']
@@ -119,7 +119,7 @@ def main():
                 '--file-reporter=json:' + report.relative_to(app).as_posix(),
                 *flags, *(f.as_posix() for f in cases))
             count = completed(report, cases)
-            expected_checkout = {'android-wallet': 133, 'ios-wallet': 39}[name]
+            expected_checkout = {'android-wallet': 147, 'ios-wallet': 53}[name]
             check(count == expected_checkout, f'Incomplete {name} checkout checks')
             print(name, count, 'checkout tests passed.', flush=True)
         run('build','bundle','--no-pub')

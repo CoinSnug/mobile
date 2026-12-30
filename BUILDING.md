@@ -1,6 +1,6 @@
 # Build and review
 
-CoinSnug **12.8.41** targets version **1.0.113**, build **116**, on Android and iPhone.
+CoinSnug **12.8.45** targets version **1.0.117**, build **120**, on Android and iPhone.
 
 Use a separate machine or clean VM with no wallet data, signing keys, developer tokens or active store accounts. Read the scripts before running them. Dependency installation can contact package repositories. Both apps can use mainnet services for multiple assets. Use only disposable test wallets.
 
@@ -37,8 +37,8 @@ The Flutter checker enforces each lockfile, runs analysis and processes up to 16
 
 | Platform | Primary tests | Suites | Sandbox checks |
 | --- | ---: | ---: | ---: |
-| Android | 1,396 | 123 | 133 |
-| iPhone | 1,380 | 122 | 39 |
+| Android | 1,450 | 128 | 147 |
+| iPhone | 1,434 | 127 | 53 |
 
 The checker then builds a Flutter asset bundle and compares its assets with the source files byte for byte. The bundle cannot be installed on a phone. Add `--jobs 1` for lower memory use or `--offline` with a populated package cache.
 
@@ -46,11 +46,21 @@ For a single CI job, set `COINSNUG_ANDROID_FLUTTER` and `COINSNUG_IOS_FLUTTER` t
 
 ## Checkout scope
 
-The default public builds leave the Buy sandbox off. The Flutter checker also runs the checkout and return tests with synthetic data and the sandbox flags enabled only for those test processes. These tests require no client configuration or credentials. A connected checkout requires a private service and configured test build. Keep credentials and signing configuration out of this checkout. Dismissing a browser window never confirms a payment.
+The default public builds leave the Buy sandbox off. The Flutter checker also runs the checkout, keypad and return tests with synthetic data and the sandbox flags enabled only for those test processes. These tests require no client configuration or credentials. A connected checkout requires a private service and configured test build. Keep credentials and signing configuration out of this checkout. Dismissing a browser window never confirms a payment.
+
+## Focused 12.8.45 checks
+
+With the correct SDK and locked dependencies, run the following in either platform directory. These tests use synthetic inputs and require no wallet, checkout account or signing configuration.
+
+```sh
+flutter --no-version-check test --no-pub --concurrency=2 test/dashboard_order_test.dart test/silk_review_test.dart test/silk_review_flow_test.dart test/buy_keypad_test.dart test/restore_lengths_test.dart test/recovery_interop_test.dart
+```
+
+Use the [Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) checklists to test device authentication and wallet upgrades separately.
 
 ## Shield artwork and entry screens
 
-The unsigned Android staging check compares all 27 shared Flutter assets with their iPhone counterparts, including the Shield icon, Glacier cards and SnugOpen typeface. It checks five Android launcher densities, the adaptive foreground, the themed icon reference and the launch wordmark. Android also includes the ZXing licence. The iPhone source check inspects the icon catalog, all three launch scales, the entry artwork and the privacy cover.
+The unsigned Android staging check compares all 29 shared Flutter assets with their iPhone counterparts, including the Shield icon, Glacier cards, SnugOpen and DM Mono typefaces. It checks five Android launcher densities, the adaptive foreground, the themed icon reference and the launch wordmark. Android also includes the ZXing licence. The iPhone source check inspects the icon catalog, all three launch scales, the entry artwork and the privacy cover.
 
 For a focused regression run, use the appropriate Flutter version inside each platform directory after resolving the locked dependencies.
 
@@ -152,7 +162,7 @@ On a Mac with Xcode, its command-line tools and an available iPhone simulator wi
 bash tools/review_ios.sh
 ```
 
-The script checks the SDK revision, configures Flutter, selects a simulator and runs the RunnerTests target through Xcode. The offline check counts **150 native test methods**. The simulator run uses `xcrun xcresulttool get test-results summary` and requires all 150 to pass without skips. Keep the local Xcode results under `ios-wallet/build/review/` private.
+The script checks the SDK revision, configures Flutter, selects a simulator and runs the RunnerTests target through Xcode. The offline check counts **153 native test methods**. The simulator run uses `xcrun xcresulttool get test-results summary` and requires all 153 to pass without skips. Keep the local Xcode results under `ios-wallet/build/review/` private.
 
 The script then requests an unsigned device build using `flutter build ios --release --no-codesign --no-pub`. It checks the version and build in `ios-wallet/build/ios/iphoneos/Runner.app`. Signing, archiving and distribution remain separate. Inspect version-control changes if Xcode upgrades any project files. Do not push local team settings.
 

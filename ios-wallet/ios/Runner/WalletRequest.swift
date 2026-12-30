@@ -1,5 +1,15 @@
 import Foundation
 
+// Raw BIP39 entropy for 12, 15, 18, 21 or 24 words. The two independent
+// device keys always remain 32 bytes, regardless of the phrase length.
+enum WalletEntropy {
+    static let byteCounts: Set<Int> = [16, 20, 24, 28, 32]
+
+    static func valid(_ data: Data) -> Bool {
+        byteCounts.contains(data.count) && Set(data).count > 1
+    }
+}
+
 struct WalletRequest {
     enum Action: String {
         case create = "saveBTC", open = "openBTC", payment = "sendBTC", delete = "deleteBTC"
@@ -33,7 +43,7 @@ struct WalletRequest {
             switch self {
             case .create: return "Save your CoinSnug wallet on this iPhone."
             case .open: return "Unlock your CoinSnug wallet."
-            case .revealBackup: return "Show the 24 recovery words for all networks in this wallet."
+            case .revealBackup: return "Show the recovery words for all networks in this wallet."
             case .payment: return "Approve the Bitcoin payment you just reviewed."
             case .eth: return "Approve the ETH payment on Ethereum you just reviewed."
             case .sol: return "Approve the SOL payment on Solana you just reviewed."
@@ -58,7 +68,7 @@ struct WalletRequest {
         guard let action = Action(rawValue: method), let token = token, Self.validID(token) else { return nil }
         switch action {
         case .create:
-            guard let bytes = input, bytes.count == 32, Set(bytes).count > 1, confirmation == nil else { return nil }
+            guard let bytes = input, WalletEntropy.valid(bytes), confirmation == nil else { return nil }
         case .delete:
             guard confirmation == "DELETE", input == nil else { return nil }
         case .open, .revealBackup, .payment, .eth, .sol, .bnb, .xrp, .usdt, .custom, .trust, .cancelETH, .cancelBNB, .returnBTC:

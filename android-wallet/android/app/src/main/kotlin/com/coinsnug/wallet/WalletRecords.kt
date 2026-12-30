@@ -3,6 +3,17 @@ package com.coinsnug.wallet
 import java.time.DateTimeException
 import java.time.LocalDate
 
+// Raw BIP39 entropy for 12, 15, 18, 21 or 24 words. Ignore the vault header
+// when checking the decrypted payload, including the repeated-byte guard.
+internal object WalletEntropy {
+    private val sizes = setOf(16, 20, 24, 28, 32)
+
+    fun valid(bytes: ByteArray?, offset: Int = 0): Boolean {
+        if (bytes == null || offset < 0 || bytes.size - offset !in sizes) return false
+        return (offset + 1 until bytes.size).any { bytes[it] != bytes[offset] }
+    }
+}
+
 /** Validation at the Android storage boundary. Dart also checks address
  * checksums, wallet ownership, transaction construction and payment policy. */
 internal object WalletRecords {
