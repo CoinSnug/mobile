@@ -1,7 +1,7 @@
 name: coinsnug_btc
 description: CoinSnug multi-asset wallet for Android
 publish_to: none
-version: 1.0.113+116
+version: 1.0.117+120
 environment:
   sdk: '>=3.14.4 <4.0.0'
   flutter: '>=3.50.4'
@@ -21,12 +21,16 @@ flutter:
     - assets/logo-primary.png
     - assets/OFL.txt
     - assets/ZXing-LICENSE.txt
+    - assets/DMMono-OFL.txt
     - assets/Manrope-OFL.txt
     - assets/reverse.png
     - assets/app.png
     - assets/inlay.png
     - assets/folio.png
   fonts:
+    - family: DMMono
+      fonts:
+        - asset: assets/DMMono_400Regular.ttf
     - family: Manrope
       fonts:
         - asset: assets/Manrope_700Bold.ttf

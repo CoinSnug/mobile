@@ -145,13 +145,13 @@ void main() {
         await _checkScreen(t, 'Delete wallet?', 1, scale > 1);
         for (final warning in [
           'You’ll lose access on this phone',
-          'The same 24 words restore your accounts',
+          'The same recovery words restore your accounts',
           'Bitcoin, Ethereum, Solana, BNB Smart Chain and the XRP Ledger',
           'Your coins and tokens stay on their networks',
           'Balance unverified',
           'Check every network and custom token',
           'Keep your token identifiers',
-          'Without your 24 words',
+          'Without your recovery words',
           'I understand I could lose access',
         ]) {
           final copy = find.textContaining(warning);

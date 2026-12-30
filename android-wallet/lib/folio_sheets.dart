@@ -66,6 +66,7 @@ class _FolioSheetState extends State<FolioSheet>
   late int selected = widget.pane == FolioPage.timer
       ? ((widget.options >> 4) & 3)
       : (widget.store.schedule?.months ?? 0);
+  int get wordCount => widget.store.wordCount;
   bool saving = false, closing = false, failed = false;
   bool acknowledged = false;
   FiatCurrency? pendingCurrency;
@@ -354,7 +355,7 @@ class _FolioSheetState extends State<FolioSheet>
         ),
       ),
       const SizedBox(height: 6),
-      label('24 recovery words'),
+      label('$wordCount recovery words'),
       const SizedBox(height: 7),
       text(
         'One backup restores your accounts on $recoveryNetworks. It also restores access to USDT and custom tokens.',
@@ -439,7 +440,7 @@ class _FolioSheetState extends State<FolioSheet>
     if (grid != null) {
       return [
         text(
-          'These 24 words cover every network in this wallet. Write them on paper in order. Never share them.',
+          'These $wordCount words cover every network in this wallet. Write them on paper in order. Never share them.',
           centered: true,
         ),
         const SizedBox(height: 12),
@@ -464,7 +465,7 @@ class _FolioSheetState extends State<FolioSheet>
       label('Keep these words private'),
       const SizedBox(height: 8),
       text(
-        'Anyone with your 24 words can take every asset on every network in this wallet, even without your phone.',
+        'Anyone with your $wordCount words can take every asset on every network in this wallet, even without your phone.',
         centered: true,
       ),
       const SizedBox(height: 18),
@@ -662,7 +663,7 @@ class _FolioSheetState extends State<FolioSheet>
       hint(
         timer
             ? 'Your wallet locks as soon as you leave CoinSnug. Choose how long it can stay open without a tap.'
-            : 'One reminder covers all networks in this wallet. Choose how often to check your 24 words. Reminders appear only in Settings.',
+            : 'One reminder covers all networks in this wallet. Choose how often to check your $wordCount words. Reminders appear only in Settings.',
       ),
       const SizedBox(height: 22),
       _Group(
@@ -715,7 +716,9 @@ class _FolioSheetState extends State<FolioSheet>
     const SizedBox(height: 3),
     text(coinSnugPublisher, centered: true),
     if (about)
-      hint('CoinSnug is a self-custody wallet. $walletRecovery $tokenRecovery'),
+      hint(
+        'CoinSnug is a self-custody wallet. ${walletRecovery(wordCount)} $tokenRecovery',
+      ),
     const SizedBox(height: 20),
     supportButton(),
     const SizedBox(height: 10),
@@ -1061,7 +1064,7 @@ class _FolioSheetState extends State<FolioSheet>
     final watch = widget.watch;
     return [
       text(
-        'Your 24 words restore access to tokens on every supported network. The list stays on this phone. To see a token after restoring, add it again using its network and details.',
+        'Your $wordCount words restore access to tokens on every supported network. The list stays on this phone. To see a token after restoring, add it again using its network and details.',
       ),
       const SizedBox(height: 16),
       if (watch == null || watch.owner != widget.address)
@@ -1118,10 +1121,10 @@ class _FolioSheetState extends State<FolioSheet>
     const SizedBox(height: 10),
     label('One backup for all networks'),
     const SizedBox(height: 5),
-    text('24 English words (BIP39) · No passphrase', centered: true),
+    text('$wordCount English words (BIP39) · No passphrase', centered: true),
     const SizedBox(height: 12),
     text(
-      'Use the same 24 words for all five networks. Each path tells a compatible wallet which account to open. Tokens use the account on their network.',
+      'Use the same $wordCount words for all five networks. Each path tells a compatible wallet which account to open. Tokens use the account on their network.',
     ),
     const _Heading('Network paths'),
     _Group([

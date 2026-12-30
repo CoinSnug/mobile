@@ -224,7 +224,7 @@ class FolioSettings extends StatelessWidget {
         const SizedBox(height: 6),
         Semantics(
           hint:
-              'Removing this wallet from your iPhone requires confirmation. You’ll need your 24 words to restore access on every network.',
+              'Removing this wallet from your iPhone requires confirmation. You’ll need your ${store.wordCount} words to restore access on every network.',
           child: PressScale(
             child: TextButton.icon(
               onPressed: remove,
@@ -332,8 +332,8 @@ class _BackupBanner extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          '24 words for all networks',
+                        Text(
+                          '${store.wordCount} words for all networks',
                           style: _menuDetail,
                         ),
                         const SizedBox(height: 2),

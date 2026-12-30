@@ -99,7 +99,7 @@ void main() {
       Future<void> advance() async {
         expect(find.text('Delete wallet?'), findsOneWidget);
         privateWarning();
-        expect(find.textContaining('Without your 24 words'), findsOneWidget);
+        expect(find.textContaining('Without your recovery words'), findsOneWidget);
         expect(t.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
         await press('Continue to final warning');
         expect(find.byType(TextField), findsNothing);

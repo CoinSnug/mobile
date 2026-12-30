@@ -13,7 +13,7 @@ import xml.etree.ElementTree as xml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify import ROOT, check as need, manifest, verify
 
-NATIVE_TESTS = 150
+NATIVE_TESTS = 153
 
 
 def check_summary(summary):
@@ -31,13 +31,14 @@ def validate():
     os.chdir(ROOT / "ios-wallet")
     sources = [name.removeprefix("ios-wallet/") for name in files if name.startswith("ios-wallet/")]
     pub = Path('pubspec.yaml').read_text('utf8')
-    need("version: 1.0.113+116" in pub.splitlines() and
-         "const String appVersion = '1.0.113';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
+    need("version: 1.0.117+120" in pub.splitlines() and
+         "const String appVersion = '1.0.117';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
     need('family: SnugOpen' in pub and 'assets/SnugOpen_600SemiBold.ttf' in pub and
          Path('assets/SnugOpen_600SemiBold.ttf').stat().st_size > 0, 'Missing Send and Receive typeface')
     suites = {Path(name).stem for name in sources if name.startswith('test/') and name.endswith('_test.dart')}
-    need(len(suites) == 122 and {'coin_shield_test', 'inner_arc_test', 'pearl_key_test', 'dashboard_shortcut_test',
-         'reveal_backup_test', 'skip_verification_test'} <= suites, 'Incomplete iPhone test tree')
+    need(len(suites) == 127 and {'coin_shield_test', 'inner_arc_test', 'pearl_key_test', 'dashboard_shortcut_test',
+         'reveal_backup_test', 'skip_verification_test', 'dashboard_order_test', 'buy_keypad_test',
+         'silk_review_test', 'silk_review_flow_test', 'restore_lengths_test', 'recovery_interop_test'} <= suites, 'Incomplete iPhone test tree')
     need(hashlib.sha256(Path("pubspec.lock").read_bytes()).hexdigest() ==
          "52313a82bc789cba0237e756408143290b09073f6af7824f4bf1c6428592056d", "Unexpected iOS dependencies")
     pbx = Path('ios/Runner.xcodeproj/project.pbxproj').read_text('utf8')
@@ -82,6 +83,17 @@ def validate():
          'case .revealBackup: return walletID != nil && session == walletID && ownerBound' in request and
          'action == .revealBackup && (needsLockFrame || hiddenByCapture)' in bridge,
          'Check the iPhone backup approval, owner binding and privacy cover')
+    archive = Path('ios/Runner/WalletArchive.swift').read_text('utf8')
+    need('const recoveryWordCounts = [12, 15, 18, 21, 24];' in dart and
+         'final bytes = Uint8List(32);' in dart and 'words.length != _restoreCount' in dart and
+         'static let byteCounts: Set<Int> = [16, 20, 24, 28, 32]' in request and
+         'WalletEntropy.valid(bytes)' in request and 'WalletEntropy.valid(secret)' in archive and
+         'WalletEntropy.valid(data)' in archive and 'WalletEntropy.byteCounts.contains(r.secret.count - 28)' in archive,
+         'Check supported backup lengths, creation and iPhone archive handling')
+    need('family: DMMono' in pub and 'assets/DMMono_400Regular.ttf' in pub and
+         'assets/DMMono-OFL.txt' in pub and 'assets/DMMono-OFL.txt' in dart and
+         'return SilkReview(' in dart and '_BuyKeypad(' in dart,
+         'Check payment review, Buy keypad, font and licence')
     icons = Path('ios/Runner/Assets.xcassets/AppIcon.appiconset')
     rows = json.loads((icons/'Contents.json').read_text())['images']
     need(len(rows) == 19 and len({row['filename'] for row in rows}) == 15, 'Incomplete iPhone icon catalog')
@@ -111,7 +123,7 @@ def validate():
         need(struct.unpack('>II', raw[16:24]) == size and raw[25] == 6, 'Incorrect size or transparency in ' + str(name))
     need('image="LaunchImage"' in Path('ios/Runner/Base.lproj/LaunchScreen.storyboard').read_text(), 'Launch mark missing')
     need('UIImage(named: "LaunchImage")' in Path('ios/Runner/WalletBridge.swift').read_text(), 'Privacy cover mark missing')
-    print(f'CoinSnug 12.8.41 project, icons and {methods} native test declarations checked.', flush=True)
+    print(f'CoinSnug 12.8.45 project, icons and {methods} native test declarations checked.', flush=True)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

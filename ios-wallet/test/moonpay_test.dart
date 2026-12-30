@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:coinsnug_btc/asset_rows.dart';
 import 'package:coinsnug_btc/assets.dart';
 import 'package:coinsnug_btc/buy_sandbox.dart';
-import 'package:coinsnug_btc/buy_tidal.dart';
 import 'package:coinsnug_btc/fiat.dart';
 import 'package:coinsnug_btc/finish.dart';
 import 'package:coinsnug_btc/main.dart';
@@ -161,33 +161,52 @@ Future<void> _tap(WidgetTester t, String text, {bool settle = true}) async {
   }
 }
 
-Future<void> _enterAmount(WidgetTester t, String value) async {
-  await t.enterText(find.byKey(const ValueKey('buy-amount')), value);
+Future<void> _choose(WidgetTester t, String key) async {
+  final button = find.byKey(ValueKey(key));
+  await t.ensureVisible(button);
+  await t.pumpAndSettle();
+  await t.tap(button);
   await t.pumpAndSettle();
 }
 
+Future<void> _enterAmount(WidgetTester t, String value) async {
+  await _choose(t, 'buy-key-clear');
+  for (final digit in value.split('')) {
+    await _choose(t, 'buy-key-$digit');
+  }
+}
+
 Future<void> _pickCurrency(WidgetTester t, String from, String to) async {
-  await _tap(t, from);
-  await _tap(t, to);
+  expect(find.text(from), findsOneWidget);
+  await _choose(t, 'buy-currency');
+  await _choose(t, 'buy-fiat-${to.toLowerCase()}');
   expect(find.text(to), findsOneWidget);
 }
 
 Future<void> _pickAsset(WidgetTester t, Asset asset) async {
-  Future<void> choose(String key) async {
-    final button = find.byKey(ValueKey(key));
-    await t.ensureVisible(button);
-    await t.pumpAndSettle();
-    await t.tap(button);
-    await t.pumpAndSettle();
-  }
-
-  await choose('buy-asset');
-  expect(find.text('Choose crypto'), findsOneWidget);
+  await _choose(t, 'buy-asset');
+  expect(find.textContaining('Choose crypto'), findsOneWidget);
   for (final choice in Asset.values) {
     expect(find.byKey(ValueKey('buy-${choice.name}')), findsOneWidget);
   }
-  await choose('buy-${asset.name}');
-  expect(find.text('Choose crypto'), findsNothing);
+  await _choose(t, 'buy-${asset.name}');
+  expect(find.textContaining('Choose crypto'), findsNothing);
+}
+
+void _selectedCoin(WidgetTester t, Asset asset, {bool review = false}) {
+  final mark = find.descendant(
+    of: find.byKey(const ValueKey('buy-asset')),
+    matching: find.byType(CoinMark),
+  );
+  expect(t.widget<CoinMark>(mark).asset, asset);
+  expect(
+    find.byKey(const ValueKey('buy-key-0')),
+    review ? findsNothing : findsOneWidget,
+  );
+  expect(
+    find.byKey(const ValueKey('buy-edit')),
+    review ? findsOneWidget : findsNothing,
+  );
 }
 
 class _Balances implements NativeService {
@@ -663,15 +682,12 @@ void main() {
     (t) async {
       final checkout = _Checkout()..reply.complete(_sampleUrls[Asset.btc]!);
       await _show(t, checkout: checkout);
-      final art = find.byType(TidalBuyWave);
-      expect(find.text('Bitcoin'), findsOneWidget);
-      expect(find.text('Ethereum'), findsNothing);
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
-      expect(t.widget<TidalBuyWave>(art).review, isFalse);
+      expect(find.text('BTC'), findsOneWidget);
+      expect(find.text('ETH'), findsNothing);
+      _selectedCoin(t, Asset.btc);
       expect(find.text(samples.a), findsNothing);
       await _tap(t, 'Review purchase');
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
-      expect(t.widget<TidalBuyWave>(art).review, isTrue);
+      _selectedCoin(t, Asset.btc, review: true);
       expect(find.text('Bitcoin Testnet3'), findsOneWidget);
       expect(find.text(samples.a, findRichText: true), findsOneWidget);
       expect(find.text(_testnet, findRichText: true), findsOneWidget);
@@ -690,33 +706,30 @@ void main() {
   );
 
   testWidgets(
-    'Changing crypto updates the Tidal coin and preserves manual choices on edit and cancel',
+    'Changing crypto updates the keypad coin and preserves manual choices on edit and cancel',
     (t) async {
       final checkout = _Checkout();
       await _show(t, checkout: checkout, width: 320, scale: 2);
-      final art = find.byType(TidalBuyWave);
-      await _tap(t, 'Max');
+      await _choose(t, 'buy-preset-10000');
       await _tap(t, 'Review purchase');
       await _pickAsset(t, Asset.eth);
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
+      _selectedCoin(t, Asset.eth);
       expect(find.text(_testnet), findsNothing);
       await _tap(t, 'Review purchase');
-      await _tap(t, 'Ethereum');
-      expect(art, findsNothing);
+      await _choose(t, 'buy-asset');
+      expect(find.textContaining('Choose crypto'), findsOneWidget);
       await t.tap(find.byTooltip('Close asset list'));
       await t.pumpAndSettle();
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
-      expect(t.widget<TidalBuyWave>(art).review, isTrue);
+      _selectedCoin(t, Asset.eth, review: true);
       expect(find.text(r'A$10,000 AUD'), findsOneWidget);
       expect(find.text(_address, findRichText: true), findsOneWidget);
       await _tap(t, 'Edit');
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.eth);
-      expect(t.widget<TidalBuyWave>(art).review, isFalse);
+      _selectedCoin(t, Asset.eth);
       expect(checkout.requests, 0);
       await t.pumpWidget(const SizedBox.shrink());
       expect(checkout.disposed, isTrue);
       await _show(t);
-      expect(t.widget<TidalBuyWave>(art).asset, Asset.btc);
+      _selectedCoin(t, Asset.btc);
       expect(t.takeException(), isNull);
     },
   );
@@ -784,10 +797,14 @@ void main() {
       final gateway = _Checkout();
       await _show(t, checkout: gateway);
       await _pickCurrency(t, 'AUD', 'EUR');
-      for (final preset in ['500', '1,000', 'Max', '100']) {
-        await _tap(t, preset);
+      for (final (preset, amount) in [
+        (500, '500'),
+        (1000, '1,000'),
+        (10000, '10,000'),
+        (100, '100'),
+      ]) {
+        await _choose(t, 'buy-preset-$preset');
         await _tap(t, 'Review purchase');
-        final amount = preset == 'Max' ? '10,000' : preset;
         expect(find.text('€$amount EUR'), findsOneWidget);
         await _tap(t, 'Edit');
         expect(find.text('EUR'), findsOneWidget);
@@ -796,7 +813,7 @@ void main() {
     },
   );
 
-  testWidgets('A typed 10,000 AUD order reaches checkout intact after review', (
+  testWidgets('A 10,000 AUD keypad order reaches checkout intact on review', (
     t,
   ) async {
     final gateway = _Checkout()..reply.complete(_maxUrl);
@@ -835,7 +852,7 @@ void main() {
     final gateway = _Checkout()..reply.complete(_url);
     await _show(t, checkout: gateway);
     await _pickAsset(t, Asset.eth);
-    await _tap(t, 'Max');
+    await _choose(t, 'buy-preset-10000');
     await _tap(t, 'Review purchase');
     await _tap(t, 'Continue to MoonPay');
     expect(gateway.requestedOrder!.amount, 10000);
@@ -850,7 +867,7 @@ void main() {
       final gateway = _Checkout();
       await _show(t, checkout: gateway, width: 320, scale: 2);
       await _pickCurrency(t, 'AUD', 'EUR');
-      await _tap(t, 'Max');
+      await _choose(t, 'buy-preset-10000');
       for (final asset in Asset.values) {
         await _pickAsset(t, asset);
         await _tap(t, 'Review purchase');
@@ -1034,11 +1051,11 @@ void main() {
     '320 point width and large text keep review controls accessible',
     (t) async {
       await _show(t, checkout: _Checkout(), width: 320, scale: 2);
-      await _tap(t, '500');
+      await _choose(t, 'buy-preset-500');
       await _tap(t, 'Review purchase');
       expect(find.text(r'A$500 AUD'), findsOneWidget);
       await _tap(t, 'Edit');
-      await _tap(t, 'Max');
+      await _choose(t, 'buy-preset-10000');
       await _tap(t, 'Review purchase');
       expect(find.text(r'A$10,000 AUD'), findsOneWidget);
       final checkout = find.text('Continue to MoonPay');
@@ -1080,7 +1097,7 @@ void main() {
         await _tap(t, 'Buy');
         await t.pumpAndSettle();
         expect(find.text('Buy crypto'), findsOneWidget);
-        expect(find.text('Bitcoin'), findsOneWidget);
+        expect(find.text('BTC'), findsOneWidget);
         expect(find.text(_testnet), findsNothing);
         await t.tap(find.byTooltip('Lock'));
         await t.pumpAndSettle();

@@ -380,7 +380,9 @@ class _OptionRow extends StatelessWidget {
 /// Keep the full copy in a single scroll view, even with large system type
 /// or a long list of balances. Never collapse or ellipsize these details.
 class WalletRemovalReview extends StatelessWidget {
+  final int? wordCount;
   const WalletRemovalReview({
+    this.wordCount,
     super.key,
     required this.reduced,
     required this.warning,
@@ -407,11 +409,11 @@ class WalletRemovalReview extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _Notice(
+              _Notice(
                 icon: Icons.phone_iphone_rounded,
                 title: 'You’ll lose access on this phone',
                 body:
-                    'Deleting removes this wallet’s keys from your iPhone. $walletRecovery',
+                    'Deleting removes this wallet’s keys from your iPhone. ${walletRecovery(wordCount)}',
               ),
               _rule,
               _Notice(
@@ -429,9 +431,10 @@ class WalletRemovalReview extends StatelessWidget {
                 body: otherAssets,
               ),
               _rule,
-              const _Notice(
+              _Notice(
                 icon: Icons.warning_amber_rounded,
-                title: 'Without your 24 words, you could lose access forever',
+                title:
+                    'Without your ${wordCount ?? "recovery"} words, you could lose access forever',
                 body:
                     'Check your copy in Settings → Review backup. If anyone else may have your words, move all assets to a new wallet and wait for confirmation before deleting.',
                 color: _rose,
@@ -549,7 +552,9 @@ class _Notice extends StatelessWidget {
 }
 
 class WalletRemovalConfirmation extends StatelessWidget {
+  final int? wordCount;
   const WalletRemovalConfirmation({
+    this.wordCount,
     super.key,
     required this.reduced,
     required this.warning,
@@ -626,7 +631,7 @@ class WalletRemovalConfirmation extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'iPhone approval will remove this wallet from your phone. CoinSnug won’t check your backup. You’ll need your 24 words to regain access to your coins and tokens on every network in this wallet.',
+                'iPhone approval will remove this wallet from your phone. CoinSnug won’t check your backup. You’ll need your ${wordCount ?? "recovery"} words to regain access to your coins and tokens on every network in this wallet.',
                 style: _body.copyWith(fontSize: 15.1, height: 1.42),
               ),
               const Divider(height: 30),

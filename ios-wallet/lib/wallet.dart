@@ -17,14 +17,25 @@ part 'native_sign.dart';
 part 'token_sign.dart';
 
 typedef Coin = ({String txid, int vout, int sats, String script});
+// English BIP39 has one checksum bit per 32 bits of entropy, giving
+// three words per four bytes. Creation always uses the existing 32 bytes.
+const recoveryWordCounts = [12, 15, 18, 21, 24];
+
+int? recoveryWordCountForBytes(int bytes) {
+  if (bytes < 16 || bytes > 32 || bytes % 4 != 0) return null;
+  return bytes ~/ 4 * 3;
+}
+
 List<int> backupIndices(Uint8List entropy) {
-  if (entropy.length != 32) throw const FormatException();
-  // Read the checksum as a final byte without copying the entropy.
+  final count = recoveryWordCountForBytes(entropy.length);
+  if (count == null) throw const FormatException();
+  final entropyBits = entropy.length * 8;
+  // Use just the leading checksum bits. Never pad a shorter phrase to 24.
   final checksum = sha256.convert(entropy).bytes.first;
-  return List.generate(24, (i) {
+  return List.generate(count, (i) {
     var value = 0;
     for (var j = i * 11; j < i * 11 + 11; j++) {
-      final byte = j < 256 ? entropy[j ~/ 8] : checksum;
+      final byte = j < entropyBits ? entropy[j ~/ 8] : checksum;
       value = (value << 1) | ((byte >> (7 - j % 8)) & 1);
     }
     return value;
@@ -45,29 +56,38 @@ List<int> newBackup() {
   }
 }
 
-bool backupValid(List<int> indices) {
-  if (indices.length != 24 || indices.any((i) => i < 0 || i >= 2048))
-    return false;
-  final entropy = Uint8List(32);
+// The caller owns a successful result. Clear the temporary buffer on
+// invalid checksums or errors as well as after validation-only calls.
+Uint8List? _checkedEntropy(List<int> indices) {
+  if (!recoveryWordCounts.contains(indices.length) ||
+      indices.any((i) => i < 0 || i >= 2048)) {
+    return null;
+  }
+  final checksumBits = indices.length ~/ 3;
+  final entropy = Uint8List(checksumBits * 4);
+  var valid = false;
   try {
-    for (var i = 0; i < 256; i++) {
+    for (var i = 0; i < entropy.length * 8; i++) {
       entropy[i ~/ 8] |=
           ((indices[i ~/ 11] >> (10 - i % 11)) & 1) << (7 - i % 8);
     }
-    return sha256.convert(entropy).bytes.first == (indices.last & 255);
+    final expected = sha256.convert(entropy).bytes.first >> (8 - checksumBits);
+    valid = (indices.last & ((1 << checksumBits) - 1)) == expected;
+    return valid ? entropy : null;
   } finally {
-    entropy.fillRange(0, 32, 0);
+    if (!valid) entropy.fillRange(0, entropy.length, 0);
   }
 }
 
-Uint8List verifiedEntropy(List<int> words) {
-  if (!backupValid(words)) throw const FormatException();
-  final bytes = Uint8List(32);
-  for (var i = 0; i < 256; i++) {
-    bytes[i ~/ 8] |= ((words[i ~/ 11] >> (10 - i % 11)) & 1) << (7 - i % 8);
-  }
-  return bytes;
+bool backupValid(List<int> indices) {
+  final bytes = _checkedEntropy(indices);
+  if (bytes == null) return false;
+  bytes.fillRange(0, bytes.length, 0);
+  return true;
 }
+
+Uint8List verifiedEntropy(List<int> words) =>
+    _checkedEntropy(words) ?? (throw const FormatException());
 
 String _paperRows(List<int> input, List<BigInt> keys) =>
     _derive(_walletSeed(input), keys);
@@ -320,12 +340,14 @@ String deriveAddress(List<int> words) {
   }
 }
 
-// Move only the 32 bytes needed by a worker. Zero the caller's mutable
+// Move only the original entropy to the worker. Zero the caller's mutable
 // buffer before returning a Future, even when validation or dispatch fails.
 // This is best-effort cleanup, not a guarantee about managed memory.
 TransferableTypedData _takeEntropy(Uint8List entropy) {
   try {
-    if (entropy.length != 32) throw const FormatException();
+    if (recoveryWordCountForBytes(entropy.length) == null) {
+      throw const FormatException();
+    }
     return TransferableTypedData.fromList([entropy]);
   } finally {
     entropy.fillRange(0, entropy.length, 0);

@@ -8,7 +8,9 @@ import 'folio_schedule.dart';
 /// balance refreshes and of all pending-payment writes. A closed instance
 /// drops replies even when the same address is unlocked again immediately.
 final class FolioStore {
-  FolioStore(this._channel, this._owner, this._changed);
+  FolioStore(this._channel, this._owner, this._changed, {this.wordCount = 24});
+  // Derived on authenticated open. No phrase or new persisted preference.
+  final int wordCount;
   final MethodChannel _channel;
   final String _owner;
   final void Function() _changed;

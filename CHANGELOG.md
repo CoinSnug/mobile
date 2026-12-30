@@ -1,5 +1,18 @@
 # CoinSnug changelog
 
+## Android and iPhone 12.8.45 · 30 December 2026
+
+**[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.117 (build 120) · Source update**
+
+Both platforms include the following changes since [12.8.41](https://github.com/CoinSnug/mobile/tree/6fbc278042e95b2715ac89f30dce4e5f86ded659).
+
+- **Dashboard selection (12.8.42).** The balance panel waits for the initial asset ranking before showing a selection. It opens on the highest-value built-in holding or Bitcoin for an empty wallet. Selecting a row takes priority over late network responses.
+- **Silk payment review (12.8.43).** Check the full address, network, amount, tag or memo and fee before approval. When a token and its network fee use different assets, the review lists each amount in its own currency. The new DM Mono font has a [bundled licence](NOTICES.md).
+- **Buy keypad (12.8.44).** The private sandbox preview adds quick amounts, an in-app keypad and a picker for USD, AUD and EUR. Standard builds keep Buy disabled.
+- **Restore wallet (12.8.45).** Choose 12, 15, 18, 21 or 24 English BIP39 words. Changing the count clears partial input. The native wallet storage checks accept each supported length, and backup review and verification use the original count. New wallets still generate 24 words.
+
+The account paths, empty BIP39 passphrase, app identifiers, permissions and dependency lockfiles are unchanged. Existing wallets need no reset. The [source snapshot](SNAPSHOT.md) includes checks and test fixtures for both platforms. It contains no signed builds.
+
 ## Android and iPhone 12.8.41 · 29 December 2026
 
 **[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.113 (build 116) · Source update**

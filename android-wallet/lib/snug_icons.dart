@@ -20,6 +20,7 @@ enum SnugGlyph {
   hidden,
   back,
   privacy,
+  reviewWarning,
   plus,
   unlock,
 }
@@ -222,6 +223,7 @@ class _Glyph extends CustomPainter {
         c.drawCircle(const Offset(12, 12), 3, ink);
         if (icon == SnugGlyph.hidden) line([4, 3.5, 20, 20.5]);
       case SnugGlyph.privacy:
+      case SnugGlyph.reviewWarning:
         c.drawPath(
           Path()
             ..moveTo(12, 2)
@@ -233,7 +235,12 @@ class _Glyph extends CustomPainter {
             ..close(),
           ink,
         );
-        line([8.5, 11.6, 11, 14.2, 15.7, 9.5]);
+        if (icon == SnugGlyph.reviewWarning) {
+          line([12, 8, 12, 12.8]);
+          dot(12, 16.1, 1);
+        } else {
+          line([8.5, 11.6, 11, 14.2, 15.7, 9.5]);
+        }
     }
   }
 

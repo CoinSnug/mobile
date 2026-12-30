@@ -212,7 +212,7 @@ class HaloIntro extends StatelessWidget {
                       ? 'Find your backup'
                       : 'Have a pen and paper ready',
                   detail: restoring
-                      ? 'Enter your 24 words in order to restore all accounts in this wallet. Add custom tokens again to see them.'
+                      ? 'Use 12, 15, 18, 21 or 24 English BIP39 words with no passphrase. Add custom tokens again to see them.'
                       : 'Write down all 24 words in order. One backup covers every network in this wallet. We recommend checking three words before saving.',
                 ),
                 const Divider(height: 1),

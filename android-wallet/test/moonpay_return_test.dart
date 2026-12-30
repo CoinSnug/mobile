@@ -149,11 +149,16 @@ void _dashboard(WidgetTester t) {
   _noReview();
 }
 
+String? _amountText(WidgetTester t) {
+  final value = t.widget<Text>(find.byKey(_amount));
+  return value.data ?? value.textSpan?.toPlainText();
+}
+
 void _freshBuy(WidgetTester t) {
   expect(_tab(t), 1);
   expect(find.text('Buy crypto'), findsOneWidget);
-  expect(find.text('Bitcoin'), findsOneWidget);
-  expect(t.widget<TextField>(find.byKey(_amount)).controller!.text, '100');
+  expect(find.text('BTC'), findsOneWidget);
+  expect(_amountText(t), '100');
   _noReview();
 }
 
@@ -273,7 +278,7 @@ void main() {
     await _tap(t, '500');
     await browser.reply(t, 'interrupted');
     expect(_tab(t), 1);
-    expect(t.widget<TextField>(find.byKey(_amount)).controller!.text, '500');
+    expect(_amountText(t), '500');
     expect(find.textContaining('MP03'), findsNothing);
     expect(browser.visits.last.orders, isEmpty);
     expect(browser.calls, hasLength(1));

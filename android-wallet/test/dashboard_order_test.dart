@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:coinsnug_btc/asset_rows.dart';
 import 'package:coinsnug_btc/assets.dart';
+import 'package:coinsnug_btc/bitcoin_activity.dart';
+import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/dashboard.dart';
 import 'package:coinsnug_btc/fiat.dart';
 import 'package:coinsnug_btc/main.dart';
@@ -11,6 +13,7 @@ import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures112.dart';
 import 'flow_test.dart' show Offline;
 import 'native_flow_test.dart' show sender;
 import 'wallet_test.dart' as vector;
@@ -38,7 +41,30 @@ class _DelayedWeek implements WeekSource {
   void close() => closed = true;
 }
 
+class _Bitcoin extends Offline {
+  int count = 2;
+  Completer<void>? delay;
+
+  @override
+  Future<AddressHistory> sync(String owner) async {
+    if (delay != null) await delay!.future;
+    return history112(
+      address: BitcoinAddress.parse(owner)!,
+      count: count,
+      pending: 0,
+    );
+  }
+}
+
 class _Wallet extends Fake implements NativeService, FiatSource {
+  final bitcoin = _Bitcoin();
+  final delayed = <Asset, Completer<BigInt>>{};
+  Completer<String>? gate;
+  Completer<void>? quoteDelay;
+  int? cached;
+  int preferences = 0;
+  int quoteReads = 0;
+
   // USD values are XRP 600, USDT 350, ETH 250 and 100 for Offline's 0.002 BTC.
   final holdings = {
     Asset.eth: Asset.eth.parseAmount('0.1'),
@@ -47,19 +73,30 @@ class _Wallet extends Fake implements NativeService, FiatSource {
   };
 
   @override
-  Future<BigInt> balance(Asset asset, String address) async =>
-      holdings[asset] ?? BigInt.zero;
+  Future<BigInt> balance(Asset asset, String address) async {
+    final request = delayed[asset];
+    if (request != null) return request.future;
+    return holdings[asset] ?? BigInt.zero;
+  }
 
   @override
-  Future<FiatRates> read() async => FiatRates.decode(
-    '{"data":{"currency":"BTC","rates":{"USD":"50000","AUD":"75000",'
-    '"EUR":"40000","ETH":"20","SOL":"500","BNB":"100","XRP":"25000","USDT":"50000"}}}',
-  );
+  Future<FiatRates> read() async {
+    quoteReads++;
+    if (quoteDelay != null) await quoteDelay!.future;
+    return FiatRates.decode(
+      '{"data":{"currency":"BTC","rates":{"USD":"50000","AUD":"75000",'
+      '"EUR":"40000","ETH":"20","SOL":"500","BNB":"100","XRP":"25000","USDT":"50000"}}}',
+    );
+  }
 
   @override
   void close() {}
 
-  Future<void> open(WidgetTester t, {WeekSource Function()? weeks}) async {
+  Future<void> open(
+    WidgetTester t, {
+    WeekSource Function()? weeks,
+    bool settle = true,
+  }) async {
     t.view
       ..physicalSize = const Size(430, 932)
       ..devicePixelRatio = 1;
@@ -69,11 +106,13 @@ class _Wallet extends Fake implements NativeService, FiatSource {
       const MethodChannel('com.coinsnug.bitcoin/local'),
       (c) async => switch (c.method) {
         'checkStorage' => 'btc-mainnet-v1',
-        'preferences' => 0,
+        'preferences' => preferences,
+        'readFolio' => null,
+        'checkForUpdate' => await gate!.future,
         'readNativeHolds' => <String, String>{},
         'readTokens' => <Object?>[],
         'pending' => '',
-        'readBalance' => null,
+        'readBalance' => cached == null ? null : [cached, 1765000000000],
         'writeBalance' => true,
         _ => throw StateError(c.method),
       },
@@ -92,13 +131,18 @@ class _Wallet extends Fake implements NativeService, FiatSource {
     );
     await t.pumpWidget(
       BitcoinApp(
-        connect: Offline.new,
+        connect: () => bitcoin,
+        checkUpdates: gate != null,
         nativeConnect: () => this,
         prices: () => this,
         weeks: weeks,
       ),
     );
     await t.pumpAndSettle();
+    await unlock(t, settle: settle);
+  }
+
+  Future<void> unlock(WidgetTester t, {bool settle = true}) async {
     await t.tap(find.text('Unlock wallet'));
     for (var i = 0; i < 300 && find.text('Receive').evaluate().isEmpty; i++) {
       await t.runAsync(
@@ -106,7 +150,7 @@ class _Wallet extends Fake implements NativeService, FiatSource {
       );
       await t.pump(const Duration(milliseconds: 30));
     }
-    await t.pumpAndSettle();
+    if (settle) await t.pumpAndSettle();
     expect(find.text('Receive'), findsOneWidget);
   }
 }
@@ -124,9 +168,272 @@ String _order(WidgetTester t) {
 BitcoinPanel _panel(WidgetTester t) =>
     t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
 
+void _unselected(WidgetTester t) {
+  expect(_panel(t).asset, isNull);
+  expect(_panel(t).value, isNull);
+  expect(_panel(t).fiatValue, isNull);
+  expect(find.byKey(const ValueKey('opening-balance')), findsOneWidget);
+  expect(find.byType(BalanceFigure), findsNothing);
+  expect(find.byKey(const ValueKey('price-sparkline')), findsNothing);
+  expect(_order(t), 'BTC ETH SOL BNB XRP USDT');
+  for (final a in Asset.values) {
+    expect(t.widget<Semantics>(_row(a)).properties.selected, isFalse);
+  }
+  final shortcuts = t.widgetList<WalletShortcut>(find.byType(WalletShortcut));
+  expect(shortcuts.map((button) => button.onPressed), [null, null]);
+  expect(t.takeException(), isNull);
+}
+
+void _selectedFirst(WidgetTester t, Asset expected) {
+  expect(_panel(t).asset, expected);
+  expect(_order(t).split(' ').first, expected.symbol);
+  expect(find.byKey(const ValueKey('opening-balance')), findsNothing);
+  for (final a in Asset.values) {
+    expect(t.widget<Semantics>(_row(a)).properties.selected, a == expected);
+  }
+  expect(t.takeException(), isNull);
+}
+
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
   const funded = 'XRP USDT ETH BTC SOL BNB';
+
+  for (final expired in [false, true]) {
+    testWidgets(
+      'Returning from Settings waits for a ${expired ? 'fresh' : 'cancelled'} opening quote',
+      (t) async {
+        final wallet = _Wallet();
+        final first = Completer<void>();
+        if (!expired) wallet.quoteDelay = first;
+        final slow = wallet.delayed[Asset.sol] = Completer<BigInt>();
+        await wallet.open(t, settle: false);
+        await t.pump(const Duration(seconds: 1));
+        _unselected(t);
+        expect(wallet.quoteReads, 1);
+        await t.tap(find.text('Settings'));
+        await t.pumpAndSettle();
+        slow.complete(BigInt.zero);
+        first.complete();
+        await t.pump();
+        if (expired) await t.pump(const Duration(seconds: 91));
+        wallet.quoteDelay = Completer<void>();
+        await t.tap(find.text('Wallet'));
+        await t.pump();
+        _unselected(t);
+        if (!expired) await t.pump(const Duration(seconds: 9));
+        expect(wallet.quoteReads, 2);
+        _unselected(t);
+        wallet.quoteDelay!.complete();
+        await t.pumpAndSettle();
+        _selectedFirst(t, Asset.xrp);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+      variant: android,
+    );
+  }
+
+  testWidgets(
+    'Unlock, cached BTC, staggered networks and late prices show only the winner',
+    (t) async {
+      final wallet = _Wallet()
+        ..cached = 100000000
+        ..gate = Completer<String>()
+        ..quoteDelay = Completer<void>();
+      wallet.bitcoin.delay = Completer<void>();
+      wallet.delayed[Asset.eth] = Completer<BigInt>();
+      wallet.delayed[Asset.xrp] = Completer<BigInt>();
+      final charts = <_DelayedWeek>[];
+      await wallet.open(
+        t,
+        settle: false,
+        weeks: () {
+          final chart = _DelayedWeek();
+          charts.add(chart);
+          return chart;
+        },
+      );
+      _unselected(t);
+      for (var frame = 0; frame < 75; frame++) {
+        if (frame == 5) wallet.gate!.complete('ok');
+        if (frame == 15) wallet.bitcoin.delay!.complete();
+        if (frame == 22) {
+          wallet.delayed[Asset.eth]!.complete(wallet.holdings[Asset.eth]!);
+        }
+        if (frame == 44) {
+          wallet.delayed[Asset.xrp]!.complete(wallet.holdings[Asset.xrp]!);
+        }
+        await t.pump(const Duration(milliseconds: 16));
+        _unselected(t);
+        expect(charts, isEmpty);
+      }
+      wallet.quoteDelay!.complete();
+      await t.pump();
+      _selectedFirst(t, Asset.xrp);
+      expect(_order(t), funded);
+      expect(_panel(t).value, '300 XRP');
+      expect(_panel(t).fiatValue, r'$600.00');
+      expect(charts.single.requested, Asset.xrp);
+      charts.single.closePrice.complete(2);
+      await t.pumpAndSettle();
+      _selectedFirst(t, Asset.xrp);
+      await t.tap(find.text('Receive'));
+      await t.pumpAndSettle();
+      final receive = t.widget<RippleReceive>(find.byType(RippleReceive));
+      expect(receive.asset, Asset.xrp);
+      expect(receive.address, sender[Asset.xrp]);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets('A late Bitcoin result can win without first selecting XRP', (
+    t,
+  ) async {
+    final wallet = _Wallet();
+    wallet.bitcoin
+      ..delay = Completer<void>()
+      ..count = 20;
+    await wallet.open(t, settle: false);
+    await t.pump(const Duration(seconds: 2));
+    _unselected(t);
+    wallet.bitcoin.delay!.complete();
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.btc);
+    expect(_panel(t).value, '0.02 BTC');
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
+
+  testWidgets('An empty wallet falls back to BTC without waiting for a quote', (
+    t,
+  ) async {
+    final wallet = _Wallet()..quoteDelay = Completer<void>();
+    wallet.bitcoin.count = 0;
+    wallet.holdings.clear();
+    await wallet.open(t);
+    _selectedFirst(t, Asset.btc);
+    expect(_panel(t).value, '0 BTC');
+    wallet.quoteDelay!.complete();
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.btc);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
+
+  testWidgets('One funded asset wins even while prices are pending', (t) async {
+    final wallet = _Wallet()..quoteDelay = Completer<void>();
+    wallet.bitcoin.count = 0;
+    wallet.holdings.removeWhere((a, _) => a != Asset.usdt);
+    await wallet.open(t);
+    _selectedFirst(t, Asset.usdt);
+    wallet.quoteDelay!.complete();
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.usdt);
+    await t.tap(find.text('Send'));
+    await t.pumpAndSettle();
+    expect(find.text('Send USDT'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
+
+  testWidgets(
+    'A deliberate Bitcoin tap during loading survives the final response',
+    (t) async {
+      final wallet = _Wallet();
+      wallet.delayed[Asset.xrp] = Completer<BigInt>();
+      await wallet.open(t, settle: false);
+      await t.pump(const Duration(seconds: 1));
+      _unselected(t);
+      await t.tap(_row(Asset.btc));
+      await t.pumpAndSettle();
+      expect(_panel(t).asset, Asset.btc);
+      wallet.delayed[Asset.xrp]!.complete(wallet.holdings[Asset.xrp]!);
+      await t.pumpAndSettle();
+      expect(_order(t), funded);
+      expect(_panel(t).asset, Asset.btc);
+      expect(t.widget<Semantics>(_row(Asset.btc)).properties.selected, isTrue);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets('Failed reads settle without a false zero or a stuck dashboard', (
+    t,
+  ) async {
+    final wallet = _Wallet();
+    wallet.bitcoin.delay = Completer<void>();
+    wallet.delayed[Asset.bnb] = Completer<BigInt>();
+    await wallet.open(t, settle: false);
+    await t.pump(const Duration(seconds: 1));
+    wallet.bitcoin.delay!.completeError(TimeoutException('BTC'));
+    await t.pump();
+    _unselected(t);
+    wallet.delayed[Asset.bnb]!.completeError(TimeoutException('BNB'));
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.xrp);
+    final rows = t.widget<AssetRows>(find.byType(AssetRows));
+    expect(rows.balances[Asset.bnb], '—');
+    expect(rows.balances[Asset.btc], '—');
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
+
+  testWidgets('An unavailable quote uses the same funded order as the list', (
+    t,
+  ) async {
+    final wallet = _Wallet()..quoteDelay = Completer<void>();
+    wallet.bitcoin.count = 0;
+    await wallet.open(t, settle: false);
+    await t.pump(const Duration(seconds: 1));
+    _unselected(t);
+    wallet.quoteDelay!.completeError(TimeoutException('rates'));
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.eth);
+    expect(_panel(t).fiatValue, '—');
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
+
+  testWidgets(
+    'Hidden startup keeps ranking private until balances are revealed',
+    (t) async {
+      final wallet = _Wallet()
+        ..preferences = 1
+        ..quoteDelay = Completer<void>();
+      await wallet.open(t);
+      expect(wallet.quoteReads, 0);
+      expect(_panel(t).concealed, isTrue);
+      expect(_order(t), 'BTC ETH SOL BNB XRP USDT');
+      await t.tap(find.byTooltip('Show balance'));
+      await t.pump();
+      _unselected(t);
+      wallet.quoteDelay!.complete();
+      await t.pumpAndSettle();
+      _selectedFirst(t, Asset.xrp);
+      expect(wallet.quoteReads, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets('Reopening recomputes the leader and ignores the prior session', (
+    t,
+  ) async {
+    final wallet = _Wallet();
+    final lateBalance = wallet.delayed[Asset.sol] = Completer<BigInt>();
+    await wallet.open(t, settle: false);
+    await t.pump(const Duration(seconds: 1));
+    _unselected(t);
+    await t.tap(_row(Asset.eth));
+    await t.pumpAndSettle();
+    expect(_panel(t).asset, Asset.eth);
+    await t.tap(find.byTooltip('Lock'));
+    await t.pumpAndSettle();
+    wallet.delayed.clear();
+    wallet.holdings[Asset.sol] = Asset.sol.parseAmount('10');
+    await wallet.unlock(t);
+    _selectedFirst(t, Asset.sol);
+    lateBalance.complete(BigInt.zero);
+    await t.pumpAndSettle();
+    _selectedFirst(t, Asset.sol);
+    expect(_panel(t).value, '10 SOL');
+    await t.pumpWidget(const SizedBox.shrink());
+  }, variant: android);
 
   testWidgets(
     'An old shortcut cannot open a different network before the next frame',
@@ -161,6 +468,7 @@ void main() {
     (t) async {
       final wallet = _Wallet();
       wallet.holdings[Asset.bnb] = Asset.bnb.parseAmount('2');
+      wallet.holdings[Asset.xrp] = Asset.xrp.parseAmount('1000');
       final reads = <_DelayedWeek>[];
       await wallet.open(
         t,
@@ -187,7 +495,7 @@ void main() {
       );
       expect(t.widget<InkWell>(press).splashFactory, NoSplash.splashFactory);
       expect(reads.map((r) => r.requested), [
-        Asset.btc,
+        Asset.xrp,
         Asset.bnb,
         Asset.eth,
         Asset.bnb,
@@ -203,7 +511,7 @@ void main() {
       expect(_panel(t).week!.values.first, 400);
       expect(_panel(t).week!.values.last, 500);
       reads[1].closePrice.complete(1000);
-      reads[0].closePrice.complete(50000);
+      reads[0].closePrice.complete(2);
       await t.pump(const Duration(milliseconds: 90));
       expect(_panel(t).asset, Asset.bnb);
       expect(_panel(t).week!.change, 25);
@@ -223,9 +531,7 @@ void main() {
       wallet.holdings[Asset.bnb] = Asset.bnb.parseAmount('2');
       await wallet.open(t);
       expect(_order(t), 'BNB XRP USDT ETH BTC SOL');
-      await t.tap(_row(Asset.bnb));
-      await t.pumpAndSettle();
-      expect(_panel(t).asset, Asset.bnb);
+      _selectedFirst(t, Asset.bnb);
       wallet.holdings[Asset.bnb] = Asset.bnb.parseAmount('0.25');
       await t.timedDrag(
         _row(Asset.bnb),
@@ -259,10 +565,7 @@ void main() {
       final wallet = _Wallet();
       await wallet.open(t);
       expect(_order(t), funded);
-      expect(_panel(t).asset, Asset.btc);
-      await t.tap(_row(Asset.xrp));
-      await t.pumpAndSettle();
-      expect(_panel(t).asset, Asset.xrp);
+      _selectedFirst(t, Asset.xrp);
       expect(_panel(t).fiatValue, r'$600.00');
 
       wallet.holdings.remove(Asset.xrp);

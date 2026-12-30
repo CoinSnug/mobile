@@ -1,4 +1,4 @@
-"""CoinSnug 12.8.41 Android source checks. Optional --sdk checks the active Flutter installation."""
+"""CoinSnug 12.8.45 Android source checks. Optional --sdk checks the active Flutter installation."""
 import argparse
 import hashlib
 import json
@@ -36,12 +36,12 @@ def check():
     def contents(relative):
         return (ROOT / relative).read_text("utf-8")
     pub = contents("pubspec.yaml")
-    for value in ("version: 1.0.113+116", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
+    for value in ("version: 1.0.117+120", "  sdk: '>=3.14.4 <4.0.0'", "  flutter: '>=3.50.4'"):
         need(value in pub.splitlines(), "Incorrect SDK constraint or app build")
     need(hashlib.sha256(contents("pubspec.lock").encode()).hexdigest() ==
          "39c39273142ab6123f3a59f9adb88906c811c41bd2c18501d41285094ab82ef7", "Unexpected Dart dependency lock")
     main = contents("lib/main.dart")
-    need("const String appVersion = '1.0.113';" in main, "App label mismatch")
+    need("const String appVersion = '1.0.117';" in main, "App label mismatch")
     for name in ("lib/live.dart", "lib/bitcoin_reader.dart", "lib/fiat.dart"):
         need(".followRedirects = false;" in contents(name), "Check redirect policy in " + name)
     for source in (ROOT / "lib").rglob("*.dart"):
@@ -127,6 +127,17 @@ def check():
          'session.permitsPayment' in contents(native+'DeviceKey.kt'), 'Missing Android payment checks')
     device_key = contents(native+'DeviceKey.kt')
     paper = contents(native+'PaperWallet.kt')
+    wallet = contents('lib/wallet.dart')
+    records = contents(native+'WalletRecords.kt')
+    need('const recoveryWordCounts = [12, 15, 18, 21, 24];' in wallet and
+         'final bytes = Uint8List(32);' in wallet and
+         'words.length != _restoreCount' in main and
+         'for (final n in recoveryWordCounts)' in main and
+         'object WalletEntropy' in records and 'setOf(16, 20, 24, 28, 32)' in records and
+         'WalletEntropy.valid(bytes)' in device_key and
+         'WalletEntropy.valid(entropy)' in contents(native+'DeviceDecrypt.kt') and
+         'WalletEntropy.valid(clear, 48)' in paper and 'clear.copyOfRange(48, clear.size)' in paper,
+         'Check Android recovery lengths and vault format')
     need("unlock('revealBackup', id)" in main and 'recoveryForOwner(bytes, address)' in main and
          'const val REVEAL = "revealBackup"' in paper and
          'action == REVEAL' in paper and 'PaperWallet.REVEAL -> "Show recovery words"' in device_key and
@@ -144,7 +155,7 @@ def check():
     need('distributionSha256Sum='+DIST in props.splitlines()
          and r'distributionUrl=https\://services.gradle.org/distributions/gradle-9.5.0-bin.zip' in props.splitlines(),
          "Unexpected Gradle distribution")
-    need(len(list((ROOT / "test").glob("*_test.dart"))) == 123, "Incomplete test tree")
+    need(len(list((ROOT / "test").glob("*_test.dart"))) == 128, "Incomplete test tree")
     # Device integration and the shared dashboard must ship together.
     need('android.view.WindowManager.LayoutParams.FLAG_SECURE' in bridge and
          'override fun onStop()' in bridge and 'closeSession()' in bridge,
@@ -161,7 +172,12 @@ def check():
     need('family: Manrope' in pub and 'assets/Manrope_700Bold.ttf' in pub and
          'assets/Manrope-OFL.txt' in pub and 'assets/Manrope-OFL.txt' in main,
          'Missing dashboard font or licence.')
-    for asset in ('assets/entry/choice-locked-back.png', 'assets/entry/choice-setup-back.png',
+    need('family: DMMono' in pub and 'assets/DMMono_400Regular.ttf' in pub and
+         'assets/DMMono-OFL.txt' in pub and 'assets/DMMono-OFL.txt' in main and
+         'return SilkReview(' in main and '_BuyKeypad(' in contents('lib/buy_sandbox.dart'),
+         'Check payment review, Buy keypad, font and licence.')
+    for asset in ('assets/DMMono_400Regular.ttf', 'assets/DMMono-OFL.txt',
+                  'assets/entry/choice-locked-back.png', 'assets/entry/choice-setup-back.png',
                   'assets/entry/touch.png', 'assets/entry/pearl-key.png', 'assets/Manrope_700Bold.ttf',
                   'assets/SnugOpen_600SemiBold.ttf', 'assets/app.png', 'assets/inlay.png',
                   base+'res/drawable-xxxhdpi/coinsnug_inlay.png', base+'res/drawable-xxhdpi/coinsnug_wordmark.png'):
@@ -169,9 +185,10 @@ def check():
              "Missing artwork or typeface " + asset)
     for name in ('coin_shield', 'inner_arc', 'pearl_key', 'dashboard_shortcut',
                  'skip_verification', 'reveal_backup', 'dashboard_order', 'eth_activity', 'moonpay_return', 'price_line', 'price_week',
-                 'notification_settings', 'android_session', 'wallet_options_tidal', 'tidal_settings'):
+                 'notification_settings', 'android_session', 'wallet_options_tidal', 'tidal_settings',
+                 'silk_review', 'silk_review_flow', 'buy_keypad', 'restore_lengths', 'recovery_interop'):
         need((ROOT/'test'/(name + '_test.dart')).is_file(), 'Missing regression suite ' + name)
-    print("Android source checks passed for CoinSnug 1.0.113 (116).")
+    print("Android source checks passed for CoinSnug 1.0.117 (120).")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

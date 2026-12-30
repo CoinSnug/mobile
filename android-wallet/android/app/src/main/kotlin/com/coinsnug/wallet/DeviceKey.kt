@@ -101,8 +101,7 @@ internal class DeviceKey(
                     try {
                         val valid = if (call.method == PaperWallet.STATUS) arg == null
                             else AndroidSession.validID(token) &&
-                                (!saving || (list?.size == 2 && bytes?.size == 32 &&
-                                    bytes.any { it != bytes[0] }))
+                                (!saving || (list?.size == 2 && WalletEntropy.valid(bytes)))
                         when {
                             !valid -> reply.success("failed")
                             Build.VERSION.SDK_INT < 30 -> reply.success("unsupported")
@@ -333,14 +332,14 @@ internal class DeviceKey(
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle(when(request.action) {
-                    PaperWallet.DELETE -> "This cannot be undone. You need your 24 words to restore this wallet."
+                    PaperWallet.DELETE -> "This cannot be undone. You need your recovery words to restore this wallet."
                     PaperWallet.SEND, "sendETH", "sendSOL", "sendBNB", "sendXRP", "sendUSDT",
                 "transferCustom" -> "Confirm the payment and network costs you reviewed."
                 "setTrustLimit" -> "Confirm the limit and network costs you reviewed."
                 "returnBTC" -> "Approve a transfer to yourself to attempt cancellation. A Bitcoin fee applies."
                 "cancelETH", "cancelBNB" -> "Approve a zero-value transfer to yourself to attempt cancellation. A network fee applies."
                     PaperWallet.CREATE -> "Protect this wallet with your screen lock or biometrics."
-                    PaperWallet.REVEAL -> "Show the 24 recovery words for all networks in this wallet."
+                    PaperWallet.REVEAL -> "Show the recovery words for all networks in this wallet."
                     else -> "Confirm your identity to continue."
                 })
                 .setAllowedAuthenticators(modes)

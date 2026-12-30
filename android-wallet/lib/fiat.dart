@@ -273,6 +273,11 @@ final class FiatFeed {
   FiatRates? _rates;
   FiatRates? get rates => _rates;
   bool get loading => _pending != null;
+  // A cancelled request can still be waiting out the tab-switch cooldown.
+  // A completed failure leaves the normal refresh timer active, so callers
+  // can use their unpriced fallback immediately.
+  bool get awaitingRates =>
+      _visible && _rates == null && (loading || _refresh?.isActive != true);
   bool _visible = false, _closed = false;
   int _generation = 0;
 

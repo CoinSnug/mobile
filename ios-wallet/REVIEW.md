@@ -1,15 +1,20 @@
-# CoinSnug for iPhone 12.8.41
+# CoinSnug for iPhone 12.8.45
 
-**Version 1.0.113 · Build 116 · com.coinsnug.wallet.bitcoin · 29 December 2026**
+**Version 1.0.117 · Build 120 · com.coinsnug.wallet.bitcoin · 30 December 2026**
 
-See the [public build instructions](../BUILDING.md) for the toolchain and checks. The encrypted wallet, bundle identifier, network accounts and recovery phrase are unchanged. CoinSnug uses the first address on each supported path with no BIP39 passphrase. It does not search other accounts or paths. The iPhone app reads history in the foreground and has no background confirmation alerts. The standard build leaves Buy disabled.
+See the [public build instructions](../BUILDING.md) for the toolchain and checks. The bundle identifier and account paths are unchanged. Existing 24-word wallets need no migration. CoinSnug uses the first address on each supported path with no BIP39 passphrase. It does not search other accounts or paths. The iPhone app reads history in the foreground and has no background confirmation alerts. The standard build leaves Buy disabled.
 
-## What to verify in 12.8.41
+## What to verify in 12.8.45
 
-These checks cover changes since the previous public snapshot. Use the current artwork and control names below when following historical checklists. Repeat with VoiceOver, enlarged text and Reduce Motion.
+Use an empty test installation and synthetic data for these checks. Use the current artwork and control names below when following historical checklists. Repeat with VoiceOver, enlarged text and Reduce Motion.
 
 | Area | What to verify |
 | --- | --- |
+| Restore wallet | On an empty test installation try each English BIP39 length, 12, 15, 18, 21 and 24 words. Check the 24-word default, an incomplete entry, an invalid checksum and a change of length after partial entry. Only a change of length should clear the entry. |
+| Saved backups | With disposable fixtures, check the expected receive addresses after locking and reopening. Confirm that backup review and verification use the original count. Test both an existing 24-word wallet and a newly created one. Creation must always generate 24 words. |
+| First selection | Delay Bitcoin and price responses separately. Check that the first selected balance, row, chart and Receive network agree with the highest-value built-in holding. Try an empty wallet, a hidden balance and a manual choice during loading. A refresh should preserve the manual choice. |
+| Silk payment review | Use fixtures for all six built-in assets and a custom token. Compare the full address, network, amount, fee, tag or memo and token identifier with the draft. For USDT, check that the ETH fee stays separate. Edit the payment, let the review expire and lock during review in separate attempts. Stop before approval. |
+| Buy preview | In the sandbox tests, try the keypad, quick amounts, delete and clear. Check 29, 30, 10,000 and 10,001 in each currency. Only amounts from 30 through 10,000 should reach review. Back should preserve the draft. Check that an ordinary build has no Buy tab. |
 | O · Shield | Compare the Home Screen icon and the smaller icon in iPhone Settings. An upright shield has a lighter left face and darker right face inside the gold coin. A thin gold arc follows the inside of the blue C. Check the transition between launch image and Flutter header, the privacy cover, lock and setup cards, Wallet, Wallet options and **Settings → About CoinSnug**. |
 | Animated artwork | Check loaders and the empty Activity illustration. Use a fixture for **Preparing payment**. The shield should turn with the gold coin, and the separate blue checking illustration should retain its keyhole. |
 | Setup | Watch Orbit settle. The white card should cover part of the Glacier ridges and their gold curve. Check the Signature heading, gold dot and fine divider. Each illustrated Folio row should lead to the correct Create or Restore instructions. Return from each row and verify the settled artwork. |
@@ -32,7 +37,7 @@ Use empty, disposable test wallets on separate installations. Keep your regular 
 1. **Create a wallet.** Write down all 24 words in order. Check that the three-word challenge rejects an incorrect answer and accepts a correct one. Check the guidance on Bitcoin, Ethereum, Solana, BNB Smart Chain and XRP Ledger. The same words restore access to all five networks, including USDT and custom tokens. You may need to add custom tokens again to see them.
 2. **Try Skip verification on a fresh setup.** Leave the warning without accepting it. No prompt should appear. Reopen the warning and confirm the acknowledgement is unchecked and **Skip and save** is disabled. Accept, then cancel device approval. Setup should remain incomplete. Repeat with approval. **Settings → Review backup** should show no successful check. Restore and **Verify backup** should have no skip option.
 3. **Check Save and Restore.** After iPhone approval, watch one full 2.4-second animation before Ripple begins. With reduced motion, the artwork should stay still and the added wait should disappear. Cancel approval and check that the dashboard stays closed. Background the app during the animation and confirm a late reply leaves it locked.
-4. **View the backup.** Open **Settings → Review backup → View recovery words**. Leave the consent screen, then retry and cancel authentication. In both cases the words should stay hidden. Approve a new request and compare all 24 numbered words privately with the test copy. Check there are no copy, share or export actions. Each visit should require fresh consent and iPhone approval, including after **Unlock offline**.
+4. **View the backup.** Open **Settings → Review backup → View recovery words**. Leave the consent screen, then retry and cancel authentication. In both cases the words should stay hidden. Approve a new request and compare all numbered words privately with the test copy. Check there are no copy, share or export actions. Each visit should require fresh consent and iPhone approval, including after **Unlock offline**.
 5. **Hide the words.** Try **Hide words**, dismissing the sheet, switching apps and locking. With the default auto-lock setting, scroll for 60 seconds. Scrolling should never extend the display deadline. Repeat with a shorter auto-lock setting. Interrupt a pending approval and check that a late reply cannot reopen the words.
 6. **Check the reminder.** Viewing the words should leave the verification date unchanged. Use **Verify backup** with the written test copy. Only a successful match should record a new date.
 7. **Inspect both removal warnings.** Open **Settings → Delete wallet** and, on the lock screen, **Wallet options → Delete wallet**. Both routes should explain the consequences for every account and token. Leave the final confirmation blank and choose **Keep wallet**.

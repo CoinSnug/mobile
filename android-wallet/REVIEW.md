@@ -1,15 +1,20 @@
-# CoinSnug for Android 12.8.41
+# CoinSnug for Android 12.8.45
 
-**Version 1.0.113 · Build 116 · com.coinsnug.wallet.bitcoin · Android 11 and later · 29 December 2026**
+**Version 1.0.117 · Build 120 · com.coinsnug.wallet.bitcoin · Android 11 and later · 30 December 2026**
 
 See the [public build instructions](../BUILDING.md) for the toolchain and checks. This source update retains the application ID, Keystore aliases, encrypted storage locations and existing Bitcoin receive address. Keep your installed app and offline backup. Do not uninstall, clear storage or downgrade. Older versions may be unable to read newer pending records.
 
-## What to verify in 12.8.41
+## What to verify in 12.8.45
 
 Use a spare phone or emulator with disposable data. Check small screens, enlarged text, TalkBack and reduced motion. The standard build leaves Buy disabled.
 
 | Area | What to verify |
 | --- | --- |
+| Restore wallet | On an empty test installation try each English BIP39 length, 12, 15, 18, 21 and 24 words. Check the 24-word default, an incomplete entry, an invalid checksum and a change of length after partial entry. Only a change of length should clear the entry. |
+| Saved backups | With disposable fixtures, check the expected receive addresses after locking and reopening. Confirm that backup review and verification use the original count. Test both an existing 24-word wallet and a newly created one. Creation must always generate 24 words. |
+| First selection | Delay Bitcoin and price responses separately. Check that the first selected balance, row, chart and Receive network agree with the highest-value built-in holding. Try an empty wallet, a hidden balance and a manual choice during loading. A refresh should preserve the manual choice. |
+| Silk payment review | Use fixtures for all six built-in assets and a custom token. Compare the full address, network, amount, fee, tag or memo and token identifier with the draft. For USDT, check that the ETH fee stays separate. Edit the payment, let the review expire and lock during review in separate attempts. Stop before approval. |
+| Buy preview | In the sandbox tests, try the keypad, quick amounts, delete and clear. Check 29, 30, 10,000 and 10,001 in each currency. Only amounts from 30 through 10,000 should reach review. Back should preserve the draft. Check that an ordinary build has no Buy tab. |
 | O · Shield | Compare the app icon, splash, headers, cards, Wallet options and About CoinSnug. The upright shield has a lighter left face and darker right face inside the gold coin. A fine gold arc follows the blue C. Check adaptive masks, the tinted monochrome icon, loaders, empty Activity and payment preparation. |
 | Setup | Watch Orbit on launch and return from Recents. The white card overlaps the ice-blue Glacier ridges and gold curve. Check the Signature heading, both illustrated Folio rows and Android Back. Disabling animation should show the final pose immediately. |
 | Lock | Watch Glacier during Silk Wave and Tuck. Press the Pearl key and check the gold arc turns unless motion is disabled. The key and **Unlock wallet** label form one TalkBack button. Each tap should start one approval. Cancel and retry. |
@@ -18,7 +23,7 @@ Use a spare phone or emulator with disposable data. Check small screens, enlarge
 | BNB and dashboard stability | Tap BNB, ETH and BNB again during a refresh. Check the visible logo, balance, chart and Receive network together. No filled price placeholder or stray splash should appear. Hold a row while locking, then unlock. Old gestures must leave the new visit untouched. |
 | Send and Receive | Both white C6 Open buttons should keep their colour through the fades. Check Mosaic on Send and two six-second Silk loops on Receive. For a built-in asset and a custom token, compare the decoded QR value, visible address and copied address. The QR and its margin should stay still. Use fixtures to check camera, fees, Stardust during preparation, Satin during checking and the payment result. |
 | Activity | Check an incoming pending ETH transfer, an outgoing confirmation, delayed indexing, pagination and partial history. A pending row requires matching evidence. Its availability depends on the provider. It never increases the available balance. Check SOL and token amount formatting against full receipt precision. |
-| Settings | Change a display preference and inspect notification controls. Check that **About CoinSnug**, **Wallet options** and **Privacy and support** show version 1.0.113. |
+| Settings | Change a display preference and inspect notification controls. Check that **About CoinSnug**, **Wallet options** and **Privacy and support** show version 1.0.117. |
 
 The Android Activity reader supplements ETH discovery in the foreground. Optional background alerts retain their enrollment and delivery rules. Android protects the app window and ends the native wallet session on stop.
 
@@ -31,7 +36,7 @@ Use empty, disposable test wallets on separate installations. Keep your regular 
 1. **Create a wallet.** Write down all 24 words in order. Check that the three-word challenge rejects an incorrect answer and accepts a correct one. Check the guidance on Bitcoin, Ethereum, Solana, BNB Smart Chain and XRP Ledger. The same words restore access to all five networks, including USDT and custom tokens. You may need to add custom tokens again to see them.
 2. **Try Skip verification on a fresh setup.** Leave the warning without accepting it. No prompt should appear. Reopen the warning and confirm the acknowledgement is unchecked and **Skip and save** is disabled. Accept, then cancel device approval. Setup should remain incomplete. Repeat with approval. **Settings → Review backup** should show no successful check. Restore and **Verify backup** should have no skip option.
 3. **Check Save and Restore.** After Android approval, watch one full 2.4-second animation before Ripple begins. With reduced motion, the artwork should stay still and the added wait should disappear. Cancel approval and check that the dashboard stays closed. Background the app during the animation and confirm a late reply leaves it locked.
-4. **View the backup.** Open **Settings → Review backup → View recovery words**. Leave the consent screen, then retry and cancel authentication. In both cases the words should stay hidden. Approve a new request and compare all 24 numbered words privately with the test copy. Check there are no copy, share or export actions. Each visit should require fresh consent and Android approval, including after **Unlock offline**.
+4. **View the backup.** Open **Settings → Review backup → View recovery words**. Leave the consent screen, then retry and cancel authentication. In both cases the words should stay hidden. Approve a new request and compare all numbered words privately with the test copy. Check there are no copy, share or export actions. Each visit should require fresh consent and Android approval, including after **Unlock offline**.
 5. **Hide the words.** Try **Hide words**, Android Back, switching apps and locking. With the default auto-lock setting, scroll for 60 seconds. Scrolling should never extend the display deadline. Repeat with a shorter auto-lock setting. Interrupt a pending approval and check that a late reply cannot reopen the words.
 6. **Check the reminder.** Viewing the words should leave the verification date unchanged. Use **Verify backup** with the written test copy. Only a successful match should record a new date.
 7. **Inspect both removal warnings.** Open **Settings → Delete wallet** and, on the lock screen, **Wallet options → Delete wallet**. Both routes should explain the consequences for every account and token. Leave the final confirmation blank and choose **Keep wallet**.
@@ -40,7 +45,7 @@ Where available, repeat with biometrics and a device credential. Check Android s
 
 ## Accounts, approvals and storage
 
-The same 24 words derive all built-in accounts. The app continues to read the existing Bitcoin wallet, fee metadata, confirmation preferences, payment history and encrypted pending journal. The package ID and original Bitcoin device key remain unchanged. ETH and USDT use Ethereum. BNB uses BNB Smart Chain. Their address strings match, so check the selected network before sending. SOL uses Solana and XRP uses XRP Ledger. The custom token list includes supported Ethereum, BNB Smart Chain, Solana and XRP Ledger assets. A restored wallet may need the custom list added again.
+One recovery phrase derives all built-in accounts. CoinSnug uses an empty BIP39 passphrase. A different passphrase or account path can produce different addresses. The app continues to read the existing Bitcoin wallet, fee metadata, confirmation preferences, payment history and encrypted pending journal. The package ID and original Bitcoin device key remain unchanged. ETH and USDT use Ethereum. BNB uses BNB Smart Chain. Their address strings match, so check the selected network before sending. SOL uses Solana and XRP uses XRP Ledger. The custom token list includes supported Ethereum, BNB Smart Chain, Solana and XRP Ledger assets. A restored wallet may need the custom list added again.
 
 Every payment, return, cancellation and trust-line change uses its own device confirmation. The native prompt validates the current session and update grant before and after approval. A lock revokes queued replies. Transaction construction, signing, review matching and network preflight stay in the shared app code. A durable reservation must succeed before broadcast. Nonce conflicts, uncertain responses and pending replacements stay reserved until the relevant network checks resolve them. The locked deletion probe returns presence only. New holds on any chain or Bitcoin returns are included in deletion checks. The token list and recent Activity rows are stored separately, encrypted and tied to this wallet. Failed history reads cannot free an input or clear a reservation.
 
@@ -114,7 +119,7 @@ Complete the notification permission, offline, motion, currency and payment case
 
 Use a spare Android phone with a disposable empty wallet. No real transfer is needed.
 
-1. Verify package ID, build 116, signing certificate and target API 36. Upgrade a disposable installation from a previous build through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
+1. Verify package ID, build 120, signing certificate and target API 36. Upgrade a disposable installation from a previous build through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
 2. Cancel an unlock. No wallet or update lookup should run. Unlock normally and check that the dashboard connects without a second connection prompt. Test offline unlock separately, background during the update check, screen lock, recents, process death and a rapid second unlock. Old callbacks must have no effect.
 3. Check Keystore and camera behaviour on a physical phone. Test interrupted approvals and a failed backup check with disposable data. Run device-credential changes only on a dedicated throwaway fixture. Confirm secrets and private UI stay out of captures, logs and backups.
 4. On a Play internal track, test a current, outdated, unavailable and freshly upgraded build. Check that the version requirement survives a restart and an offline launch. Confirm the store link opens the correct listing. Verify recovery remains available. Review transport with controlled test endpoints, including invalid chains and redirects. Do not send real addresses to test services.
