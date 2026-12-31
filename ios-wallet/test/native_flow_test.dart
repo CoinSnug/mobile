@@ -363,29 +363,70 @@ void main() {
         );
       await f.start(t);
       expect(reads, 1);
-      expect(find.text('Est. value · USD'), findsOneWidget);
-      expect(find.text('0.12345678'), findsOneWidget);
+      final row = find.byKey(ValueKey('watched-${token.id}'));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('asset-list')),
+          matching: row,
+        ),
+        findsOneWidget,
+      );
+      final first = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      expect(first.token?.id, token.id);
+      expect(first.value, '0.12345678 USERLABEL');
+      expect(first.fiatValue, r'$123,456.79');
+      for (final asset in Asset.values) {
+        expect(
+          t.getTopLeft(row).dy,
+          lessThan(
+            t.getTopLeft(find.byKey(ValueKey('asset-${asset.symbol}'))).dy,
+          ),
+        );
+      }
+      expect(
+        find.descendant(of: row, matching: find.text('0.12345678')),
+        findsOneWidget,
+      );
       expect(t.widget<Text>(find.byKey(key)).data, r'$123,456.79');
-      await f.tap(t, find.text('USERLABEL'));
+      await f.tap(t, find.byKey(ValueKey('token-details-${token.id}')));
       expect(find.text(f.preciseBalance!), findsOneWidget);
       expect(find.text(r'$123,456.79 USD'), findsOneWidget);
       expect(find.textContaining('DefiLlama'), findsOneWidget);
       f.preciseBalance = '0.000000009999999999';
       await f.tap(t, find.byKey(const ValueKey('refresh-token')));
       expect(find.text(r'< $0.01 USD'), findsOneWidget);
-      expect(find.text('<0.00000001'), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('<0.00000001')),
+        findsOneWidget,
+      );
+      final updated = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      expect(updated.token?.id, token.id);
+      expect(updated.fiatValue, r'< $0.01');
+      expect(updated.value, '<0.00000001 USERLABEL');
       f.failTokenRead = true;
       await f.tap(t, find.byKey(const ValueKey('refresh-token')));
       expect(find.byKey(key), findsNothing);
       expect(find.text(r'< $0.01 USD'), findsNothing);
+      expect(
+        t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).fiatValue,
+        isNot(r'< $0.01'),
+      );
+      final send = t
+          .widgetList<WalletShortcut>(find.byType(WalletShortcut))
+          .singleWhere((s) => s.label == 'Send');
+      expect(send.onPressed, isNull);
       f.failTokenRead = false;
       await f.tap(t, find.byKey(const ValueKey('refresh-token')));
       await f.tap(t, find.byKey(const ValueKey('token-close')));
       expect(find.byKey(key), findsOneWidget);
       await f.tap(t, find.byTooltip('Hide balance'));
       expect(find.byKey(key), findsNothing);
-      expect(find.textContaining('Est. value'), findsNothing);
+      expect(find.byKey(const ValueKey('fiat-balance')), findsNothing);
       expect(find.text('<0.00000001'), findsNothing);
+      expect(
+        t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).concealed,
+        isTrue,
+      );
       final dynamic home = t.state(find.byType(Home));
       home.lock(manual: true);
       await t.pumpAndSettle();
@@ -411,19 +452,46 @@ void main() {
         return PublicTokenPrices(request: (_, __) async => null);
       };
     await f.start(t);
-    expect(find.text('AAA'), findsOneWidget);
+    final token = WatchedToken.fromMap(
+      f.tokens.single as Map<Object?, Object?>,
+    );
+    final row = find.byKey(ValueKey('watched-${token.id}'));
+    expect(
+      find.descendant(of: row, matching: find.text('AAA')),
+      findsOneWidget,
+    );
+    await f.tap(t, row);
+    expect(
+      t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).token?.id,
+      token.id,
+    );
+    expect(
+      t
+          .widgetList<WalletShortcut>(find.byType(WalletShortcut))
+          .singleWhere((s) => s.label == 'Send')
+          .onPressed,
+      isNull,
+    );
+    await f.tap(t, find.text('Receive'));
+    expect(
+      t.widget<RippleReceive>(find.byType(RippleReceive)).tokenSymbol,
+      'AAA',
+    );
+    expect(find.textContaining(token.address), findsOneWidget);
+    expect(f.tokenReads, 0);
     expect(opened, 0);
     await t.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
-    'Custom token survives lock and never changes the selected payment network',
+    'Custom token survives lock and only changes the selected network on a row tap',
     (t) async {
       final f = _Fixture('tokens');
       await f.start(t);
       await f.select(t, Asset.sol);
       Future<void> tap(String id) => f.tap(t, find.byKey(ValueKey(id)));
       await tap('add-token');
+      await tap('token-manual');
       await tap('token-network-eth');
       await t.enterText(
         find.byKey(const ValueKey('token-address')),
@@ -435,14 +503,23 @@ void main() {
       expect(find.text('7.1'), findsOneWidget);
       await tap('save-token');
       expect(f.tokens, hasLength(1));
-      expect(find.text('7.1'), findsOneWidget);
-      expect(find.text('DEMO').hitTestable(), findsOneWidget);
-      await f.tap(t, find.text('DEMO'));
+      final added = WatchedToken.fromMap(
+        f.tokens.single as Map<Object?, Object?>,
+      );
+      final row = find.byKey(ValueKey('watched-${added.id}'));
+      final details = find.byKey(ValueKey('token-details-${added.id}'));
+      expect(
+        find.descendant(of: row, matching: find.text('7.1')),
+        findsOneWidget,
+      );
+      expect(row.hitTestable(), findsOneWidget);
+      await f.tap(t, details);
       await tap('refresh-token');
       expect(find.text('7.2'), findsWidgets);
       await tap('token-close');
       final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
       expect(panel.asset, Asset.sol);
+      expect(panel.token, isNull);
       expect(panel.fiatValue, r'$200.00');
       await f.tap(t, find.text('Receive'));
       expect(
@@ -452,7 +529,13 @@ void main() {
       await f.tap(t, find.byType(BackButton));
       await f.tap(t, find.byTooltip('Hide balance'));
       expect(find.text('7.2'), findsNothing);
-      await f.tap(t, find.text('DEMO'));
+      await f.tap(t, row);
+      expect(
+        t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).token?.id,
+        added.id,
+      );
+      expect(find.text('7.2'), findsNothing);
+      await f.tap(t, details);
       expect(find.text('7.2'), findsNothing);
       expect(
         t.widget<Text>(find.byKey(const ValueKey('token-full-balance'))).data,
@@ -464,9 +547,59 @@ void main() {
       expect(find.text('DEMO'), findsNothing);
       expect(find.byKey(const ValueKey('token-sheet')), findsNothing);
       await f.tap(t, find.text('Unlock wallet'), until: 'Receive');
-      expect(find.text('DEMO'), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('DEMO')),
+        findsOneWidget,
+      );
+      expect(t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).token, isNull);
       expect(f.tokenReads, 3);
-      expect(find.text('7.3'), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('7.3')),
+        findsOneWidget,
+      );
+      expect(f.events, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Removing the selected token invalidates its actions and selects a remaining holding',
+    (t) async {
+      final token = WatchedToken.parse(
+        network: Asset.eth,
+        address: recipient[Asset.eth]!,
+        symbol: 'DEMO',
+      );
+      final f = _Fixture('tokens')..tokens = [token.toMap()];
+      await f.start(t);
+      Future<void> tap(String id) => f.tap(t, find.byKey(ValueKey(id)));
+      await tap('watched-${token.id}');
+      expect(
+        t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).token?.id,
+        token.id,
+      );
+      final old = t
+          .widgetList<WalletShortcut>(find.byType(WalletShortcut))
+          .toList();
+      await tap('token-details-${token.id}');
+      await tap('remove-token');
+      await tap('confirm-remove-token');
+      expect(f.tokens, isEmpty);
+      expect(find.byKey(ValueKey('watched-${token.id}')), findsNothing);
+      for (final shortcut in old) {
+        shortcut.onPressed!();
+      }
+      await t.pumpAndSettle();
+      final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      expect(panel.token, isNull);
+      expect(panel.asset, isNotNull);
+      final selection = find.byKey(ValueKey('asset-${panel.asset!.symbol}'));
+      expect(t.widget<Semantics>(selection).properties.selected, isTrue);
+      await f.tap(t, find.text('Receive'));
+      final receive = t.widget<RippleReceive>(find.byType(RippleReceive));
+      expect(receive.asset, panel.asset);
+      expect(receive.tokenSymbol, isNull);
+      expect(find.textContaining(token.address), findsNothing);
       expect(f.events, isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
     },

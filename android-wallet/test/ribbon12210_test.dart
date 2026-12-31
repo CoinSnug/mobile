@@ -135,100 +135,109 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
-  // Compare the rendered Silk gradient and inlaid emblem.
-  // Sample the face of the C away from its bevel and the button clear of
-  // its engraved edges, label and icon. Avoid platform-specific goldens.
+  // The darker end of Silk shares the cobalt of the Enamel face.
+  // The brighter end is intentionally lighter. Sample both separately,
+  // clear of the bevel, label and icon, so a flat button also fails.
   for (final action in [EngravedAction.unlock, EngravedAction.create]) {
-    testWidgets('${action.label} matches the cobalt in the emblem', (t) async {
-      // Mirror the Android startup preload before inspecting the first frame.
-      await t.pumpWidget(const SizedBox.shrink());
-      await t.runAsync(() async {
-        await Future.wait([
-          precacheImage(wordmark, t.binding.rootElement!),
-          precacheImage(inlayMark, t.binding.rootElement!),
-        ]);
-      });
-      final key = GlobalKey();
-      await t.pumpWidget(
-        MaterialApp(
-          theme: Snug.theme(),
-          home: Scaffold(
-            body: Center(
-              child: RepaintBoundary(
-                key: key,
-                child: SizedBox(
-                  width: 353,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(
-                        width: 353,
-                        height: 375,
-                        child: WelcomeArt(),
-                      ),
-                      SizedBox(
-                        width: 317,
-                        child: EngravedActionButton(
-                          kind: action,
-                          onPressed: () {},
+    testWidgets(
+      '${action.label} keeps the Silk gradient and Enamel cobalt',
+      (t) async {
+        // Mirror the Android startup preload before inspecting the first frame.
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.runAsync(() async {
+          await Future.wait([
+            precacheImage(wordmark, t.binding.rootElement!),
+            precacheImage(inlayMark, t.binding.rootElement!),
+          ]);
+        });
+        final key = GlobalKey();
+        await t.pumpWidget(
+          MaterialApp(
+            theme: Snug.theme(),
+            home: Scaffold(
+              body: Center(
+                child: RepaintBoundary(
+                  key: key,
+                  child: SizedBox(
+                    width: 353,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 353,
+                          height: 375,
+                          child: WelcomeArt(),
                         ),
-                      ),
-                    ],
+                        SizedBox(
+                          width: 317,
+                          child: EngravedActionButton(
+                            kind: action,
+                            onPressed: () {},
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await t.pumpAndSettle();
-      final boundary =
-          key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final data = await t.runAsync(() async {
-        final image = await boundary.toImage();
-        try {
-          return (await image.toByteData())!.buffer.asUint8List();
-        } finally {
-          image.dispose();
-        }
-      });
-      final pixels = data!;
-      List<double> average(Iterable<Offset> samples) {
-        final sum = [0.0, 0.0, 0.0];
-        var count = 0;
-        for (final pt in samples) {
-          final start = 4 * (pt.dy.round() * 353 + pt.dx.round());
-          for (var c = 0; c < 3; c++) {
-            sum[c] += pixels[start + c];
-          }
-          count++;
-        }
-        return sum.map((x) => x / count).toList();
-      }
-
-      final mark = average([
-        for (int i = 0; i <= 48; i++)
-          for (final r in [30.0, 36.0, 42.0])
-            const Offset(176.5, 375 * 146 / 480.15) +
-                Offset.fromDirection(
-                  -1.77 - 4.27 * i / 48,
-                  r * 375 / 480.15 * 227 / 120,
-                ),
-      ]);
-      final button = average([
-        for (int x = 36; x <= 74; x += 2)
-          for (final y in [395.0, 412.0]) ...[
-            Offset(x.toDouble(), y),
-            Offset(353.0 - x, y),
-          ],
-      ]);
-      for (var c = 0; c < 3; c++) {
-        expect(
-          button[c],
-          closeTo(mark[c], 12),
-          reason: 'RGB channel $c, emblem $mark, button $button',
         );
-      }
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+        await t.pumpAndSettle();
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final data = await t.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            return (await image.toByteData())!.buffer.asUint8List();
+          } finally {
+            image.dispose();
+          }
+        });
+        final pixels = data!;
+        List<double> average(Iterable<Offset> samples) {
+          final sum = [0.0, 0.0, 0.0];
+          var count = 0;
+          for (final pt in samples) {
+            final start = 4 * (pt.dy.round() * 353 + pt.dx.round());
+            for (var c = 0; c < 3; c++) {
+              sum[c] += pixels[start + c];
+            }
+            count++;
+          }
+          return sum.map((x) => x / count).toList();
+        }
+
+        final mark = average([
+          for (int i = 0; i <= 48; i++)
+            for (final r in [30.0, 36.0, 42.0])
+              const Offset(176.5, 375 * 146 / 480.15) +
+                  Offset.fromDirection(
+                    -1.77 - 4.27 * i / 48,
+                    r * 375 / 480.15 * 227 / 120,
+                  ),
+        ]);
+        List<double> edge({required bool right}) => average([
+          for (int x = 36; x <= 74; x += 2)
+            for (final y in [395.0, 412.0])
+              Offset(right ? 353.0 - x : x.toDouble(), y),
+        ]);
+        final light = edge(right: false);
+        final dark = edge(right: true);
+        // Reference means for these regions of the approved artwork and
+        // the original Silk ramp, allowing for rasterisation differences.
+        const enamel = [12, 43, 179];
+        const silkStart = [22, 74, 223];
+        const silkEnd = [6, 45, 180];
+        for (var c = 0; c < 3; c++) {
+          final reason = 'RGB channel $c, emblem $mark, Silk $light to $dark';
+          expect(mark[c], closeTo(enamel[c], 9), reason: reason);
+          expect(light[c], closeTo(silkStart[c], 6), reason: reason);
+          expect(dark[c], closeTo(silkEnd[c], 6), reason: reason);
+          expect(dark[c], closeTo(mark[c], 12), reason: reason);
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   }
 }

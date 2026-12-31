@@ -2,6 +2,10 @@ package com.coinsnug.wallet
 
 import java.io.IOException
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -175,6 +179,15 @@ private fun quotaTests() {
     window.pause(true, 30, 652)
     check(window.reserve("getSlot", 1, 10000) == 20652L)
     check(window.reserve("getTransaction", 4, 30652) == 0L)
+    check(ethereumIndexDelay(listOf(evmAddress, 0), evmAddress) == 0)
+    check(ethereumIndexDelay(listOf(evmAddress, 3600L), evmAddress) == 3600)
+    for (bad in listOf(true, -1, 1.0, "1", 3601, 4294967296L))
+        reject { ethereumIndexDelay(listOf(evmAddress, bad), evmAddress) }
+    reject { ethereumIndexDelay(listOf(evmPeer, 0), evmAddress) }
+    reject { ethereumIndexDelay(listOf(evmAddress, 0, null), evmAddress) }
+    reject { ethereumIndexSlot(0) { false } }
+    ethereumIndexSlot(6) { true }
+    reject { ethereumIndexSlot(0) { true } }
 }
 
 private open class Fixture : ChainClient {
@@ -435,9 +448,9 @@ private class SupplementFixture(
 ) : Fixture() {
     var directPage: String? = null
     var operationsPage: String? = null
-    var budget = 0L
+    val budgets = ConcurrentLinkedQueue<Long>()
     override fun bounded(millis: Long): ChainClient {
-        budget = millis
+        budgets.add(millis)
         return this
     }
 
@@ -472,7 +485,8 @@ private fun supplementalTests() {
     val direct = SupplementFixture(listOf(dataItem(3), dataItem(2), dataItem(2)))
     val page = read(direct)
     check(page.complete && page.rows.map { it.height } == listOf(3L, 2L))
-    check(page.rows.all { it.delta == "1" && !it.failed } && direct.budget == 6000L)
+    check(page.rows.all { it.delta == "1" && !it.failed })
+    check(direct.budgets.containsAll(listOf(5000L, 11000L, 7000L, 4000L)))
     val short = read(SupplementFixture(listOf(dataItem(2), dataItem(1)), primary = EvmFixture("ordinary", 1)))
     check(short.complete && short.rows.map { it.id } == listOf(hashId(2), hashId(1)))
     val boundary = read(SupplementFixture(listOf(dataItem(3)) + List(24) { dataItem(2) }))
@@ -508,8 +522,97 @@ private fun supplementalTests() {
     check(dense.next == "ETH.100." + hashId(6))
 }
 
+private fun ethereumRepairTests() {
+    fun read(client: ChainClient) = WatchEvm(client, "ETH", evmAddress).read(null)
+    fun tokenData(i: Int) = dataItem(i).put("txHash", hashId(i)).put("tokenAddress", token)
+        .put("tokenDecimals", 6).put("amount", "99999999999999")
+        .put("from", evmAddress).put("to", evmPeer)
+    fun recovered(base: EvmFixture, entries: List<JSONObject>, more: Boolean = false) =
+        read(object : ChainClient by base {
+            override fun bounded(millis: Long) = this
+            override fun get(url: String): Any {
+                if ("&action=tokentx&" in url) throw IOException()
+                if ("/erc20-transfers?" !in url) return base.get(url)
+                check(url == "https://api.routescan.io/v2/network/mainnet/evm/1/address/$evmAddress/erc20-transfers?limit=25")
+                val link = JSONObject()
+                if (more) link.put("nextToken", "untrusted")
+                return JSONObject().put("items", JSONArray(entries)).put("link", link)
+            }
+        })
+    for (more in listOf(false, true)) {
+        val rows = listOf(tokenData(3).put("tokenAddress", contract), tokenData(2), tokenData(2))
+        val page = recovered(EvmFixture(), rows, more)
+        check(page.complete == !more && page.next == null && page.rows.size == 4)
+        check(page.rows.single { it.asset == "USDT" }.delta == "-5000003")
+    }
+    for ((key, value) in listOf("chainId" to "56", "tokenDecimals" to 18, "from" to contract,
+        "txHash" to hashId(87), "amount" to "5")) {
+        val page = recovered(EvmFixture("ordinary", 1), listOf(tokenData(1).put(key, value)))
+        check(!page.complete && page.rows.single().delta == "1")
+    }
+    val ordinary = EvmFixture("ordinary", 1)
+    val mismatch = read(object : ChainClient by ordinary {
+        override fun bounded(millis: Long) = this
+        override fun rpc(method: String, args: List<Any>, alternate: Boolean): Any {
+            val response = ordinary.rpc(method, args, alternate)
+            if (response is JSONObject && method.startsWith("eth_getTransaction"))
+                response.put("transactionIndex", if (method == "eth_getTransactionReceipt") "0x4" else "0x5")
+            return response
+        }
+    })
+    check(!mismatch.complete && mismatch.rows.isEmpty())
+    // A valid transfer log alone cannot verify a claimed direct payment.
+    val mixed = EvmFixture()
+    val tokenOnly = read(object : ChainClient by mixed {
+        override fun bounded(millis: Long) = this
+        override fun rpc(method: String, args: List<Any>, alternate: Boolean): Any {
+            val response = mixed.rpc(method, args, alternate)
+            if (response is JSONObject && method.startsWith("eth_getTransaction") && args.single() == hashId(2))
+                response.put("from", evmPeer)
+            return response
+        }
+    })
+    check(!tokenOnly.complete && tokenOnly.rows.single { it.id == hashId(2) }.asset == "USDT")
+
+    // A slow token index cannot block repairs to the native transfer index.
+    val ready = CountDownLatch(1)
+    val delayed = EvmFixture("data", 1)
+    val fixed = read(object : ChainClient by delayed {
+        override fun bounded(millis: Long) = this
+        override fun get(url: String): Any {
+            if ("/transactions?" in url) {
+                ready.countDown()
+                return JSONObject().put("items", JSONArray().put(dataItem(1))).put("link", JSONObject())
+            }
+            if ("&action=tokentx&" in url) check(ready.await(4, TimeUnit.SECONDS))
+            return delayed.get(url)
+        }
+    })
+    check(fixed.complete && fixed.rows.single().delta == "1")
+
+    val batch = EvmFixture("ordinary", 6)
+    val current = AtomicInteger()
+    val peak = AtomicInteger()
+    val pairs = (1..6).associate { hashId(it) to CountDownLatch(2) }
+    val checked = read(object : ChainClient by batch {
+        override fun bounded(millis: Long) = this
+        override fun rpc(method: String, args: List<Any>, alternate: Boolean): Any {
+            if (!method.startsWith("eth_getTransaction")) return batch.rpc(method, args, alternate)
+            peak.accumulateAndGet(current.incrementAndGet(), ::maxOf)
+            try {
+                val pair = pairs.getValue(args.single() as String)
+                pair.countDown()
+                check(pair.await(4, TimeUnit.SECONDS))
+                return batch.rpc(method, args, alternate)
+            } finally { current.decrementAndGet() }
+        }
+    })
+    check(checked.complete && peak.get() in 2..6 && checked.rows.map { it.height } == (6L downTo 1L).toList())
+}
+
 private fun evmTests() {
     supplementalTests()
+    ethereumRepairTests()
     val mixed = WatchEvm(EvmFixture(), "ETH", evmAddress).read(null)
     check(mixed.complete && mixed.rows.size == 4)
     val internal = mixed.rows.single { it.id == hashId(1) }

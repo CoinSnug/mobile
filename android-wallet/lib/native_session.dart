@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'wallet.dart' show nativeDestination, signCancellation;
 import 'package:flutter/services.dart';
 import 'assets.dart';
 import 'portfolio.dart' show Movement, NetworkLog;
-import 'portfolio_prices.dart' show ChartMemory, ClosingPrices;
+import 'activity_session.dart';
 import 'native_rpc.dart'
     show
         TokenReader,
@@ -40,11 +41,7 @@ final class NativeSession {
   );
   NetworkLog get ethLog => logFor(Asset.eth);
   NetworkLog get solLog => logFor(Asset.sol);
-  ClosingPrices? activityPrices;
-  final chartMemory = ChartMemory();
-  DateTime? activityPriceCheck;
-  ({String identity, int day, Map<String, Map<int, BigInt>> prices})?
-  tokenCloses;
+  final activity = ActivitySession();
   double activityOffset = 0;
   int activityDays = 30;
   Asset? activityFilter;
@@ -517,10 +514,24 @@ final class NativeSession {
     return data;
   }
 
+  // A zero delay requests one start slot. A positive delay reports a
+  // provider cooldown to the same queue used for ETH and USDT history.
+  Future<void> _ethereumIndexSlot(int seconds) async {
+    if (!await _bound() || _closed) throw const FormatException();
+    final granted = await _observe<bool>('ethereumIndexSlot', [
+      addresses[Asset.eth]!,
+      seconds,
+    ], 7);
+    if (_closed || granted != true) throw const FormatException();
+  }
+
   void online() {
     if (_closed || _service != null) return;
     final client = open();
     _service = client;
+    if (Platform.isAndroid && client is NativeRpc) {
+      client.bindEthereumIndex(_ethereumIndexSlot);
+    }
     if (client is TokenReader) watch.online(client as TokenReader);
     if (client is NativeQueueAware) {
       (client as NativeQueueAware).bindPending(() => pending);
@@ -645,6 +656,13 @@ final class NativeSession {
 
   Iterable<Asset> _assetsOn(Asset network) =>
       addresses.keys.where((a) => a.feeAsset == network);
+
+  // A newly indexed payment can be newer than the last balance poll.
+  // Reconcile only the two assets sharing the Ethereum activity page.
+  Future<void> refreshEthereumBalances() async {
+    if (!connected) return;
+    await _refreshBalances(Asset.eth);
+  }
 
   Future<void> _refreshBalances(Asset network) async {
     if (_closed || _dispatching.containsKey(network)) return;
@@ -936,10 +954,7 @@ final class NativeSession {
     _history.clear();
     _saved.clear();
     _dirty = false;
-    activityPrices = null;
-    chartMemory.clear();
-    activityPriceCheck = null;
-    tokenCloses = null;
+    activity.dispose();
     activityFilter = null;
     activityOffset = 0;
     activityDays = 30;

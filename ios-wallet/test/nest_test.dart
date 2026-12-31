@@ -31,46 +31,63 @@ void main() {
     variant: ios,
   );
 
-  testWidgets('Orbit gates both setup actions at 1170 ms', (t) async {
-    final f = MotionFixture();
-    await f.start(t, empty: true);
-    await t.pump();
-    int previous = 0;
-    for (final ms in [
-      0,
-      250,
-      500,
-      750,
-      1000,
-      1040,
-      1169,
-      1170,
-      1250,
-      1300,
-      1550,
-      1700,
-    ]) {
-      await t.pump(Duration(milliseconds: ms - previous));
-      previous = ms;
-      f.entry(t, empty: true, progress: ms / 1700);
-      // Sample the chosen orbit on both sides of the cards and at rest.
-      if (ms == 250) f.orbit(t, const Offset(95.55, 427.59));
-      if (ms == 500) f.orbit(t, const Offset(174.69, 298.72), behind: true);
-      if (ms == 750) f.orbit(t, const Offset(318.12, 358.14), behind: false);
-      if (ms >= 1040) f.orbit(t, const Offset(201.5, 381.5), behind: false);
-      for (final label in ['Create wallet', 'Restore wallet']) {
+  testWidgets(
+    'Infinity flips once, resolves the title and enables both actions at 1170 ms',
+    (t) async {
+      final f = MotionFixture();
+      await f.start(t, empty: true);
+      await t.pump();
+      int previous = 0;
+      for (final ms in [
+        0,
+        250,
+        370,
+        500,
+        750,
+        1000,
+        1040,
+        1100,
+        1169,
+        1170,
+        1250,
+        1300,
+        1550,
+        1700,
+        1751,
+        1800,
+      ]) {
+        await t.pump(Duration(milliseconds: ms - previous));
+        previous = ms;
+        f.entry(t, empty: true, progress: ms / 1800);
+        if (ms == 250) f.infinityCoin(t, const Offset(196.50, 338.90));
+        if (ms == 370)
+          f.infinityCoin(t, const Offset(196.50, 347.86), reverse: true);
+        if (ms == 500) f.infinityCoin(t, const Offset(195.82, 358.87));
+        if (ms == 750) f.infinityCoin(t, const Offset(190.58, 359.49));
+        if (ms == 1040) f.infinityCoin(t, const Offset(185.16, 383.39));
+        if (ms >= 1100) f.infinityCoin(t, const Offset(185, 381.5));
         expect(
-          find.text(label).hitTestable(),
-          ms < 1170 ? findsNothing : findsOneWidget,
+          find.byKey(const ValueKey('infinity-symbols')),
+          ms >= 1000 && ms < 1620 ? findsOneWidget : findsNothing,
         );
+        if (ms == 1250 || ms == 1800) {
+          expect(find.bySemanticsLabel('Set up your wallet.'), findsOneWidget);
+        }
+        for (final label in ['Create wallet', 'Restore wallet']) {
+          expect(
+            find.text(label).hitTestable(),
+            ms < 1170 ? findsNothing : findsOneWidget,
+          );
+        }
+        expect(unlock, findsNothing);
+        expect(find.text('Wallet options'), findsNothing);
       }
-      expect(unlock, findsNothing);
-      expect(find.text('Wallet options'), findsNothing);
-    }
-    expect(f.calls, ['checkStorage', 'statusBTC']);
-    expect(f.service.events, isEmpty);
-    await t.pumpWidget(const SizedBox.shrink());
-  }, variant: ios);
+      expect(f.calls, ['checkStorage', 'statusBTC']);
+      expect(f.service.events, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: ios,
+  );
 
   for (final hz in [60, 120]) {
     testWidgets(

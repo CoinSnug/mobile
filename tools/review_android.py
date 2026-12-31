@@ -25,7 +25,7 @@ def check_artwork(files, out):
     # needs the additional ZXing notice.
     shared = {k.removeprefix('ios-wallet/'): v for k, v in files.items() if k.startswith('ios-wallet/assets/')}
     android = {k.removeprefix(PREFIX): v for k, v in files.items() if k.startswith(PREFIX+'assets/')}
-    check(android.pop('assets/ZXing-LICENSE.txt', None) and len(shared) == 29 and android == shared,
+    check(android.pop('assets/ZXing-LICENSE.txt', None) and len(shared) == 806 and android == shared,
           'Unexpected shared assets or missing Android scanner notice')
     res = out / 'android/app/src/main/res'
     for density, size in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
@@ -46,6 +46,19 @@ def check_artwork(files, out):
           'Android and iPhone launch wordmarks differ')
 
 
+def check_bundled_assets(bundle, files):
+    prefix = 'base/assets/flutter_assets/'
+    expected = {prefix + k.removeprefix(PREFIX): digest for k, digest in files.items()
+                if k.startswith(PREFIX + 'assets/')}
+    assets = [item for item in bundle.infolist()
+              if item.filename.startswith(prefix + 'assets/') and not item.is_dir()]
+    check(len(assets) == len(expected) and {item.filename for item in assets} == expected.keys(),
+          'Missing, duplicate or unexpected Flutter assets in the bundle')
+    for item in assets:
+        check(sha256(bundle.read(item)).hexdigest() == expected[item.filename],
+              'Stale Flutter asset in the bundle: ' + item.filename)
+
+
 def prepare(files, out):
     for name, checksum in files.items():
         if name.startswith(PREFIX):
@@ -54,7 +67,7 @@ def prepare(files, out):
             raw = (ROOT / name).read_bytes()
             check(sha256(raw).hexdigest() == checksum, 'Source changed during copy')
             target.write_bytes(raw)
-    check('version: 1.0.117+120' in (out/'pubspec.yaml').read_text('utf8').splitlines(),
+    check('version: 1.0.132+135' in (out/'pubspec.yaml').read_text('utf8').splitlines(),
           'Unexpected Android app version')
     check_artwork(files, out)
     (out / 'android/gradlew').chmod(0o755)
@@ -111,6 +124,7 @@ def main():
                           for n in names), 'Unexpected signature')
             check(all('base/lib/'+arch+'/'+lib in names for arch in ('arm64-v8a','x86_64')
                       for lib in ('libapp.so','libflutter.so')), 'Missing native library')
+            check_bundled_assets(z, files)
         output = ROOT / 'android-wallet/build/review/CoinSnug-review-unsigned.aab'
         output.parent.mkdir(parents=True, exist_ok=True)
         check(output.resolve() == output, 'Refusing to write through a link')

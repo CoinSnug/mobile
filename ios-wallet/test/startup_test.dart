@@ -111,7 +111,7 @@ void main() {
         empty ? findsNothing : findsOneWidget,
       );
       expect(
-        find.byKey(ValueKey(empty ? 'setup-orbit' : 'silk-wave')),
+        find.byKey(ValueKey(empty ? 'setup-infinity' : 'silk-wave')),
         findsOneWidget,
       );
       expect(find.byTooltip('Privacy and support'), findsOneWidget);

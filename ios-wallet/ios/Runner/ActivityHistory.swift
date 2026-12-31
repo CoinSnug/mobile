@@ -95,8 +95,8 @@ struct ChainClient {
 
 private enum ChainReadError: Error { case invalid, limited(Int) }
 
-// The three address streams and archive receipt lookups share the keyless
-// Routescan allowance. Space starts across concurrent history reads.
+// Native and watched-token history share the keyless Routescan allowance.
+// Space starts across all concurrent index, repair and archive reads.
 struct EthereumIndexWindow {
     private var nextStart: UInt64 = 0
 
@@ -112,7 +112,7 @@ struct EthereumIndexWindow {
     }
 }
 
-private actor EthereumIndexQuota {
+actor EthereumIndexQuota {
     static let shared = EthereumIndexQuota()
     @TaskLocal static var deadline: UInt64 = .max
     private var window = EthereumIndexWindow()
@@ -129,12 +129,14 @@ private actor EthereumIndexQuota {
     }
 
     func reserve() async throws {
+        let stop = min(Self.deadline, DispatchTime.now().uptimeNanoseconds + 5_000_000_000)
         while true {
             try Task.checkCancellation()
             let now = DispatchTime.now().uptimeNanoseconds
+            guard now + 250_000_000 < stop else { throw ChainReadError.limited(0) }
             guard let nextStart = window.reserve(now: now) else { return }
             guard nextStart < now + 3_000_000_000,
-                  nextStart + 250_000_000 < Self.deadline else { throw ChainReadError.limited(0) }
+                  nextStart + 250_000_000 < stop else { throw ChainReadError.limited(0) }
             try await Task.sleep(nanoseconds: nextStart - now)
         }
     }
@@ -263,8 +265,12 @@ private final class ChainResponse: NSObject, URLSessionDataDelegate, @unchecked 
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        if let http = response as? HTTPURLResponse, http.statusCode == 429 {
-            retryAfter = min(3600, max(1, Int(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 10))
+        if let http = response as? HTTPURLResponse {
+            let delay = http.value(forHTTPHeaderField: "Retry-After")
+            if http.statusCode == 429 ||
+                (url.host == "api.routescan.io" && http.statusCode == 503 && delay != nil) {
+                retryAfter = min(3600, max(1, Int(delay ?? "") ?? 10))
+            }
         }
         accepted = !accepted && (response as? HTTPURLResponse)?.statusCode == 200 &&
             response.url == url && response.expectedContentLength <= Int64(Self.limit)
@@ -292,7 +298,9 @@ extension ChainClient {
             do {
                 let result = try await ChainResponse(url).fetch(budget: EthereumIndexQuota.budget())
                 if let object = result as? [String: Any], object["status"] as? String == "0",
-                   let error = object["result"] as? String, error.lowercased().contains("rate limit") {
+                   [object["message"], object["result"]].contains(where: {
+                       ($0 as? String)?.lowercased().contains("rate limit") == true
+                   }) {
                     throw ChainReadError.limited(2)
                 }
                 return result
@@ -954,6 +962,8 @@ enum EVMHistory {
         let stamp: Int
         let height: Int?
         var block: String?
+        var expectsToken = false
+        var expectsDirect = false
         var traces = [Trace]()
         var key: Int { height ?? stamp }
     }
@@ -962,6 +972,7 @@ enum EVMHistory {
         var list = [Candidate]()
         var complete = true
         var boundary: Int?
+        var exhausted = false
     }
 
     private static func discover(_ client: ChainClient, network: String, address: String,
@@ -1031,7 +1042,8 @@ enum EVMHistory {
                 guard stamp >= 1_438_269_973, key <= previous else { throw Failure.invalid }
                 let hash = try hex(entry["hash"], count: 64)
                 let block = try optional(entry["blockHash"]).map { try hex($0, count: 64) }
-                var item = Candidate(id: hash, stamp: stamp, height: height, block: block)
+                var item = Candidate(id: hash, stamp: stamp, height: height, block: block,
+                                     expectsToken: action == "tokentx", expectsDirect: action == "txlist")
                 if action == "tokentx" {
                     guard try hex(entry["contractAddress"], count: 40) == tether,
                           try number(entry["tokenDecimal"], upper: 6) == 6 else { throw Failure.invalid }
@@ -1062,16 +1074,22 @@ enum EVMHistory {
         return feed
     }
 
-    // An apparently successful index can silently stop early. Cross-check
-    // only short/degraded native streams with one fixed Data API window.
-    // Ignore provider links. All candidates still go through evidence().
+    // The Data API can still respond when the compatible API is short,
+    // down or malformed. Ignore provider links. Each hash must pass the
+    // same transaction and receipt checks as a primary candidate.
     private static func supplement(_ client: ChainClient, source: ChainClient, address: String,
-                                   before: Int?, operations: Bool) async throws -> Feed {
+                                   before: Int?, action: String) async throws -> Feed {
         try Task.checkCancellation()
+        let operations = action == "txlistinternal"
+        let tokens = action == "tokentx"
         let limit = 25
         let clock = ISO8601DateFormatter()
         var path = mainnet + "address/" + address
-        if operations {
+        if tokens {
+            // This address endpoint has no contract or block filter. Only
+            // an exhausted response can cover a missing USDT stream.
+            path += "/erc20-transfers?limit=\(limit)"
+        } else if operations {
             path += "/internal-operations?sort=desc&limit=\(limit)"
             if let before {
                 // This endpoint accepts exclusive UTC timestamps only. Use
@@ -1108,11 +1126,16 @@ enum EVMHistory {
                 guard height <= (before ?? Int.max) else { continue }
                 if let last, height > last { feed.complete = false }
                 last = height
-                let id = try hex(raw[operations ? "txHash" : "id"], count: 64)
+                if tokens {
+                    guard try hex(raw["tokenAddress"], count: 40) == tether else { continue }
+                    if let decimals = optional(raw["tokenDecimals"]),
+                       try number(decimals, upper: 6) != 6 { throw Failure.invalid }
+                }
+                let id = try hex(raw[operations || tokens ? "txHash" : "id"], count: 64)
                 guard !conflicts.contains(id) else { continue }
                 parent = id
                 let block: String?
-                if operations { block = nil } else { block = try hex(raw["blockHash"], count: 64) }
+                if operations || tokens { block = nil } else { block = try hex(raw["blockHash"], count: 64) }
                 // Block timestamps are whole seconds. Accept canonical UTC
                 // with or without zero milliseconds, rejecting invalid dates.
                 let utc = time.hasSuffix(".000Z") ? String(time.dropLast(5)) + "Z" : time
@@ -1122,7 +1145,8 @@ enum EVMHistory {
                 if let prior = items[id], prior.height != height || prior.block != block || prior.stamp != stamp {
                     throw Failure.invalid
                 }
-                var candidate = items[id] ?? Candidate(id: id, stamp: stamp, height: height, block: block)
+                var candidate = items[id] ?? Candidate(id: id, stamp: stamp, height: height, block: block,
+                                                       expectsToken: tokens, expectsDirect: action == "txlist")
                 if operations {
                     // A trace is index evidence, not a receipt log. Require a
                     // successful operation and a successful parent in verify().
@@ -1143,7 +1167,7 @@ enum EVMHistory {
                 } else {
                     let from = try hex(raw["from"], count: 40)
                     let to = try recipient(raw["to"])
-                    guard raw["type"] as? String == "evm_tx", from == address || to == address
+                    guard tokens || raw["type"] as? String == "evm_tx", from == address || to == address
                     else { throw Failure.invalid }
                 }
                 items[id] = candidate
@@ -1152,8 +1176,17 @@ enum EVMHistory {
                 if let parent { items[parent] = nil; conflicts.insert(parent) }
             }
         }
-        let token = (body["link"] as? JSON)?["nextToken"] as? String
-        if entries.count == limit || token?.isEmpty == false {
+        let link = body["link"] as? JSON
+        let token = link?["nextToken"] as? String
+        feed.exhausted = entries.count < limit && link != nil &&
+            optional(link?["next"]) == nil && optional(link?["nextToken"]) == nil
+        if tokens {
+            // A full, unrelated token window must never advance or mask
+            // the native ETH cursor. Keep any located USDT rows for retry.
+            if entries.count == limit || token?.isEmpty == false || optional(link?["next"]) != nil {
+                feed.complete = false
+            }
+        } else if entries.count == limit || token?.isEmpty == false {
             feed.boundary = last
             if last == nil { feed.complete = false }
             // Never add part of a split trace set to a wallet's net ETH.
@@ -1243,7 +1276,9 @@ enum EVMHistory {
     private struct Net {
         var value = Decimal.zero
         var peers = Set<String>()
+        var involvesOwner = false
         mutating func add(_ who: String, _ from: String, _ to: String?, _ amount: Decimal) {
+            if from == who || to == who { involvesOwner = true }
             guard amount > 0, from != to else { return }
             if from == who {
                 value -= amount
@@ -1275,7 +1310,7 @@ enum EVMHistory {
                 return "0x" + value.suffix(40)
             }
             let amount = try units(log["data"], abi: true)
-            if amount > 0 { result.add(address, try account(topics[1]), try account(topics[2]), amount) }
+            result.add(address, try account(topics[1]), try account(topics[2]), amount)
         }
         return result
     }
@@ -1307,6 +1342,8 @@ enum EVMHistory {
               try recipient(record["to"]) == target else { throw Failure.invalid }
         if let chain = optional(tx["chainId"]), try quantity(chain) != (network == "ETH" ? 1 : 56) { throw Failure.invalid }
 
+        if network == "ETH", let a = optional(tx["transactionIndex"]), let b = optional(record["transactionIndex"]),
+           try quantity(a) != quantity(b) { throw Failure.invalid }
         let own = sender == address
         let nonce = own ? try? quantity(tx["nonce"]) : nil
         var native = Net()
@@ -1363,6 +1400,10 @@ enum EVMHistory {
                                  delta: text(token.value), fee: "0", peer: token.peer, failed: false,
                                  nonce: nonce))
         }
+        // A well-formed but unrelated receipt cannot close a discovery gap.
+        // Keep independently established native transfers and fees visible.
+        if item.expectsToken && !token.involvesOwner { allEvents = false }
+        if item.expectsDirect && !own && target != address { allEvents = false }
         return Verified(rows: rows, sent: own, complete: allEvents)
     }
 
@@ -1397,6 +1438,16 @@ enum EVMHistory {
     }
 
     private static func head(_ client: ChainClient, network: String) async throws -> (Int, Int) {
+        // Bound each of the two possible ETH head reads separately. A
+        // non-responsive primary must leave time to identify the archive.
+        let deadline = network == "ETH" ? min(EthereumIndexQuota.deadline,
+            DispatchTime.now().uptimeNanoseconds + 5_000_000_000) : EthereumIndexQuota.deadline
+        return try await EthereumIndexQuota.$deadline.withValue(deadline) {
+            try await readHead(client, network: network)
+        }
+    }
+
+    private static func readHead(_ client: ChainClient, network: String) async throws -> (Int, Int) {
         async let chain = client.rpc(network, "eth_chainId", [])
         async let finalBlock = client.rpc(network, "eth_getBlockByNumber", ["finalized",false])
         let identity = try await chain
@@ -1471,73 +1522,86 @@ enum EVMHistory {
         var items = [String:Candidate]()
         var conflicts = Set<String>()
         var responding = 0
-        var crossChecks = [Bool]()
-        await withTaskGroup(of: (String, Feed?).self) { group in
+        // A slow token request used to consume two full HTTP timeouts and
+        // hold up both native cross-checks. Start each repair independently.
+        // Preserve at least 12s of the page for transaction/receipt evidence.
+        let now = DispatchTime.now().uptimeNanoseconds
+        let end = eth ? min(EthereumIndexQuota.deadline - 12_000_000_000, now + 11_000_000_000)
+                      : EthereumIndexQuota.deadline
+        let primaryEnd = eth ? min(end, now + 7_000_000_000) : end
+        var primary = [String: Feed]()
+        var repairs = [String: Feed]()
+        await withTaskGroup(of: (String, Feed?, Feed?).self) { group in
             for action in actions {
                 group.addTask {
-                    let feed = try? await discover(client, network: network, address: who, action: action, before: bound)
-                    return (action, feed)
+                    let feed = await EthereumIndexQuota.$deadline.withValue(primaryEnd) {
+                        try? await discover(client, network: network, address: who, action: action, before: bound)
+                    }
+                    guard eth, !Task.isCancelled,
+                          feed?.complete != true || (action != "tokentx" && feed?.boundary == nil)
+                    else { return (action, feed, nil) }
+                    let limit = min(end, DispatchTime.now().uptimeNanoseconds + 4_000_000_000)
+                    let extra = await EthereumIndexQuota.$deadline.withValue(limit) {
+                        try? await supplement(client, source: source, address: who, before: bound, action: action)
+                    }
+                    return (action, feed, extra)
                 }
             }
-            for await (action, feed) in group {
-                if (action == "txlist" || action == "txlistinternal") &&
-                   (feed?.complete != true || feed?.boundary == nil) {
-                    crossChecks.append(action == "txlistinternal")
-                }
-                guard let feed = feed else { complete = false; continue }
-                responding += 1
-                complete = complete && feed.complete
-                cutoff = max(cutoff,feed.boundary ?? 0)
-                for item in feed.list {
-                    if conflicts.contains(item.id) { continue }
-                    if var existing = items[item.id] {
-                        guard existing.height == item.height, existing.stamp == item.stamp,
-                              existing.block == nil || item.block == nil || existing.block == item.block else {
-                            complete = false
-                            conflicts.insert(item.id)
-                            items[item.id] = nil
-                            continue
-                        }
-                        existing.block = existing.block ?? item.block
-                        existing.traces += item.traces
-                        items[item.id] = existing
-                    } else { items[item.id] = item }
-                }
+            for await (action, feed, extra) in group {
+                primary[action] = feed
+                repairs[action] = extra
             }
         }
         try Task.checkCancellation()
-        // Leave time for receipt checks even if the supplemental index is
-        // slow. A degraded primary stream stays partial for a later retry.
-        if !crossChecks.isEmpty {
-            let end = min(EthereumIndexQuota.deadline, DispatchTime.now().uptimeNanoseconds + 6_000_000_000)
-            await withTaskGroup(of: Feed?.self) { group in
-                for operations in crossChecks {
-                    group.addTask {
-                        await EthereumIndexQuota.$deadline.withValue(end) {
-                            try? await supplement(client, source: source, address: who, before: bound,
-                                                  operations: operations)
-                        }
-                    }
+        // Merge primaries before supplements regardless of response order.
+        // Conflicting primary facts quarantine the hash. An optional source
+        // cannot overwrite independent, valid primary evidence.
+        for action in actions {
+            guard let feed = primary[action] else {
+                // Only a full replacement for an absent ID list is enough.
+                // Missing traces or malformed primary rows remain retryable.
+                if action == "txlistinternal" || repairs[action]?.complete != true ||
+                    repairs[action]?.exhausted != true { complete = false }
+                continue
+            }
+            responding += 1
+            complete = complete && feed.complete
+            cutoff = max(cutoff, feed.boundary ?? 0)
+            for item in feed.list where !conflicts.contains(item.id) {
+                guard var existing = items[item.id] else { items[item.id] = item; continue }
+                guard existing.height == item.height, existing.stamp == item.stamp,
+                      existing.block == nil || item.block == nil || existing.block == item.block else {
+                    complete = false
+                    conflicts.insert(item.id)
+                    items[item.id] = nil
+                    continue
                 }
-                for await extra in group {
-                    guard let extra else { continue }
-                    if !extra.list.isEmpty { responding += 1 }
-                    complete = complete && extra.complete
-                    cutoff = max(cutoff, extra.boundary ?? 0)
-                    for item in extra.list where !conflicts.contains(item.id) {
-                        guard var existing = items[item.id] else { items[item.id] = item; continue }
-                        guard existing.height == item.height, existing.stamp == item.stamp,
-                              existing.block == nil || item.block == nil || existing.block == item.block else {
-                            complete = false
-                            continue
-                        }
-                        existing.block = existing.block ?? item.block
-                        // opIndex and traceId are unrelated identifiers.
-                        // Never combine both representations of one trace set.
-                        if existing.traces.isEmpty { existing.traces = item.traces }
-                        items[item.id] = existing
-                    }
+                existing.block = existing.block ?? item.block
+                existing.expectsToken = existing.expectsToken || item.expectsToken
+                existing.expectsDirect = existing.expectsDirect || item.expectsDirect
+                existing.traces += item.traces
+                items[item.id] = existing
+            }
+        }
+        for action in actions {
+            guard let extra = repairs[action] else { continue }
+            if !extra.list.isEmpty { responding += 1 }
+            complete = complete && extra.complete
+            cutoff = max(cutoff, extra.boundary ?? 0)
+            for item in extra.list where !conflicts.contains(item.id) {
+                guard var existing = items[item.id] else { items[item.id] = item; continue }
+                guard existing.height == item.height, existing.stamp == item.stamp,
+                      existing.block == nil || item.block == nil || existing.block == item.block else {
+                    complete = false
+                    continue
                 }
+                existing.block = existing.block ?? item.block
+                existing.expectsToken = existing.expectsToken || item.expectsToken
+                existing.expectsDirect = existing.expectsDirect || item.expectsDirect
+                // opIndex and traceId are unrelated identifiers.
+                // Never combine both representations of one trace set.
+                if existing.traces.isEmpty { existing.traces = item.traces }
+                items[item.id] = existing
             }
         }
         try Task.checkCancellation()
@@ -1586,12 +1650,21 @@ enum EVMHistory {
         var rows = [ChainRow]()
         var sentCount = 0
         await withTaskGroup(of: Verified?.self) { group in
-            for item in selected {
-                group.addTask {
-                    try? await verify(verifier, network: network, address: who, item: item, tip: tip, tipTime: stamp)
-                }
+            // Each candidate issues two RPCs. Keep up to three ETH pairs
+            // in flight, starting the next pair as soon as a slot opens.
+            let parallel = eth ? 3 : pageSize
+            var queue = selected.makeIterator()
+            let check: @Sendable (Candidate) async -> Verified? = { item in
+                try? await verify(verifier, network: network, address: who, item: item, tip: tip, tipTime: stamp)
+            }
+            for _ in 0..<parallel {
+                guard let item = queue.next() else { break }
+                group.addTask { await check(item) }
             }
             for await batch in group {
+                if !Task.isCancelled, let item = queue.next() {
+                    group.addTask { await check(item) }
+                }
                 if let batch {
                     rows += batch.rows
                     if batch.sent { sentCount += 1 }

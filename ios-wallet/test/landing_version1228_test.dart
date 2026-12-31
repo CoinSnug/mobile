@@ -78,7 +78,7 @@ void main() {
             expect(t.getRect(accent).right, lessThan(t.getRect(rule).right));
             expect(t.getRect(accent).bottom, lessThan(t.getRect(details).top));
             final cards = t.getRect(
-              find.byKey(ValueKey(empty ? 'setup-orbit' : 'silk-wave')),
+              find.byKey(ValueKey(empty ? 'setup-infinity' : 'silk-wave')),
             );
             expect(
               t.getRect(details).bottom,

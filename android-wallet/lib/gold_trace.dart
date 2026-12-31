@@ -6,10 +6,13 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import 'dashboard.dart' show WalletShortcut;
 import 'finish.dart';
+import 'price_week.dart' show PriceWeek;
 import 'motion.dart' show wordmark;
+import 'token_prices.dart' show TokenQuote;
 
-/// Only the public shortcut geometry crosses the route change. No image of
-/// the wallet, address, balance or previous widget tree is retained.
+/// The echo starts at the actual press scale, including a held touch.
+/// Retain only geometry, the public market line and the entrance progress.
+/// Never cache an image of the wallet, a balance or an old widget tree.
 class TraceVisit {
   TraceVisit({
     required this.clock,
@@ -17,16 +20,44 @@ class TraceVisit {
     required this.receive,
     required this.sendButton,
     required this.receiveButton,
-    required this.sendEnabled,
-    required this.band,
+    required this.panel,
+    required this.week,
+    required this.loadingWeek,
+    this.quotes = const {},
+    required this.opening,
+    required this.ripple,
   });
   final Animation<double> clock;
   final Rect viewport;
   double get toolbarBottom => viewport.top;
-  final bool receive, sendEnabled;
-  final Rect sendButton, receiveButton, band;
+  final bool receive, ripple, loadingWeek;
+  final double opening;
+  final PriceWeek? week;
+  final Map<String, TokenQuote> quotes;
+  final Rect panel;
+  final ShortcutFace sendButton, receiveButton;
   final target = GlobalKey();
-  Rect get origin => receive ? receiveButton : sendButton;
+  Rect get origin => (receive ? receiveButton : sendButton).rect;
+
+  // Measure inside PressScale, retaining the unscaled layout box so large
+  // text never wraps differently on the first frame of a transition.
+  static ShortcutFace? face(GlobalKey key) {
+    final context = key.currentContext;
+    final visible = bounds(key);
+    if (context == null || visible == null) return null;
+    final size = context.size;
+    if (size == null || size.isEmpty) return null;
+    final button = context.findAncestorWidgetOfExactType<WalletShortcut>();
+    return (
+      rect: Rect.fromCenter(
+        center: visible.center,
+        width: size.width,
+        height: size.height,
+      ),
+      scale: visible.width / size.width,
+      enabled: button?.onPressed != null,
+    );
+  }
 
   static Rect? bounds(GlobalKey key, {bool viewport = false}) {
     final render = key.currentContext?.findRenderObject();
@@ -39,6 +70,8 @@ class TraceVisit {
     return rect.isFinite && !rect.isEmpty ? rect : null;
   }
 }
+
+typedef ShortcutFace = ({Rect rect, double scale, bool enabled});
 
 /// Installed in a fixed position so starting or ending the artwork never
 /// remounts a field, changes focus or resets a scroll position.
@@ -160,7 +193,7 @@ class GoldTraceOverlay extends StatelessWidget {
     final selected = incoming == visit.receive;
     final bounds = incoming ? visit.receiveButton : visit.sendButton;
     return Positioned.fromRect(
-      rect: bounds.shift(-visit.viewport.topLeft),
+      rect: bounds.rect.shift(-visit.viewport.topLeft),
       child: AnimatedBuilder(
         animation: visit.clock,
         child: RepaintBoundary(
@@ -179,13 +212,17 @@ class GoldTraceOverlay extends StatelessWidget {
               ? _smooth(t, .113, .347)
               : _smooth(t, .082, .339);
           return Opacity(
-            opacity: (1 - fade) * (!incoming && !visit.sendEnabled ? .55 : 1),
+            opacity: (1 - fade) * (bounds.enabled ? 1 : .55),
             child: Transform.translate(
               offset: Offset(
                 selected ? 0 : (incoming ? 7 : -7) * e,
                 (selected ? -16 : 12) * e,
               ),
-              child: Transform.scale(scale: scale, child: child),
+              child: Transform.scale(
+                scale:
+                    scale * ui.lerpDouble(bounds.scale, 1, _smooth(t, 0, .12))!,
+                child: child,
+              ),
             ),
           );
         },
@@ -273,12 +310,12 @@ class TraceLeadIn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final top = visit.toolbarBottom;
-    final band = visit.band;
+    final band = visit.panel;
     final rowsTop = math.max(
-      visit.sendButton.bottom,
-      visit.receiveButton.bottom,
+      visit.sendButton.rect.bottom,
+      visit.receiveButton.rect.bottom,
     );
-    final balanceHeight = band.height - 13;
+    final balanceHeight = band.height;
     final content = [balance, payments];
     Widget portion(int i) {
       return Positioned(

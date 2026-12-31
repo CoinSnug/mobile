@@ -1,5 +1,22 @@
 # CoinSnug changelog
 
+## Android and iPhone 12.8.60 · 31 December 2026
+
+**[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.132 (build 135) · Source update**
+
+Both platforms include the following changes since [12.8.45](https://github.com/CoinSnug/mobile/tree/ae043bbe87cc578396f6b3e626f8393b54ae02d2).
+
+- **Enamel artwork.** The blue C and gold coin appear on the launcher, splash screen, lock and setup cards, headers, Help, About and animated emblems. The colour launcher artwork uses the 90.31% scale introduced on iPhone. Android includes a monochrome icon for themed launchers. The visual tests now measure the Enamel and Silk button colours separately.
+- **Setup and Wallet.** Infinity plays on startup and return when no wallet is saved. Sky ribbons and white Send and Receive buttons stay visible during the dashboard transitions.
+- **Custom tokens.** Search a bundled directory or enter an identifier manually. Selecting a result checks the asset on its network. Saved tokens join the main list, opening selection, seven-day charts and payment shortcuts. See [directory sources and artwork](NOTICES.md#token-directory-and-emblems).
+- **Portfolio and history.** The Porcelain chart centres the portfolio total and highlights the selected date and value. The online dashboard starts loading Activity. The first chart can show partial data at five seconds, with a warning for each outstanding network at ten seconds. Changing tabs retains the current unlock’s history. Lock clears that session.
+- **Ethereum.** Direct transfers, internal calls and USDT transfers can recover independently after a failed lookup. Ethereum tokens share provider rate limits with ETH. Receipt checks now cover missing blocks and conflicting transaction positions.
+- **Wallet removal.** When the initial Bitcoin read is unavailable, a verified empty recheck with no pending payments can proceed to approval. Changed balances and failed checks produce a visible warning. An unreadable payment record stops the operation.
+
+**Android Windows fix (Fix1).** The [token catalogue test](android-wallet/test/token_catalogue_test.dart) converts Windows path separators to forward slashes before comparing files with Flutter asset keys. It still checks for missing and unexpected emblems. The fix changes only the test.
+
+The [source snapshot](SNAPSHOT.md) includes review tools and synthetic test fixtures. Android retains optional background alerts. iPhone keeps foreground history checks. Standard builds keep Buy disabled.
+
 ## Android and iPhone 12.8.45 · 30 December 2026
 
 **[Android](android-wallet/REVIEW.md) and [iPhone](ios-wallet/REVIEW.md) · 1.0.117 (build 120) · Source update**

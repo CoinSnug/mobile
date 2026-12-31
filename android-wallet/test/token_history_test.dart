@@ -268,6 +268,87 @@ _Map _page(List<_Map> entries, {int? next}) => {
 };
 
 void main() {
+  test(
+    'ETH token index waits for its shared slot while BNB can load',
+    () async {
+      final waiting = Completer<void>();
+      final grant = Completer<void>();
+      final eth = _Chain(Asset.eth)..discovery([]);
+      final bnb = _Chain(Asset.bnb)..discovery([]);
+      eth.rpc.bindEthereumIndex((seconds) async {
+        expect(seconds, 0);
+        waiting.complete();
+        await grant.future;
+      });
+      bnb.rpc.bindEthereumIndex((_) async => fail('BNB used Ethereum quota'));
+      final reading = eth.read();
+      await waiting.future;
+      expect((await bnb.read()).complete, isTrue);
+      expect(eth.urls, isEmpty);
+      grant.complete();
+      expect((await reading).complete, isTrue);
+      expect(eth.urls.single.host, 'api.routescan.io');
+    },
+  );
+
+  test(
+    'Denied ETH token slots cannot start index or fallback requests',
+    () async {
+      final c = _Chain(Asset.eth)..discovery([]);
+      c.rpc.bindEthereumIndex((_) async => throw StateError('inactive'));
+      await expectLater(c.read(), _bad);
+      expect(c.urls, isEmpty);
+      expect(c.calls, isNot(contains('eth_getLogs')));
+    },
+  );
+
+  test(
+    'Lock during a token quota wait prevents any late index request',
+    () async {
+      final waiting = Completer<void>();
+      final grant = Completer<void>();
+      final c = _Chain(Asset.eth)..discovery([]);
+      c.rpc.bindEthereumIndex((_) async {
+        waiting.complete();
+        await grant.future;
+      });
+      final reading = c.read();
+      await waiting.future;
+      c.rpc.close();
+      grant.complete();
+      await expectLater(reading, _bad);
+      expect(c.urls, isEmpty);
+      expect(c.calls, isNot(contains('eth_getLogs')));
+    },
+  );
+
+  test(
+    'A token rate limit pauses the shared ETH index and remains retryable',
+    () async {
+      for (final response in [
+        {'status': '0', 'result': 'Max rate limit reached'},
+        {'status': '0', 'message': 'Rate limited', 'result': []},
+        {
+          'error': {'code': 429},
+        },
+        {
+          'error': {'code': -32005},
+        },
+      ]) {
+        final c = _Chain(Asset.eth);
+        final delays = <int>[];
+        c.rpc.bindEthereumIndex((seconds) async => delays.add(seconds));
+        c.scripted['tokenHistory'] = (_) => response;
+        c.scripted['eth_getLogs'] = (_) => [];
+        final page = await c.read();
+        expect(delays, [0, 2]);
+        expect(page.complete, isFalse);
+        expect(page.rows, isEmpty);
+        expect(c.urls, hasLength(1));
+      }
+    },
+  );
+
   for (final chain in [Asset.eth, Asset.bnb, Asset.sol, Asset.xrp]) {
     test(
       '${chain.symbol} validates mainnet before sending the public account',
@@ -449,6 +530,8 @@ void main() {
     'Archived Ethereum receipt must be linked to its block and timestamp',
     () async {
       final c = _Chain(Asset.eth)..discovery([99]);
+      final delays = <int>[];
+      c.rpc.bindEthereumIndex((seconds) async => delays.add(seconds));
       final valid = c.scripted['tokenHistory']!;
       c.scripted['tokenHistory'] = (params) =>
           c.urls.last.queryParameters['module'] == 'proxy'
@@ -468,6 +551,7 @@ void main() {
               'transactions': [if (linked) _hash(99)],
             };
       expect((await c.read()).rows.single.delta, BigInt.from(7));
+      expect(delays, [0, 0], reason: 'Both discovery and proxy need slots');
       c.scripted['eth_getTransactionReceipt'] = (_) =>
           throw const FormatException();
       expect((await c.read()).rows.single.delta, BigInt.from(7));

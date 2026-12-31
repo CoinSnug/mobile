@@ -119,7 +119,7 @@ class MotionFixture {
     expect(screen.departing, tucking ? HaloExit.seal : null);
     final wave = !empty && !tucking;
     final illustration = empty
-        ? 'setup-orbit'
+        ? 'setup-infinity'
         : tucking
         ? 'tuck'
         : 'silk-wave';
@@ -136,7 +136,14 @@ class MotionFixture {
     expect(art.silkWave, wave);
     expect(art.progress, closeTo(progress, .0001));
     expect(
-      find.byKey(const ValueKey('setup-orbit-coin'), skipOffstage: false),
+      find.byKey(const ValueKey('infinity-mist')),
+      empty && progress * 1800 < 1750 ? findsOneWidget : findsNothing,
+    );
+    if (!empty || progress == 1) {
+      expect(find.byKey(const ValueKey('infinity-symbols')), findsNothing);
+    }
+    expect(
+      find.byKey(const ValueKey('setup-infinity-coin'), skipOffstage: false),
       empty ? findsOneWidget : findsNothing,
     );
     expect(
@@ -148,13 +155,12 @@ class MotionFixture {
 
   // Coordinates are in the original 393 × 852 illustration, independent of
   // safe areas or any translation applied to the whole page on Back.
-  void orbit(WidgetTester t, Offset expected, {bool? behind}) {
+  void infinityCoin(WidgetTester t, Offset expected, {bool reverse = false}) {
     final coin = t.widget<Positioned>(
-      find.byKey(const ValueKey('setup-orbit-coin')),
+      find.byKey(const ValueKey('setup-infinity-coin')),
     );
     expect(coin.left! + coin.width! / 2, closeTo(expected.dx, .1));
     expect(coin.top! + coin.height! / 2, closeTo(expected.dy, .1));
-    if (behind == null) return;
     final artwork = find.descendant(
       of: find.byType(ChoiceArt),
       matching: find.byType(Image),
@@ -164,7 +170,15 @@ class MotionFixture {
     const seal = AssetImage('assets/entry/choice-coin.png');
     expect(
       t.widgetList<Image>(artwork).map((w) => w.image),
-      orderedEquals(behind ? [seal, back, front] : [back, front, seal]),
+      orderedEquals([
+        back,
+        front,
+        if (reverse) ...[
+          const AssetImage('assets/entry/choice-mark.png'),
+          const AssetImage('assets/entry/period.png'),
+        ] else
+          seal,
+      ]),
     );
   }
 
@@ -204,7 +218,7 @@ void main() {
   final mark = find.byKey(const ValueKey('launch-wordmark'));
   for (final empty in [true, false]) {
     testWidgets(
-      'Cold launch selects the correct 1.7 second motion, empty $empty',
+      'Cold launch uses the selected animation duration, empty $empty',
       (t) async {
         final f = MotionFixture();
         await f.start(t, empty: empty);
@@ -213,10 +227,21 @@ void main() {
         final button = find.text(empty ? 'Create wallet' : 'Unlock wallet');
         final other = find.text(empty ? 'Unlock wallet' : 'Create wallet');
         int previous = 0;
-        for (final ms in [0, 75, 146, 580, 970, 1169, 1171, 1699, 1700]) {
+        for (final ms in [
+          0,
+          75,
+          146,
+          580,
+          970,
+          1169,
+          1171,
+          1699,
+          1700,
+          if (empty) ...[1799, 1800],
+        ]) {
           await t.pump(Duration(milliseconds: ms - previous));
           previous = ms;
-          f.entry(t, empty: empty, progress: ms / 1700);
+          f.entry(t, empty: empty, progress: ms / (empty ? 1800 : 1700));
           expect(other, findsNothing);
           expect(
             button.hitTestable(),

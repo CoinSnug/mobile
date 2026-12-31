@@ -3,9 +3,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'assets.dart';
 import 'asset_rows.dart' show CoinMark;
+import 'native_rpc.dart' show WatchedToken;
 import 'price_line.dart';
 import 'price_week.dart';
 import 'tidal.dart';
+import 'token_mark.dart';
 import 'finish.dart';
 import 'gold_thread.dart';
 import 'sea_glass.dart';
@@ -21,20 +23,27 @@ class BitcoinPanel extends StatelessWidget {
     required this.pending,
     required this.onToggle,
     this.asset = Asset.btc,
+    this.token,
     this.fiatValue,
     this.fiatCode = 'USD',
     this.sentVisit,
     this.enableWeek = false,
     this.week,
     this.loadingWeek = false,
-    this.showWave = true,
+    this.ribbonKey,
+    this.plotKey,
+    this.handoff = false,
   });
-  final bool concealed, pending, showWave;
+  final bool concealed, pending;
+  final Key? ribbonKey, plotKey;
+  final bool handoff;
   final bool enableWeek, loadingWeek;
   final PriceWeek? week;
   final String? value, fiatValue;
   // Null reserves the usual panel during the initial multi-network lookup.
   final Asset? asset;
+  // The asset supplies the chain, never the ticker or emblem for a token.
+  final WatchedToken? token;
   final String fiatCode;
   final int? sentVisit;
   final String status;
@@ -57,8 +66,13 @@ class BitcoinPanel extends StatelessWidget {
         ? 0.0
         : 3 + (fiatSize - 18) / 2;
     final receiptGap = fiat == null ? 0.0 : 3.0;
-    final coin = asset;
-    final title = coin == null ? 'Wallet balance' : '${coin.title} balance';
+    final custom = token;
+    final coin = custom?.network ?? asset;
+    final name = custom?.symbol ?? coin?.title;
+    final title = name == null ? 'Wallet balance' : '$name balance';
+    final identity = custom == null
+        ? null
+        : '${custom.symbol} on ${custom.network.network}';
     final amount = coin == null
         ? Align(
             key: const ValueKey('opening-balance'),
@@ -76,6 +90,7 @@ class BitcoinPanel extends StatelessWidget {
           )
         : BalanceFigure(
             asset: coin,
+            tokenSymbol: custom?.symbol,
             compact: withChart,
             value: value,
             concealed: concealed,
@@ -88,12 +103,20 @@ class BitcoinPanel extends StatelessWidget {
               ? MainAxisAlignment.start
               : MainAxisAlignment.center,
           children: [
-            if (withChart && coin != null) ...[
+            if (coin != null && (withChart || custom != null)) ...[
               Transform.translate(
                 offset: Offset(0, -tuck / 2),
                 child: SizedBox.square(
                   dimension: 21,
-                  child: CoinMark(asset: coin, selected: false),
+                  child: custom == null
+                      ? CoinMark(asset: coin, selected: false)
+                      : TokenMark(
+                          network: custom.network,
+                          address: custom.address,
+                          currency: custom.currency,
+                          symbol: custom.symbol,
+                          size: 21,
+                        ),
                 ),
               ),
               const SizedBox(width: 7),
@@ -105,8 +128,10 @@ class BitcoinPanel extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    withChart && coin != null ? coin.title : title,
-                    semanticsLabel: title,
+                    withChart && name != null ? name : title,
+                    semanticsLabel: identity == null
+                        ? title
+                        : '$identity balance',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: withChart ? 16.4 : 15.5,
@@ -177,7 +202,7 @@ class BitcoinPanel extends StatelessWidget {
               // A public RPC balance alone cannot confirm a transfer.
               if (!concealed &&
                   status.isNotEmpty &&
-                  (pending || (asset == Asset.btc && value != null))) ...[
+                  (pending || (coin == Asset.btc && value != null))) ...[
                 if (pending)
                   const SnugIcon(
                     SnugGlyph.clock,
@@ -225,23 +250,22 @@ class BitcoinPanel extends StatelessWidget {
         ),
       ],
     );
+    final chart = PriceLine(week: week, loading: loadingWeek, plotKey: plotKey);
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        if (showWave)
-          Positioned(
-            left: -gutter,
-            right: -gutter,
-            top: 0,
-            bottom: -13,
-            child: TidalBand(
-              clock: GoldThread.of(context),
-              entrance: GoldThread.rippleOf(context)
-                  ? TidalEntrance.ripple
-                  : TidalEntrance.goldTrail,
-              drift: sentVisit == null,
-            ),
+        Positioned(
+          left: -gutter,
+          right: -gutter,
+          height: 94 - waveInset,
+          bottom: 0,
+          child: TidalBand(
+            key: ribbonKey,
+            clock: GoldThread.of(context),
+            entrance: TidalEntrance.confluence,
+            drift: sentVisit == null && !handoff,
           ),
+        ),
         GoldReveal(
           GoldPart.balance,
           child: Column(
@@ -259,7 +283,13 @@ class BitcoinPanel extends StatelessWidget {
                         flex: 36,
                         child: concealed
                             ? const _HiddenPrice()
-                            : PriceLine(week: week, loading: loadingWeek),
+                            : identity == null
+                            ? chart
+                            : Semantics(
+                                container: true,
+                                label: identity,
+                                child: chart,
+                              ),
                       ),
                     ],
                   ),
@@ -333,14 +363,14 @@ class _FiatBalance extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final unavailable = value == '—';
-    final tiny = value.startsWith('< ');
+    final tiny = value.startsWith('< ') || value.startsWith('> ');
     return Semantics(
       key: const ValueKey('fiat-balance'),
       excludeSemantics: true,
       label: unavailable
           ? '$code value unavailable'
           : tiny
-          ? 'Less than ${value.substring(2)} $code'
+          ? '${value.startsWith('<') ? 'Less' : 'Greater'} than ${value.substring(2)} $code'
           : 'Approximately $value $code',
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -394,15 +424,19 @@ class BalanceFigure extends StatelessWidget {
     super.key,
     this.compact = false,
     this.asset = Asset.btc,
+    this.tokenSymbol,
     required this.value,
     required this.concealed,
   });
   final Asset asset;
+  final String? tokenSymbol;
   final String? value;
   final bool concealed, compact;
   @override
   Widget build(BuildContext context) {
-    final label = concealed ? '••••••' : value ?? '— ${asset.symbol}';
+    final label = concealed
+        ? '••••••'
+        : value ?? '— ${tokenSymbol ?? asset.symbol}';
     final split = label.lastIndexOf(' ');
     final number = !concealed && value != null && split > 0;
     // A single fitted run scales its unit too. Raise the unit's relative
@@ -430,6 +464,11 @@ class BalanceFigure extends StatelessWidget {
               ),
           ],
         ),
+        semanticsLabel: label.startsWith('<')
+            ? 'Less than ${label.substring(1)}'
+            : label.startsWith('>-')
+            ? 'Greater than negative ${label.substring(2)}'
+            : null,
         maxLines: 1,
         textAlign: TextAlign.center,
         style: TextStyle(
@@ -455,8 +494,7 @@ class BalanceFigure extends StatelessWidget {
   }
 }
 
-/// White bevel shared by the dashboard actions. All three strokes are inset
-/// so that the outer edge stays aligned with the button's stadium shape.
+/// White face with a pale upper edge and a fine blue lip along the bottom.
 class DashboardBevel extends CustomPainter {
   const DashboardBevel();
 
@@ -476,50 +514,52 @@ class DashboardBevel extends CustomPainter {
       );
     }
 
-    void rim(
-      double inset,
-      double width,
-      List<Color> colors, [
-      List<double>? stops,
-    ]) {
-      canvas.drawRRect(
-        pill.deflate(inset + width / 2),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = width
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: colors,
-            stops: stops,
-          ).createShader(bounds),
-      );
-    }
-
     shadow(5.5, 6, const Color(0x27162969), .6);
     shadow(1.5, 1.5, const Color(0x283949aa), 0);
+
+    // Paint the rim over the shadows so the sides stay light.
     canvas.drawRRect(
       pill,
       Paint()
         ..shader = ui.Gradient.linear(
           bounds.topCenter,
-          bounds.bottomCenter + const Offset(12, 0),
+          bounds.bottomCenter,
+          const [
+            Color(0xfff4f6fe),
+            Colors.white,
+            Color(0xffecf0fe),
+            Color(0xffc5cdf9),
+          ],
+          const [0, .25, .59, 1],
+        ),
+    );
+    canvas.drawRRect(
+      pill.deflate(.4),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .8
+        ..shader = ui.Gradient.linear(
+          bounds.topCenter,
+          bounds.bottomCenter,
+          const [
+            Colors.white,
+            Color(0x00ffffff),
+            Color(0x042545eb),
+            Color(0x3a2545eb),
+          ],
+          const [0, .4, .5, 1],
+        ),
+    );
+    canvas.drawRRect(pill.deflate(2), Paint()..color = Colors.white);
+    canvas.drawRRect(
+      pill.deflate(3),
+      Paint()
+        ..shader = ui.Gradient.linear(
+          bounds.topCenter,
+          Offset(bounds.center.dx, size.height * 1.2),
           const [Colors.white, Color(0xfffbfcff)],
         ),
     );
-    Color blue(double alpha) => Snug.blue.withValues(alpha: alpha);
-    rim(
-      0,
-      2.8,
-      [blue(.05), Colors.white, blue(.085), blue(.265)],
-      const [0, .25, .59, 1],
-    );
-    rim(.1, .7, [Colors.white, blue(.12), blue(.27)]);
-    rim(2.45, 1, [
-      Colors.white,
-      Colors.white.withValues(alpha: .88),
-      Colors.white,
-    ]);
   }
 
   @override
@@ -532,7 +572,9 @@ class WalletShortcut extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.faceKey,
   });
+  final GlobalKey? faceKey;
   final SnugGlyph icon;
   final String label;
   final VoidCallback? onPressed;
@@ -554,20 +596,30 @@ class WalletShortcut extends StatelessWidget {
     return PressScale(
       enabled: onPressed != null,
       child: RepaintBoundary(
+        key: faceKey,
         child: Opacity(
           opacity: onPressed == null ? .55 : 1,
           child: CustomPaint(
             painter: const DashboardBevel(),
             child: TextButton(
               onPressed: onPressed,
-              style: TextButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                foregroundColor: Snug.blue,
-                disabledForegroundColor: Snug.blue,
-                minimumSize: const Size(48, 55),
-                shape: const StadiumBorder(),
-                padding: _padding,
-              ),
+              style:
+                  TextButton.styleFrom(
+                    backgroundColor: Colors.transparent,
+                    splashFactory: NoSplash.splashFactory,
+                    foregroundColor: Snug.blue,
+                    disabledForegroundColor: Snug.blue,
+                    minimumSize: const Size(48, 55),
+                    shape: const StadiumBorder(),
+                    padding: _padding,
+                  ).copyWith(
+                    // PressScale supplies touch feedback. Keep focus and hover.
+                    overlayColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.pressed)
+                          ? Colors.transparent
+                          : null,
+                    ),
+                  ),
               child: _ShortcutLabel(icon, label),
             ),
           ),
@@ -601,15 +653,22 @@ class _ShortcutLabel extends StatelessWidget {
       spacing: 6,
       runSpacing: 4,
       children: [
-        SnugIcon(icon, size: 23.5, color: Snug.blue),
-        if (echo)
-          RichText(
-            text: TextSpan(text: label, style: style),
-            textScaler: MediaQuery.textScalerOf(context),
-            textAlign: TextAlign.center,
-          )
-        else
-          Text(label, textAlign: TextAlign.center, style: style),
+        Transform.translate(
+          offset: const Offset(.5, .25),
+          transformHitTests: false,
+          child: SnugIcon(icon, size: 23.5, color: Snug.blue),
+        ),
+        Transform.translate(
+          offset: const Offset(0, .5),
+          transformHitTests: false,
+          child: echo
+              ? RichText(
+                  text: TextSpan(text: label, style: style),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  textAlign: TextAlign.center,
+                )
+              : Text(label, textAlign: TextAlign.center, style: style),
+        ),
       ],
     );
   }

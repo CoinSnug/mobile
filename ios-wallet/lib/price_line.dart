@@ -10,7 +10,13 @@ const _blue = Color(0xff184fe7), _slate = Color(0xff4b6082);
 /// Public unit prices only. This widget never receives or draws a holding.
 /// The badge, plot and accessible summary all come from the same week.
 class PriceLine extends StatelessWidget {
-  const PriceLine({super.key, required this.week, this.loading = false});
+  const PriceLine({
+    super.key,
+    required this.week,
+    this.loading = false,
+    this.plotKey,
+  });
+  final Key? plotKey;
 
   final PriceWeek? week;
   final bool loading;
@@ -104,6 +110,7 @@ class PriceLine extends StatelessWidget {
             const SizedBox(height: 10),
             Expanded(
               child: _Sparkline(
+                key: plotKey,
                 prices: data.values,
                 color: down ? const Color(0xffbc4b35) : _blue,
               ),
@@ -220,7 +227,7 @@ class _Direction extends CustomPainter {
 }
 
 class _Sparkline extends StatefulWidget {
-  const _Sparkline({required this.prices, required this.color});
+  const _Sparkline({super.key, required this.prices, required this.color});
   final List<double> prices;
   final Color color;
 

@@ -1,19 +1,23 @@
-# Source snapshot · 30 December 2026
+# Source snapshot · 31 December 2026
 
 | Platform | Project | Version | Build | Original app identifier |
 | --- | --- | --- | --- | --- |
-| Android | 12.8.45 | 1.0.117 | 120 | `com.coinsnug.wallet.bitcoin` |
-| iPhone | 12.8.45 | 1.0.117 | 120 | `com.coinsnug.wallet.bitcoin` |
+| Android | 12.8.60 | 1.0.132 | 135 | `com.coinsnug.wallet.bitcoin` |
+| iPhone | 12.8.60 | 1.0.132 | 135 | `com.coinsnug.wallet.bitcoin` |
 
 ## Multi-asset source
 
-The [Android](android-wallet/) project has 358 files, including 128 Flutter test suites. The [iPhone](ios-wallet/) project has 329 files, including 127 Flutter test suites. These counts describe the supplied source. See the [changelog](CHANGELOG.md) for platform differences and [build instructions](BUILDING.md) to run the tests.
+The [Android](android-wallet/) project has 1,150 files, including 133 Flutter test suites. The [iPhone](ios-wallet/) project has 1,121 files, including 132 Flutter test suites. These counts describe the supplied source. See the [changelog](CHANGELOG.md) for platform differences and [build instructions](BUILDING.md) to run the tests.
 
-[SHA256SUMS](SHA256SUMS) lists every tracked file except itself. The app code, native projects, dependency locks, assets and tests retain their supplied bytes. The platform review notes have been adapted to this layout. Both projects share [the regtest helper](tools/regtest.py). The Android Gradle wrapper JAR is supplied separately for local builds. The public iPhone source checker lives in [tools/check_ios.py](tools/check_ios.py).
+[SHA256SUMS](SHA256SUMS) lists every tracked file except itself. The app code, native projects, dependency locks, assets and tests retain their supplied bytes. Android includes the Fix1 Windows path correction in [the catalogue test](android-wallet/test/token_catalogue_test.dart). The platform review notes have been adapted to this layout. Both projects share [the regtest helper](tools/regtest.py). The Android Gradle wrapper JAR is supplied separately for local builds. The public iPhone source checker lives in [tools/check_ios.py](tools/check_ios.py).
 
 This source snapshot excludes private deployment scripts, launchers, hosted checkout code, sandbox configuration, machine settings, wallet data, signing material and installable packages. It carries no claim of store acceptance, binary reproducibility or independent audit.
 
+The projects share 806 Flutter assets, including 775 token emblems and the Enamel artwork. Android also bundles the ZXing licence. See [directory sources and artwork](NOTICES.md#token-directory-and-emblems) for attribution.
+
 ## Previous mobile sources
+
+The [Android and iPhone 12.8.45 snapshot](https://github.com/CoinSnug/mobile/tree/ae043bbe87cc578396f6b3e626f8393b54ae02d2) contains version 1.0.117 (build 120) and its [checksum manifest](https://github.com/CoinSnug/mobile/blob/ae043bbe87cc578396f6b3e626f8393b54ae02d2/SHA256SUMS).
 
 The [Android and iPhone 12.8.41 snapshot](https://github.com/CoinSnug/mobile/tree/6fbc278042e95b2715ac89f30dce4e5f86ded659) contains version 1.0.113 (build 116) and its [checksum manifest](https://github.com/CoinSnug/mobile/blob/6fbc278042e95b2715ac89f30dce4e5f86ded659/SHA256SUMS).
 

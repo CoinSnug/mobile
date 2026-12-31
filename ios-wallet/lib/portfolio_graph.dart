@@ -33,6 +33,8 @@ class PortfolioGraph extends StatefulWidget {
     required this.offline,
     this.liveTotal,
     this.excluded = const [],
+    this.unavailableAssets = const [],
+    this.animateEntrance = true,
     this.previous = false,
     this.tokenCents,
     this.tokensIncluded = 0,
@@ -45,9 +47,9 @@ class PortfolioGraph extends StatefulWidget {
   final int today;
   final FiatCurrency currency;
   final ValueChanged<int> changeDays;
-  final bool loading, offline;
+  final bool loading, offline, animateEntrance;
   final BigInt? liveTotal, tokenCents;
-  final List<String> excluded;
+  final List<String> excluded, unavailableAssets;
   final bool previous;
   final int tokensIncluded, tokensUnavailable, tokensWithoutHistory;
   final bool listUnavailable, loadingTokens;
@@ -86,7 +88,10 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
                   ? entries.last
                   : null)
         : entries[selected];
-    final partial = widget.listUnavailable || widget.tokensUnavailable > 0;
+    final partial =
+        widget.listUnavailable ||
+        widget.tokensUnavailable > 0 ||
+        widget.unavailableAssets.isNotEmpty;
     final limited = !widget.offline && widget.tokensWithoutHistory > 0;
     String count(int n) => '$n custom ${n == 1 ? 'token' : 'tokens'}';
     final coverage = widget.offline || amount == null
@@ -95,7 +100,7 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
         ? 'Checking custom tokens…'
         : widget.listUnavailable
         ? 'Saved token list unavailable'
-        : partial
+        : widget.tokensUnavailable > 0
         ? '${count(widget.tokensUnavailable)} excluded · Missing price or balance'
         : widget.tokensIncluded > 0 && !limited
         ? selected == days
@@ -118,7 +123,7 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
         ? child
         : AnimatedSize(
             duration: const Duration(milliseconds: 230),
-            alignment: Alignment.topLeft,
+            alignment: Alignment.topCenter,
             curve: Curves.easeOutCubic,
             child: child,
           );
@@ -140,232 +145,247 @@ class _PortfolioGraphState extends State<PortfolioGraph> {
       if (i != (index ?? days)) setState(() => index = i == days ? null : i);
     }
 
+    final compact = MediaQuery.sizeOf(context).width < 360;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: _card,
-      child: Stack(
-        children: [
-          const Positioned(
-            right: 0,
-            top: 0,
-            width: 184,
-            height: 112,
-            child: IgnorePointer(child: CustomPaint(painter: _Contours())),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 13, 18, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: EdgeInsets.fromLTRB(18, compact ? 12 : 15, 18, 2),
+      child: DefaultTextStyle.merge(
+        textAlign: TextAlign.center,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 9,
+              runSpacing: 4,
               children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(label, style: _caption.copyWith(fontSize: 14)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0x9c1c389f),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0x55ffffff)),
-                      ),
-                      child: Text(
-                        widget.currency.code,
-                        style: _caption.copyWith(
-                          color: Colors.white,
-                          fontSize: 11.5,
-                          letterSpacing: .55,
-                        ),
-                      ),
-                    ),
-                  ],
+                Text(
+                  label,
+                  style: _caption.copyWith(fontSize: 14, letterSpacing: -.12),
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      total,
-                      key: const ValueKey('portfolio-total'),
-                      style: _figures.copyWith(
-                        fontSize: 34,
-                        letterSpacing: -1.4,
-                      ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xffedf3ff),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xffdbe6ff)),
+                  ),
+                  child: Text(
+                    widget.currency.code,
+                    style: _caption.copyWith(
+                      color: const Color(0xff244ab6),
+                      fontSize: 10.8,
+                      letterSpacing: .55,
                     ),
                   ),
                 ),
-                const SizedBox(height: 3),
-                // Reserve space for the change label from the first frame.
-                // Only actual wrapping or extra coverage notes grow this area.
-                smoothLabel(
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 23),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (coverage != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              coverage,
-                              key: const ValueKey('portfolio-coverage'),
-                              style: _caption,
-                            ),
-                          ),
-                        if (chart && note.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text(
-                              note,
-                              key: const ValueKey('portfolio-scope'),
-                              style: _caption.copyWith(
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        if (single)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text(
-                              only == days
-                                  ? 'First value · Now'
-                                  : '${day(only)} · ${FiatRates.money(entries[only]!, widget.currency)}',
-                              key: const ValueKey('portfolio-single'),
-                              style: _caption,
-                            ),
-                          )
-                        else if (limited &&
-                            chart &&
-                            !widget.previous &&
-                            !widget.excluded.contains('custom tokens'))
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text(
-                              widget.loadingTokens
-                                  ? 'Updating chart history…'
-                                  : 'Chart excludes ${count(widget.tokensWithoutHistory)} without history.',
-                              key: const ValueKey('portfolio-history-note'),
-                              style: _caption.copyWith(
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                          )
-                        else if (loading)
-                          const Text(
-                            'Loading portfolio history…',
-                            key: ValueKey('portfolio-loading'),
-                            style: _caption,
-                          )
-                        else if (!chart)
-                          const _PreviewStatus()
-                        else if (note.isNotEmpty || partial)
-                          const SizedBox.shrink()
-                        else if (gap)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text(
-                              widget.loading
-                                  ? 'Checking balances and daily prices…'
-                                  : entries.last == null
-                                  ? 'Waiting for balances and current prices.'
-                                  : 'Gaps indicate missing history or prices.',
-                              style: _caption.copyWith(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                          )
-                        else
-                          _BalanceChange(
-                            start: entries.first!,
-                            end: amount!,
-                            currency: widget.currency,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                if (single)
-                  Column(
-                    children: [
-                      IgnorePointer(
-                        child: SizedBox(
-                          width: double.infinity,
-                          height: 76,
-                          child: _SmoothPlot(entries: entries, selected: only),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          if (days > 0) Text(day(0), style: _caption),
-                          const Text('Now', style: _caption),
-                        ],
-                      ),
-                    ],
-                  )
-                else if (chart)
-                  _Timeline(
-                    entries: entries,
-                    selected: selected,
-                    day: day,
-                    select: select,
-                    description: '$label, $total',
-                  )
-                else ...[
-                  // A loading graph has guides, never an illustrative curve.
-                  const IgnorePointer(
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 76,
-                      child: CustomPaint(
-                        key: ValueKey('portfolio-fallback'),
-                        painter: _EmptyGrid(),
-                      ),
-                    ),
-                  ),
-                  if (loading)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(day(0), style: _caption),
-                        const Text('Now', style: _caption),
-                      ],
-                    )
-                  else
-                    Text(
-                      widget.offline
-                          ? 'Unlock online to see your portfolio.'
-                          : 'Waiting for balances and current prices.',
-                      textAlign: TextAlign.center,
-                      style: _caption,
-                    ),
-                ],
-                const SizedBox(height: 3),
-                _RangePicker(days: days, change: widget.changeDays),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 1),
+            Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  total,
+                  key: const ValueKey('portfolio-total'),
+                  style: _figures.copyWith(
+                    fontSize: compact ? 34 : 37,
+                    height: 1.1,
+                    color: const Color(0xff0d204a),
+                    letterSpacing: -1.52,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            // Reserve space for the change label from the first frame.
+            // Only actual wrapping or extra coverage notes grow this area.
+            smoothLabel(
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 23),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.unavailableAssets.isNotEmpty &&
+                        selected == days &&
+                        !widget.offline)
+                      Text(
+                        'Balance or price unavailable for ${widget.unavailableAssets.join(', ')}',
+                        key: const ValueKey('portfolio-unavailable'),
+                        style: _caption,
+                      ),
+                    if (coverage != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          coverage,
+                          key: const ValueKey('portfolio-coverage'),
+                          style: _caption,
+                        ),
+                      ),
+                    if (chart && note.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          note,
+                          key: const ValueKey('portfolio-scope'),
+                          style: _caption.copyWith(fontWeight: FontWeight.w400),
+                        ),
+                      ),
+                    if (single)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          only == days
+                              ? 'First value · Now'
+                              : '${day(only)} · ${FiatRates.money(entries[only]!, widget.currency)}',
+                          key: const ValueKey('portfolio-single'),
+                          style: _caption,
+                        ),
+                      )
+                    else if (limited &&
+                        chart &&
+                        !widget.previous &&
+                        !widget.excluded.contains('custom tokens'))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          widget.loadingTokens
+                              ? 'Updating chart history…'
+                              : 'Chart excludes ${count(widget.tokensWithoutHistory)} without history.',
+                          key: const ValueKey('portfolio-history-note'),
+                          style: _caption.copyWith(fontWeight: FontWeight.w400),
+                        ),
+                      )
+                    else if (loading)
+                      const Text(
+                        'Loading portfolio history…',
+                        key: ValueKey('portfolio-loading'),
+                        style: _caption,
+                      )
+                    else if (!chart)
+                      const _PreviewStatus()
+                    else if (note.isNotEmpty || partial)
+                      const SizedBox.shrink()
+                    else if (gap)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          widget.loading
+                              ? 'Checking balances and daily prices…'
+                              : entries.last == null
+                              ? 'Waiting for balances and current prices.'
+                              : 'Gaps indicate missing history or prices.',
+                          style: _caption.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                      )
+                    else
+                      _BalanceChange(
+                        start: entries.first!,
+                        end: amount!,
+                        currency: widget.currency,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            if (single)
+              Column(
+                children: [
+                  IgnorePointer(
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: _plotHeight,
+                      child: _SmoothPlot(
+                        entries: entries,
+                        selected: only,
+                        animateEntrance: widget.animateEntrance,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (days > 0) Text(day(0), style: _axis),
+                      const Text('Now', style: _axis),
+                    ],
+                  ),
+                ],
+              )
+            else if (chart)
+              _Timeline(
+                animateEntrance: widget.animateEntrance,
+                entries: entries,
+                selected: selected,
+                day: day,
+                select: select,
+                description: '$label, $total',
+              )
+            else ...[
+              // A loading graph has guides, never an illustrative curve.
+              const IgnorePointer(
+                child: SizedBox(
+                  width: double.infinity,
+                  height: _plotHeight,
+                  child: CustomPaint(
+                    key: ValueKey('portfolio-fallback'),
+                    painter: _EmptyGrid(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              if (loading)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(day(0), style: _axis),
+                    const Text('Now', style: _axis),
+                  ],
+                )
+              else
+                Text(
+                  widget.offline
+                      ? 'Unlock online to see your portfolio.'
+                      : 'Waiting for balances and current prices.',
+                  textAlign: TextAlign.center,
+                  style: _caption,
+                ),
+            ],
+            SizedBox(height: compact ? 3 : 6),
+            _RangePicker(days: days, change: widget.changeDays),
+          ],
+        ),
       ),
     );
   }
 }
 
+const _plotHeight = 82.0;
+const _axis = TextStyle(
+  fontFamily: 'DMSans',
+  fontSize: 11.6,
+  height: 1.25,
+  color: Color(0xff42587c),
+  fontWeight: FontWeight.bold,
+);
 const _caption = TextStyle(
   fontFamily: 'DMSans',
   fontSize: 12,
   height: 1.2,
-  color: Color(0xffdae6ff),
-  fontWeight: FontWeight.w600,
+  color: Color(0xff40567c),
+  fontWeight: FontWeight.bold,
   letterSpacing: 0,
 );
 const _figures = TextStyle(
@@ -375,7 +395,7 @@ const _figures = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
   fontSize: 13,
   height: 1.15,
-  color: Colors.white,
+  color: Color(0xff143371),
 );
 
 class _BalanceChange extends StatelessWidget {
@@ -398,10 +418,10 @@ class _BalanceChange extends StatelessWidget {
         ? ''
         : '+';
     final tint = change.isNegative
-        ? const Color(0xffffd0bc)
+        ? const Color(0xffaf3446)
         : change == BigInt.zero
-        ? Snug.mist
-        : const Color(0xff83ffe0);
+        ? const Color(0xff42587c)
+        : const Color(0xff007257);
     String? percent;
     if (start > BigInt.zero) {
       final points =
@@ -412,8 +432,9 @@ class _BalanceChange extends StatelessWidget {
           : '$sign${n.substring(0, n.length - 2)}.${n.substring(n.length - 2)}%';
     }
     return Wrap(
+      alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
+      spacing: 7,
       runSpacing: 4,
       children: [
         Text(
@@ -430,22 +451,23 @@ class _BalanceChange extends StatelessWidget {
         if (percent != null)
           Container(
             decoration: BoxDecoration(
-              color: const Color(0x6513226b),
+              color: change.isNegative
+                  ? const Color(0xffffecef)
+                  : change == BigInt.zero
+                  ? const Color(0xffedf3ff)
+                  : const Color(0xffd8f9f2),
               border: Border.all(
-                color: tint.withValues(alpha: .33),
+                color: tint.withValues(alpha: .18),
                 width: .75,
               ),
               borderRadius: BorderRadius.circular(20),
             ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: 6.25,
-              vertical: 3.25,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
                 percent,
-                style: _figures.copyWith(fontSize: 12, color: tint),
+                style: _figures.copyWith(fontSize: 11.8, color: tint),
               ),
             ),
           ),
@@ -455,21 +477,24 @@ class _BalanceChange extends StatelessWidget {
 }
 
 const _card = BoxDecoration(
+  color: Colors.white,
   borderRadius: BorderRadius.all(Radius.circular(26)),
+  border: Border.fromBorderSide(
+    BorderSide(
+      color: Color(0x91b9cbea),
+      width: 1,
+      strokeAlign: BorderSide.strokeAlignOutside,
+    ),
+  ),
   boxShadow: [
     BoxShadow(
-      color: Color(0x30142c95),
-      offset: Offset(0, 6),
-      blurRadius: 16,
-      spreadRadius: -5,
+      color: Color(0x3723469a),
+      offset: Offset(0, 10),
+      blurRadius: 22,
+      spreadRadius: -12,
     ),
+    BoxShadow(color: Color(0x092c4987), offset: Offset(0, 2), blurRadius: 4),
   ],
-  gradient: LinearGradient(
-    begin: Alignment.topRight,
-    end: Alignment.bottomLeft,
-    colors: [Color(0xff355dff), Color(0xff203ed2), Color(0xff112677)],
-    stops: [0, .49, 1],
-  ),
 );
 
 /// A standalone preview for an empty Bitcoin timeline or a private Activity
@@ -499,11 +524,12 @@ class _PreviewStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
     children: [
       Icon(
         concealed ? Icons.lock_outline_rounded : Icons.show_chart_rounded,
         size: 18,
-        color: const Color(0xffffd17b),
+        color: const Color(0xff244ab6),
       ),
       const SizedBox(width: 6),
       Flexible(
@@ -511,7 +537,7 @@ class _PreviewStatus extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Text(
             concealed ? 'Chart hidden' : 'Not enough data',
-            style: _caption.copyWith(color: Colors.white, fontSize: 13),
+            style: _caption.copyWith(fontSize: 13),
           ),
         ),
       ),
@@ -529,7 +555,7 @@ class _PreviewPlot extends StatelessWidget {
   Widget build(BuildContext context) => IgnorePointer(
     child: SizedBox(
       width: double.infinity,
-      height: 76,
+      height: _plotHeight,
       child: CustomPaint(
         key: ValueKey(concealed ? 'portfolio-private' : 'portfolio-fallback'),
         painter: const _PreviewLine(),
@@ -540,8 +566,8 @@ class _PreviewPlot extends StatelessWidget {
 
 void _guides(Canvas canvas, Size size) {
   final guide = Paint()
-    ..color = const Color(0x35cfe8ff)
-    ..strokeWidth = .75;
+    ..color = const Color(0x336383bd)
+    ..strokeWidth = .85;
   for (final f in [.13, .5, .87]) {
     final y = size.height * f;
     for (double x = 0; x < size.width - 3; x += 7) {
@@ -583,7 +609,7 @@ class _PreviewLine extends CustomPainter {
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0xb33beaff), Color(0x6633d7ff), Color(0x001fbaff)],
+        colors: [Color(0x7079beff), Color(0x38458aff), Color(0x002d65ea)],
         stops: [.2, .55, 1],
       ).createShader(Offset.zero & size);
     canvas.drawPath(
@@ -594,7 +620,7 @@ class _PreviewLine extends CustomPainter {
       fill,
     );
     final stroke = Paint()
-      ..color = const Color(0xcce0faff)
+      ..color = const Color(0xcc2153d9)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 1.9;
@@ -613,6 +639,7 @@ class _PreviewLine extends CustomPainter {
 
 class _Timeline extends StatelessWidget {
   const _Timeline({
+    required this.animateEntrance,
     required this.entries,
     required this.selected,
     required this.day,
@@ -621,6 +648,7 @@ class _Timeline extends StatelessWidget {
   });
   final List<BigInt?> entries;
   final int selected;
+  final bool animateEntrance;
   final String Function(int) day;
   final ValueChanged<int> select;
   final String description;
@@ -659,18 +687,25 @@ class _Timeline extends StatelessWidget {
                 onDoubleTap: () => select(days),
                 child: SizedBox(
                   width: box.maxWidth,
-                  height: 76,
-                  child: _SmoothPlot(entries: entries, selected: selected),
+                  height: _plotHeight,
+                  child: _SmoothPlot(
+                    entries: entries,
+                    selected: selected,
+                    animateEntrance: animateEntrance,
+                  ),
                 ),
               );
             },
           ),
         ),
+        const SizedBox(height: 3),
         Row(
           children: [
-            Expanded(child: Text(day(0), style: _caption)),
+            Expanded(
+              child: Text(day(0), textAlign: TextAlign.left, style: _axis),
+            ),
             if (MediaQuery.textScalerOf(context).scale(13) <= 16)
-              Text(day(days ~/ 2), style: _caption),
+              Text(day(days ~/ 2), style: _axis),
             Expanded(
               child: Semantics(
                 button: true,
@@ -680,8 +715,8 @@ class _Timeline extends StatelessWidget {
                   child: Text(
                     'Now',
                     textAlign: TextAlign.right,
-                    style: _caption.copyWith(
-                      color: selected == days ? _caption.color : Colors.white,
+                    style: _axis.copyWith(
+                      color: selected == days ? _axis.color : Snug.blue,
                     ),
                   ),
                 ),
@@ -702,25 +737,20 @@ class _RangePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const options = [7, 30, 90];
-    const rounded = BorderRadius.all(Radius.circular(60));
     return Stack(
       children: [
-        const Positioned.fill(
-          top: 3,
-          bottom: 3,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Color(0x57101b66),
-              borderRadius: rounded,
-            ),
-          ),
+        const Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 1,
+          child: ColoredBox(color: Color(0xffe2e9f6)),
         ),
         if (options.contains(days))
-          Positioned.fill(
-            top: 6,
+          Positioned(
             bottom: 6,
-            left: 3,
-            right: 3,
+            left: 0,
+            right: 0,
             child: AnimatedAlign(
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
@@ -729,11 +759,22 @@ class _RangePicker extends StatelessWidget {
               alignment: AlignmentDirectional(options.indexOf(days) - 1.0, 0),
               child: const FractionallySizedBox(
                 widthFactor: 1 / 3,
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: rounded,
+                child: Center(
+                  child: SizedBox(
+                    height: 3,
+                    width: 34,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.all(Radius.circular(8)),
+                        gradient: LinearGradient(
+                          colors: [
+                            Color(0xffea960d),
+                            Color(0xffffd15b),
+                            Color(0xffec970e),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -745,26 +786,30 @@ class _RangePicker extends StatelessWidget {
             children: [
               for (final d in options)
                 Expanded(
-                  child: Semantics(
-                    selected: days == d,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: days == d ? Snug.navy : Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 13,
+                  child: MergeSemantics(
+                    child: Semantics(
+                      selected: days == d,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: days == d
+                              ? const Color(0xff153ac4)
+                              : const Color(0xff53647d),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 11,
+                          ),
+                          minimumSize: const Size(0, 44),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: _caption.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                        minimumSize: const Size(0, 44),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: _caption.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
+                        onPressed: () => change(d),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('${d}D'),
                         ),
-                      ),
-                      onPressed: () => change(d),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text('${d}D'),
                       ),
                     ),
                   ),
@@ -775,38 +820,6 @@ class _RangePicker extends StatelessWidget {
       ],
     );
   }
-}
-
-class _Contours extends CustomPainter {
-  const _Contours();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final pen = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .75
-      ..shader = const LinearGradient(
-        begin: Alignment.bottomLeft,
-        end: Alignment.topRight,
-        colors: [Color(0x004debff), Color(0x3934e8ff), Color(0x69b6fcff)],
-      ).createShader(Offset.zero & size);
-    for (int i = 0; i < 19; i++) {
-      final t = i / 18;
-      final curve = Path()
-        ..moveTo(5 + 112 * t, -8)
-        ..cubicTo(
-          78 + 32 * t,
-          23 + 24 * t,
-          79 + 62 * t,
-          115 - 95 * t,
-          201,
-          81 - 93 * t,
-        );
-      canvas.drawPath(curve, pen);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Contours old) => false;
 }
 
 // Scale exact cents once per changed dataset. Only screen coordinates
@@ -828,7 +841,12 @@ List<double?> _positions(List<BigInt?> entries) {
 }
 
 class _SmoothPlot extends StatefulWidget {
-  const _SmoothPlot({required this.entries, required this.selected});
+  const _SmoothPlot({
+    required this.entries,
+    required this.selected,
+    required this.animateEntrance,
+  });
+  final bool animateEntrance;
   final List<BigInt?> entries;
   final int selected;
   @override
@@ -849,7 +867,7 @@ class _SmoothPlotState extends State<_SmoothPlot>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final quiet = MediaQuery.disableAnimationsOf(context);
-    if (quiet) {
+    if (quiet || _quiet == null && !widget.animateEntrance) {
       _motion.value = 1;
     } else if (_quiet == null) {
       _motion.forward();
@@ -977,22 +995,9 @@ class _ValueLine extends CustomPainter {
         frame.length == 1 ? size.width - inset : inset + step * i;
     _guides(canvas, size);
     if (opacity == 0) return;
-    final stroke = Paint()
-      ..color = fade(Colors.white)
-      ..strokeWidth = 2.15
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final fill = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          fade(const Color(0xc13bf5ff)),
-          fade(const Color(0x6b38dcff)),
-          const Color(0x0015bbff),
-        ],
-      ).createShader(Offset.zero & size);
+    final line = Path();
+    final area = Path();
+    var hasLine = false;
     final points = [
       for (final n in frame)
         if (n == null) null else 10 + (size.height - 20) * n,
@@ -1023,38 +1028,154 @@ class _ValueLine extends CustomPainter {
         canvas.drawCircle(
           Offset(x(first), points[first]!),
           2,
-          Paint()..color = fade(Colors.white),
+          Paint()..color = fade(const Color(0xff1a45ea)),
         );
       } else {
-        canvas.drawPath(
-          Path.from(path)
+        line.addPath(path, Offset.zero);
+        area.addPath(
+          path
             ..lineTo(x(i - 1), size.height)
             ..lineTo(x(first), size.height)
             ..close(),
-          fill,
+          Offset.zero,
         );
-        canvas.drawPath(path, stroke);
+        hasLine = true;
       }
     }
+    if (hasLine) _paintEcho(canvas, size, line, area, opacity);
     final mark = points[cursor];
     if (cursor != frame.length - 1 || frame.whereType<double>().length == 1) {
       canvas.drawLine(
         Offset(x(cursor), 0),
         Offset(x(cursor), size.height),
         Paint()
-          ..color = fade(const Color(0x99ffffff))
+          ..color = fade(const Color(0x8f0d49d1))
           ..strokeWidth = 1.25,
       );
     }
     if (mark != null) {
       final p = Offset(x(cursor), mark);
-      canvas.drawCircle(p, 9, Paint()..color = fade(const Color(0x44ffda73)));
-      canvas.drawCircle(p, 5.75, Paint()..color = fade(Colors.white));
-      canvas.drawCircle(p, 4, Paint()..color = fade(Snug.gold));
+      canvas.drawCircle(p, 9.2, Paint()..color = fade(const Color(0x52ffc547)));
+      canvas.drawCircle(p, 5.8, Paint()..color = fade(Colors.white));
+      canvas.drawCircle(
+        p,
+        4.1,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              fade(const Color(0xffffdc71)),
+              fade(const Color(0xfff29b0a)),
+            ],
+          ).createShader(Rect.fromCircle(center: p, radius: 4.1)),
+      );
     }
   }
 
   @override
   bool shouldRepaint(_ValueLine old) =>
       old.entries != entries || old.start != start || old.index != index;
+}
+
+// D1 Porcelain. Each echo is a vertical translation of the same rendered
+// curve. Its fill is clipped to the closed runs so missing dates stay blank.
+const _echoBlues = [
+  Color(0xff2379ff),
+  Color(0xff1965f4),
+  Color(0xff235aec),
+  Color(0xff2764ea),
+  Color(0xff3d77f2),
+  Color(0xff508ef8),
+  Color(0xff699cf3),
+  Color(0xff7cacfa),
+  Color(0xffa1c9ff),
+  Color(0xffbfddff),
+  Color(0xffe0eeff),
+];
+
+void _paintEcho(
+  Canvas canvas,
+  Size size,
+  Path line,
+  Path area,
+  double opacity,
+) {
+  final bounds = Offset.zero & size;
+  final pen = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round;
+  // Blend the entire band stack once, independently of the chart grid.
+  canvas.saveLayer(
+    bounds,
+    Paint()..color = Colors.white.withValues(alpha: opacity),
+  );
+  canvas.clipPath(area);
+  canvas.drawRect(
+    bounds,
+    Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xffbde7ff), Color(0xfff5fcff), Colors.white],
+      ).createShader(bounds),
+  );
+  canvas.save();
+  for (var i = 0; i < _echoBlues.length; i++) {
+    canvas.translate(0, i == 0 ? 6.7 * .78 : 6.7);
+    canvas.drawPath(
+      line,
+      pen
+        ..strokeWidth = 4.35
+        ..color = _echoBlues[i].withValues(alpha: 1 - i * .061),
+    );
+    canvas.translate(0, -1.45);
+    canvas.drawPath(
+      line,
+      pen
+        ..strokeWidth = 1.13
+        ..color = const Color(0xff7de7ff).withValues(alpha: .92 - i * .063),
+    );
+    canvas.translate(0, 1.45);
+  }
+  canvas.restore();
+  canvas.drawRect(
+    bounds,
+    Paint()
+      ..blendMode = BlendMode.dstIn
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Colors.white,
+          Colors.white,
+          Color(0xe0ffffff),
+          Color(0x82ffffff),
+          Color(0x00ffffff),
+        ],
+        stops: [0, .54, .73, .88, 1],
+      ).createShader(bounds),
+  );
+  canvas.restore();
+  canvas.save();
+  canvas.translate(0, .6);
+  canvas.drawPath(
+    line,
+    pen
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 4.8
+      ..color = Colors.white.withValues(alpha: .98 * opacity),
+  );
+  canvas.restore();
+  canvas.drawPath(
+    line,
+    pen
+      ..strokeWidth = 2.8
+      ..color = Colors.white.withValues(alpha: opacity)
+      ..shader = const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment(1, .08),
+        colors: [Color(0xff1678ed), Color(0xff1a45ea), Color(0xff1332bd)],
+      ).createShader(bounds),
+  );
 }

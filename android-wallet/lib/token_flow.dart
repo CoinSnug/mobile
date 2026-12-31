@@ -1,7 +1,18 @@
 part of 'main.dart';
 
 extension _TokenFlow on _Home {
-  void _openCustom(WatchedToken token, bool send) {
+  bool _canSendToken(WatchedToken token) {
+    final session = networks;
+    if (session == null || !session.ready || !onlineAllowed) return false;
+    final watch = session.watch;
+    return watch.connected &&
+        watch.tokens.contains(token) &&
+        !watch.failed(token) &&
+        watch.reading(token) != null &&
+        watch.spec(token) != null;
+  }
+
+  void _openCustom(WatchedToken token, bool send, {bool fromShortcut = false}) {
     final session = networks;
     if (busy ||
         page != View.home ||
@@ -9,15 +20,12 @@ extension _TokenFlow on _Home {
         session == null ||
         !session.watch.tokens.contains(token) ||
         session.addresses[token.network] == null ||
-        (send &&
-            (!session.ready ||
-                !onlineAllowed ||
-                session.watch.spec(token) == null)))
+        (send && !_canSendToken(token)))
       return;
     _custom = token;
     _settingLimit = false;
-    selected = token.network;
-    go(send ? View.send : View.receive);
+    _finishSelection(token.network, token);
+    go(send ? View.send : View.receive, fromShortcut: fromShortcut);
   }
 
   Widget _tokenIdentity(WatchedToken token) => note(

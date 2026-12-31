@@ -182,7 +182,129 @@ extension _Timeline on PortfolioActivityState {
     });
   }
 
-  Widget _tools(String? retryLabel, VoidCallback? onRetry) {
+  // An exhausted ETH index may still have silently omitted a transfer.
+  // Compare settled rows against the independent observed balance, never
+  // a pending-adjusted cap. Pagination and unsettled transfers are exempt.
+  bool get _ethereumMismatch {
+    final log = logs[Asset.eth]!;
+    final session = widget.session;
+    if (!online ||
+        !session.connected ||
+        !log.reliable ||
+        log.next != null ||
+        session.pending.any((r) => r.asset.feeAsset == Asset.eth) ||
+        log.rows.values.any(
+          (m) => m.missing || m.height == 0 || m.height > log.tip,
+        )) {
+      return false;
+    }
+    for (final coin in [Asset.eth, Asset.usdt]) {
+      final balance = session.observed(coin);
+      if (balance == null) continue;
+      var sum = BigInt.zero;
+      for (final row in log.rows.values) {
+        if (row.asset == coin && row.delta != null) sum += row.delta!;
+      }
+      if (balance != sum) return true;
+    }
+    return false;
+  }
+
+  bool _lateHead(NetworkLog log) =>
+      widget.session.activity.warningsDue && log.busy && !log.hasSnapshot;
+
+  Future<void> _retryChain(Asset network) async {
+    if (!online ||
+        !widget.session.connected ||
+        _retryingChains.contains(network))
+      return;
+    final session = widget.session;
+    final log = logs[network];
+    _touch();
+    _update(() {
+      _retryingChains.add(network);
+      _pullNote = null;
+    });
+    try {
+      // Repair only this chain's interrupted token pages and head/cursor.
+      if (asset == null) {
+        for (final t in session.tokenLog.failedTokens.toList()) {
+          if (t.network == network && !session.tokenLog.loading(t)) {
+            _readTokens(retry: true, only: t.id);
+          }
+        }
+      }
+      if (network == Asset.btc) {
+        await widget.bitcoin.refresh();
+      } else if (log != null) {
+        if (_lateHead(log)) await log.interruptHead();
+        if (!mounted ||
+            !online ||
+            session != widget.session ||
+            !session.connected ||
+            log.busy)
+          return;
+        if (log.retrying) {
+          await _read(log, older: true);
+        } else if (network == Asset.eth && _ethereumMismatch) {
+          await Future.wait([
+            session.refreshEthereumBalances(),
+            _read(log, refreshHead: true),
+          ]);
+        } else if (!log.hasSnapshot) {
+          await _read(log, auto: true, refreshHead: true);
+        }
+      }
+    } catch (_) {
+      // No read failure can turn an unresolved transaction into a payment.
+    } finally {
+      if (mounted && widget.session == session && online) {
+        _update(() => _retryingChains.remove(network));
+      }
+    }
+  }
+
+  Widget _failure(Asset network, bool enabled) {
+    return Container(
+      key: ValueKey('failed-${network.symbol}'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xfffff7e8),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                '${network.network} failed to load',
+                style: _muted.copyWith(
+                  color: _amber,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          TextButton(
+            key: ValueKey('retry-${network.symbol}'),
+            onPressed: enabled && !_retryingChains.contains(network)
+                ? () => _retryChain(network)
+                : null,
+            style: TextButton.styleFrom(
+              foregroundColor: Snug.blue,
+              minimumSize: const Size(60, 48),
+              textStyle: Snug.action.copyWith(fontSize: 14),
+            ),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tools() {
     final hint = !_filtered
         ? 'All types'
         : outgoing != null && _state != _StateFilter.any
@@ -209,14 +331,6 @@ extension _Timeline on PortfolioActivityState {
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (retryLabel != null)
-                  IconButton(
-                    key: const ValueKey('activity-retry'),
-                    tooltip: retryLabel,
-                    onPressed: onRetry,
-                    icon: const Icon(Icons.refresh_rounded, size: 22),
-                    color: Snug.navy,
-                  ),
                 IconButton(
                   key: const ValueKey('activity-search'),
                   tooltip: _searching ? 'Close search' : 'Search transactions',
@@ -374,7 +488,17 @@ extension _Timeline on PortfolioActivityState {
         clipBehavior: Clip.none,
         fit: StackFit.expand,
         children: [
-          FittedBox(child: CoinMark(asset: m.asset, selected: false)),
+          if (m.token case final token?)
+            TokenMark(
+              network: token.network,
+              address: token.address,
+              currency: token.currency,
+              symbol: token.symbol,
+              size: size,
+              badge: false,
+            )
+          else
+            FittedBox(child: CoinMark(asset: m.asset, selected: false)),
           Positioned(
             bottom: -2,
             right: -3,
@@ -616,26 +740,52 @@ extension _Timeline on PortfolioActivityState {
     );
     // Retries repair gaps only. Healthy pages and explicit navigation past
     // a gap have their own action, even when another network is busy.
-    final retry = relevant.where((l) => l.retrying).toList();
     final older = relevant
         .where((l) => l.canSkipGap || (l.canLoadMore && !l.retrying))
         .toList();
     final book = widget.session.tokenLog;
-    final tokenRetry = asset == null && book.partial;
     final tokenPage = asset == null && book.hasNext;
-    final canRetry = tokenRetry && book.canRetry || retry.any((l) => !l.busy);
     final canPage = tokenPage && book.canPage || older.any((l) => !l.busy);
     final solOnly = online && asset == Asset.sol;
     final ethereum = online && asset?.feeAsset == Asset.eth;
-    final retryLabel = solOnly
-        ? 'Retry Solana history'
-        : ethereum
-        ? 'Retry Ethereum history'
-        : 'Retry missing activity';
-    final onRetry = online && canRetry ? () => _more(retry) : null;
+    final failures = <Asset, bool>{};
+    if (online) {
+      if ((asset == null || asset == Asset.btc) &&
+          (widget.bitcoin.stale || widget.bitcoin.history.incomplete) &&
+          (!widget.waitingForBalances || widget.session.activity.expired)) {
+        failures[Asset.btc] =
+            !widget.bitcoinSyncing && !widget.bitcoin.refreshing;
+      }
+      for (final log in relevant) {
+        final late = _lateHead(log);
+        if (late ||
+            log.retrying ||
+            (log.network == Asset.eth && _ethereumMismatch)) {
+          failures[log.network] = late || !log.busy;
+        }
+      }
+      if (asset == null) {
+        for (final token in book.failedTokens) {
+          failures[token.network] =
+              failures[token.network] == true || !book.loading(token);
+        }
+      }
+    }
+    // Keep incomplete histories distinct from verified empty ones while
+    // waiting. A portfolio may already be usable during this grace period.
+    final waitingForNetwork =
+        online &&
+        !widget.session.activity.warningsDue &&
+        (failures.isNotEmpty ||
+            (asset == null || asset == Asset.btc) && widget.bitcoinSyncing ||
+            asset == null && book.busy ||
+            relevant.any((l) => l.busy && !l.reliable));
     final checking =
-        asset == null && book.busy ||
-        relevant.any((l) => l.busy && (!l.reliable || manual));
+        manual ||
+        (!widget.session.activity.expired &&
+            widget.session.activity.displayed == null &&
+            (asset == null && book.busy ||
+                relevant.any((l) => l.busy && !l.reliable)));
     final width = MediaQuery.sizeOf(context).width;
     final margin = width > 556
         ? (width - 520) / 2
@@ -650,12 +800,11 @@ extension _Timeline on PortfolioActivityState {
     final isEmpty = shown.isEmpty;
     final clear = asset != null || query.isNotEmpty || _filtered;
     String emptyLabel() {
-      if (checking) {
+      if (checking || waitingForNetwork) {
         if (ethereum) return 'Checking Ethereum history…';
         return solOnly ? 'Checking Solana history…' : 'Checking activity…';
       }
       if (ethereum) {
-        if (retry.isNotEmpty) return 'Some Ethereum activity couldn’t load.';
         if (older.isNotEmpty)
           return 'No matching ${asset!.symbol} payments on these pages.';
         if (_filtered || query.isNotEmpty)
@@ -663,23 +812,11 @@ extension _Timeline on PortfolioActivityState {
         return 'No ${asset!.symbol} payments yet.';
       }
       if (solOnly) {
-        final sol = logs[Asset.sol]!;
-        if (!sol.reliable &&
-            !all.any((m) => m.token == null && m.asset == Asset.sol)) {
-          return 'Solana history couldn’t load.';
-        }
         if (older.isNotEmpty) return 'No matching SOL payments on these pages.';
         if (_filtered || query.isNotEmpty) return 'No matching SOL payments.';
         return 'No SOL payments yet.';
       }
-      if (online && tokenRetry) return 'Some token activity couldn’t load.';
-      if (online &&
-          (asset == null || asset == Asset.btc) &&
-          !hasBTC &&
-          widget.bitcoin.stale) {
-        return 'Bitcoin history is still unverified.';
-      }
-      if (!online || retry.isNotEmpty) return 'No matching payments available.';
+      if (!online) return 'No matching payments available.';
       if (older.isNotEmpty || tokenPage) return 'No matches on these pages.';
       return 'No matching transactions yet.';
     }
@@ -702,12 +839,16 @@ extension _Timeline on PortfolioActivityState {
                 children: [
                   _chart(ledger.where((m) => !m.saved).toList()),
                   const SizedBox(height: 9),
-                  _tools(
-                    online && (retry.isNotEmpty || tokenRetry)
-                        ? retryLabel
-                        : null,
-                    onRetry,
-                  ),
+                  _tools(),
+                  if (widget.session.activity.warningsDue &&
+                      failures.isNotEmpty)
+                    Column(
+                      key: const ValueKey('activity-retry'),
+                      children: [
+                        for (final f in failures.entries)
+                          _failure(f.key, f.value),
+                      ],
+                    ),
                   if ((asset == null || asset == Asset.btc) &&
                       widget.bitcoin.approved.isNotEmpty)
                     TextButton(
@@ -751,7 +892,7 @@ extension _Timeline on PortfolioActivityState {
                         ],
                       ),
                     ),
-                  if (checking && (isEmpty || manual))
+                  if (checking && failures.isEmpty && (isEmpty || manual))
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: LinearProgressIndicator(minHeight: 2),
@@ -777,13 +918,13 @@ extension _Timeline on PortfolioActivityState {
             sliver: SliverToBoxAdapter(
               child: Column(
                 children: [
-                  if (isEmpty)
+                  if (isEmpty && (failures.isEmpty || waitingForNetwork))
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       child: Column(
                         children: [
                           Icon(
-                            checking
+                            checking || waitingForNetwork
                                 ? Icons.sync_rounded
                                 : Icons.manage_search_rounded,
                             size: 32,
@@ -803,21 +944,14 @@ extension _Timeline on PortfolioActivityState {
                         ],
                       ),
                     ),
-                  if (retry.isNotEmpty && online)
-                    OutlinedButton.icon(
-                      key: const ValueKey('history-more'),
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: Text(retryLabel),
-                    ),
                   if ((older.isNotEmpty || tokenPage) && online)
                     OutlinedButton.icon(
                       key: ValueKey(
-                        retry.isEmpty ? 'history-more' : 'history-beyond-gap',
+                        failures.isEmpty
+                            ? 'history-more'
+                            : 'history-beyond-gap',
                       ),
-                      onPressed: canPage
-                          ? () => _more(older, page: true)
-                          : null,
+                      onPressed: canPage ? () => _more(older) : null,
                       icon: const Icon(Icons.expand_more_rounded),
                       label: const Text('Load older transactions'),
                     ),
@@ -846,12 +980,12 @@ extension _Timeline on PortfolioActivityState {
     );
   }
 
-  void _more(Iterable<NetworkLog> list, {bool page = false}) {
+  void _more(Iterable<NetworkLog> list) {
     _touch();
-    if (asset == null) _update(() => _readTokens(older: page, retry: !page));
+    if (asset == null) _update(() => _readTokens(older: true));
     for (final log in list) {
       if (!log.busy) {
-        unawaited(_read(log, older: true, skipGap: page && log.canSkipGap));
+        unawaited(_read(log, older: true, skipGap: log.canSkipGap));
       }
     }
   }

@@ -1,10 +1,10 @@
-# CoinSnug for Android 12.8.45
+# CoinSnug for Android 12.8.60
 
-**Version 1.0.117 · Build 120 · com.coinsnug.wallet.bitcoin · Android 11 and later · 30 December 2026**
+**Version 1.0.132 · Build 135 · com.coinsnug.wallet.bitcoin · Android 11 and later · 31 December 2026**
 
 See the [public build instructions](../BUILDING.md) for the toolchain and checks. This source update retains the application ID, Keystore aliases, encrypted storage locations and existing Bitcoin receive address. Keep your installed app and offline backup. Do not uninstall, clear storage or downgrade. Older versions may be unable to read newer pending records.
 
-## What to verify in 12.8.45
+## What to verify in 12.8.60
 
 Use a spare phone or emulator with disposable data. Check small screens, enlarged text, TalkBack and reduced motion. The standard build leaves Buy disabled.
 
@@ -12,22 +12,36 @@ Use a spare phone or emulator with disposable data. Check small screens, enlarge
 | --- | --- |
 | Restore wallet | On an empty test installation try each English BIP39 length, 12, 15, 18, 21 and 24 words. Check the 24-word default, an incomplete entry, an invalid checksum and a change of length after partial entry. Only a change of length should clear the entry. |
 | Saved backups | With disposable fixtures, check the expected receive addresses after locking and reopening. Confirm that backup review and verification use the original count. Test both an existing 24-word wallet and a newly created one. Creation must always generate 24 words. |
-| First selection | Delay Bitcoin and price responses separately. Check that the first selected balance, row, chart and Receive network agree with the highest-value built-in holding. Try an empty wallet, a hidden balance and a manual choice during loading. A refresh should preserve the manual choice. |
+| First selection | Let a custom token outrank every built-in holding. Delay balances and prices separately. Check that the first selected row, header, chart and Receive network agree. Verify Bitcoin on an empty wallet. A manual choice made during loading should survive a late quote. |
+| Add token | Compare **Automatic** search and **Manual** entry for each supported network. Inspect the exact contract, mint or issuer and currency. Check the same symbol on different networks and two labels for one identifier. Only **Add to dashboard** should save the entry. |
+| Token selection | Choose a saved token, switch quickly between same-symbol contracts, then delay one chart response. No graph should move to another token. Check Send and Receive, the fee asset, offline mode and removal of the selected token. Cancel before any payment approval. |
+| Portfolio | Check the centred Porcelain total and gold selection marker. Switch between 7D, 30D and 90D, drag across the chart and tap Now. Gaps should remain visible. Hide balances and confirm the chart conceals the values. |
 | Silk payment review | Use fixtures for all six built-in assets and a custom token. Compare the full address, network, amount, fee, tag or memo and token identifier with the draft. For USDT, check that the ETH fee stays separate. Edit the payment, let the review expire and lock during review in separate attempts. Stop before approval. |
 | Buy preview | In the sandbox tests, try the keypad, quick amounts, delete and clear. Check 29, 30, 10,000 and 10,001 in each currency. Only amounts from 30 through 10,000 should reach review. Back should preserve the draft. Check that an ordinary build has no Buy tab. |
-| O · Shield | Compare the app icon, splash, headers, cards, Wallet options and About CoinSnug. The upright shield has a lighter left face and darker right face inside the gold coin. A fine gold arc follows the blue C. Check adaptive masks, the tinted monochrome icon, loaders, empty Activity and payment preparation. |
-| Setup | Watch Orbit on launch and return from Recents. The white card overlaps the ice-blue Glacier ridges and gold curve. Check the Signature heading, both illustrated Folio rows and Android Back. Disabling animation should show the final pose immediately. |
+| Enamel | Compare the blue C, gold arc, coin and reflected light on the launcher, splash, cards, headers, Wallet options, Help and About CoinSnug. Try round and rounded-square masks. Check the silhouette separately with Android themed icons. The reflection should turn with the loading coin. |
+| Setup | On an empty test installation, watch the Infinity ribbons cross around the Glacier cards. The rotating coin should settle with its wallet and plus sign visible. Test Create and Restore from 1.17 seconds, return with Android Back and reopen from Recents. Reduced motion should show the final pose immediately. |
 | Lock | Watch Glacier during Silk Wave and Tuck. Press the Pearl key and check the gold arc turns unless motion is disabled. The key and **Unlock wallet** label form one TalkBack button. Each tap should start one approval. Cancel and retry. |
-| Dashboard | Gold Trail follows unlock. Ripple follows creation or restoration. Check the Tidal wave and gold line, the connection loader above the list and pull-to-refresh in the toolbar. Ledger’s check mark and balance highlight should follow the selected asset. Hiding balances must also hide the highlighted amount. |
+| Dashboard | Gold Trail follows unlock and Ripple follows creation or restoration. Check the Sky ribbons and gold line between the balance and shortcuts. The same artwork should stay visible through both fades. The row highlight must follow selection and hide amounts when balances are hidden. |
 | Prices and asset order | Funded assets sort by value in the selected fiat currency. Equal values and zeros follow the default order. With balances hidden the original order returns. Switch currencies and check the seven-day chart, including missing history and saved token details. |
 | BNB and dashboard stability | Tap BNB, ETH and BNB again during a refresh. Check the visible logo, balance, chart and Receive network together. No filled price placeholder or stray splash should appear. Hold a row while locking, then unlock. Old gestures must leave the new visit untouched. |
-| Send and Receive | Both white C6 Open buttons should keep their colour through the fades. Check Mosaic on Send and two six-second Silk loops on Receive. For a built-in asset and a custom token, compare the decoded QR value, visible address and copied address. The QR and its margin should stay still. Use fixtures to check camera, fees, Stardust during preparation, Satin during checking and the payment result. |
+| Send and Receive | Both white buttons should keep their blue rims and white faces through the fades. Check Mosaic on Send and two six-second Silk loops on Receive. For a built-in asset and a custom token, compare the decoded QR value, visible address and copied address. The QR and its margin should stay still. Use fixtures to check camera, fees, Stardust during preparation, Satin during checking and the payment result. |
 | Activity | Check an incoming pending ETH transfer, an outgoing confirmation, delayed indexing, pagination and partial history. A pending row requires matching evidence. Its availability depends on the provider. It never increases the available balance. Check SOL and token amount formatting against full receipt precision. |
-| Settings | Change a display preference and inspect notification controls. Check that **About CoinSnug**, **Wallet options** and **Privacy and support** show version 1.0.117. |
+| Settings | Change a display preference and inspect notification controls. Check that **About CoinSnug**, **Wallet options** and **Privacy and support** show version 1.0.132. |
 
 The Android Activity reader supplements ETH discovery in the foreground. Optional background alerts retain their enrollment and delivery rules. Android protects the app window and ends the native wallet session on stop.
 
 During a pull to refresh, verify the toolbar stays visible. Check the balance position after scrolling stops, then lock before the refresh completes. The late reply must leave the wallet locked.
+
+## Activity timing and network checks
+
+Use synthetic balances and delayed network replies. Start the clock when the online dashboard opens with balances visible. Keep the same clock when switching tabs.
+
+1. Delay one history request. Expect the available portfolio data by five seconds. Return the missing history at eight seconds and check that the chart updates without a warning.
+2. Delay the request past ten seconds. Expect one warning for that network. Tap **Retry** and check that late payments appear once. ETH and Ethereum USDT share the same retry. A history retry must never submit a payment.
+3. Interrupt direct transfers, internal calls and USDT logs separately. Check that other results stay visible. Verify any recovered receipt against its transaction, block and position. Recheck partial results after the provider recovers.
+4. Reopen Activity in the same session. The list should stay visible during a background refresh. Lock while a request is pending, then unlock offline. A late reply must never restore the previous session’s chart or warnings.
+
+See the [directory and artwork notices](../NOTICES.md#token-directory-and-emblems) for the source of the local token listings. Verify each identifier independently of the icon or symbol.
 
 ## Setup, recovery and wallet removal
 
@@ -40,6 +54,7 @@ Use empty, disposable test wallets on separate installations. Keep your regular 
 5. **Hide the words.** Try **Hide words**, Android Back, switching apps and locking. With the default auto-lock setting, scroll for 60 seconds. Scrolling should never extend the display deadline. Repeat with a shorter auto-lock setting. Interrupt a pending approval and check that a late reply cannot reopen the words.
 6. **Check the reminder.** Viewing the words should leave the verification date unchanged. Use **Verify backup** with the written test copy. Only a successful match should record a new date.
 7. **Inspect both removal warnings.** Open **Settings → Delete wallet** and, on the lock screen, **Wallet options → Delete wallet**. Both routes should explain the consequences for every account and token. Leave the final confirmation blank and choose **Keep wallet**.
+8. **Exercise the deletion checks with fixtures.** Simulate an unavailable first Bitcoin read followed by a verified zero balance with no pending payment. Check that the final local check and fresh approval remain necessary. Change the balance or lose verification on the last read and check for a new warning. An unreadable payment record must stop deletion. Cancel at the device prompt.
 
 Where available, repeat with biometrics and a device credential. Check Android screen protection and the Recents preview with disposable data. A native session should end when the activity stops. Widget tests simulate interruptions. They cannot confirm how a physical phone handles system prompts or screen capture.
 
@@ -61,7 +76,7 @@ Returning to Activity restores the selected filters, range, position and display
 
 Open **Privacy and support** before unlocking or from Settings. The policy describes automatic connections, address reuse, custom token requests, explorer links and notifications. The Direct build describes its update check at coinsnug.com.
 
-The app checks local storage before choosing a screen. With a stored wallet, Silk Wave plays for 1.70 seconds on startup and on return from the background. With an empty vault, Orbit plays for 1.70 seconds on launch and return, leading to the Create and Restore buttons. When storage is unavailable, the app offers a retry. It never treats an unreadable record as an empty wallet.
+The app checks local storage before choosing a screen. With a stored wallet, Silk Wave plays for 1.70 seconds on startup and on return from the background. With an empty vault, Infinity plays for 1.80 seconds on launch and return, leading to the Create and Restore buttons. When storage is unavailable, the app offers a retry. It never treats an unreadable record as an empty wallet.
 
 A manual lock from the dashboard or Settings and an idle lock clear the active wallet before the 0.90-second Tuck animation. Silk Wave and Tuck both end on **Wallet locked**. The Pearl key and **Unlock wallet** label form one control. Cancelling authentication leaves the lock screen available for another attempt. Reduce motion skips the animation. Version information is available in **Wallet options**, **Privacy and support** and Settings. Wallet options also provides offline access and the existing deletion checks.
 
@@ -119,7 +134,7 @@ Complete the notification permission, offline, motion, currency and payment case
 
 Use a spare Android phone with a disposable empty wallet. No real transfer is needed.
 
-1. Verify package ID, build 120, signing certificate and target API 36. Upgrade a disposable installation from a previous build through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
+1. Verify package ID, build 135, signing certificate and target API 36. Upgrade a disposable installation from a previous build through the same signing route. Compare the receive address privately, then check labels, preferences and pending history. Verify the signed package inventory, manifest, signing provenance and dependency advisories.
 2. Cancel an unlock. No wallet or update lookup should run. Unlock normally and check that the dashboard connects without a second connection prompt. Test offline unlock separately, background during the update check, screen lock, recents, process death and a rapid second unlock. Old callbacks must have no effect.
 3. Check Keystore and camera behaviour on a physical phone. Test interrupted approvals and a failed backup check with disposable data. Run device-credential changes only on a dedicated throwaway fixture. Confirm secrets and private UI stay out of captures, logs and backups.
 4. On a Play internal track, test a current, outdated, unavailable and freshly upgraded build. Check that the version requirement survives a restart and an offline launch. Confirm the store link opens the correct listing. Verify recovery remains available. Review transport with controlled test endpoints, including invalid chains and redirects. Do not send real addresses to test services.

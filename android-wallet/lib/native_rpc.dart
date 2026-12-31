@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'assets.dart';
 import 'explorer_json.dart' show explorerJson;
 import 'movement.dart' show Movement;
+import 'service_limits.dart' show ServiceGroup, ServiceLimits;
 import 'wallet.dart'
     show
         associatedTokenAddress,
@@ -169,6 +170,12 @@ final class NativeRpc
   List<NativeReservation> Function() _readPending = () => const [];
   String? _lastSolHash;
   bool _bound = false;
+  Future<void> Function(int)? _ethereumIndex;
+
+  void bindEthereumIndex(Future<void> Function(int) quota) {
+    if (_closed || _ethereumIndex != null) throw _unavailable;
+    _ethereumIndex = quota;
+  }
 
   @override
   void bindPending(List<NativeReservation> Function() read) {
@@ -260,6 +267,7 @@ final class NativeRpc
     }
     _active.clear();
     _attempts.clear();
+    _ethereumIndex = null;
     _readPending = () => const [];
     _lastSolHash = null;
   }

@@ -135,12 +135,12 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
   }
-  // Compare the rendered Silk gradient and inlaid emblem.
-  // Sample the face of the C away from its bevel and the button clear of
-  // its engraved edges, label and icon. Avoid platform-specific goldens.
+  // The darker end of Silk shares the cobalt of the Enamel face.
+  // The brighter end is intentionally lighter. Sample both separately,
+  // clear of the bevel, label and icon, so a flat button also fails.
   for (final action in [EngravedAction.unlock, EngravedAction.create]) {
     testWidgets(
-      '${action.label} matches the cobalt in the emblem',
+      '${action.label} keeps the Silk gradient and Enamel cobalt',
       (t) async {
         // Mirror the iPhone startup preload before inspecting the first frame.
         await t.pumpWidget(const SizedBox.shrink());
@@ -217,19 +217,24 @@ void main() {
                     r * 375 / 480.15 * 227 / 120,
                   ),
         ]);
-        final button = average([
+        List<double> edge({required bool right}) => average([
           for (int x = 36; x <= 74; x += 2)
-            for (final y in [395.0, 412.0]) ...[
-              Offset(x.toDouble(), y),
-              Offset(353.0 - x, y),
-            ],
+            for (final y in [395.0, 412.0])
+              Offset(right ? 353.0 - x : x.toDouble(), y),
         ]);
+        final light = edge(right: false);
+        final dark = edge(right: true);
+        // Reference means for these regions of the approved artwork and
+        // the original Silk ramp, allowing for rasterisation differences.
+        const enamel = [12, 43, 179];
+        const silkStart = [22, 74, 223];
+        const silkEnd = [6, 45, 180];
         for (var c = 0; c < 3; c++) {
-          expect(
-            button[c],
-            closeTo(mark[c], 12),
-            reason: 'RGB channel $c, emblem $mark, button $button',
-          );
+          final reason = 'RGB channel $c, emblem $mark, Silk $light to $dark';
+          expect(mark[c], closeTo(enamel[c], 9), reason: reason);
+          expect(light[c], closeTo(silkStart[c], 6), reason: reason);
+          expect(dark[c], closeTo(silkEnd[c], 6), reason: reason);
+          expect(dark[c], closeTo(mark[c], 12), reason: reason);
         }
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),

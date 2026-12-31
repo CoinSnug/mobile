@@ -148,6 +148,39 @@ final class FiatRates {
     return (builtIn + (tokens ?? FiatAmount.zero)).cents;
   }
 
+  // UI-only subtotal. Keep unavailable holdings explicit and never report a
+  // zero portfolio when all known holdings are zero and another is unknown.
+  ({BigInt? cents, List<String> excluded}) pricedAssets(
+    Map<Asset, BigInt?> amounts,
+    FiatCurrency currency, {
+    FiatAmount? tokens,
+  }) {
+    final excluded = <String>[];
+    final included = <Asset, BigInt>{};
+    for (final asset in Asset.values) {
+      final n = amounts[asset];
+      if (n == null ||
+          n.isNegative ||
+          (n > BigInt.zero &&
+              asset != Asset.btc &&
+              !_assets.containsKey(asset))) {
+        excluded.add(asset.symbol);
+        included[asset] = BigInt.zero;
+      } else {
+        included[asset] = n;
+      }
+    }
+    final hasValue =
+        included.values.any((n) => n > BigInt.zero) ||
+        (tokens?.n ?? BigInt.zero) > BigInt.zero;
+    return (
+      cents: hasValue || excluded.isEmpty
+          ? portfolioCents(included, currency, tokens: tokens)
+          : null,
+      excluded: excluded,
+    );
+  }
+
   static String money(BigInt cents, FiatCurrency currency, {BigInt? divisor}) =>
       cents.isNegative
       ? '−${_Rate.centsText(cents.abs(), divisor ?? BigInt.one, currency.symbol)}'

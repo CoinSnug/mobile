@@ -57,7 +57,7 @@ void main() {
         await t.pump();
         f.entry(t, empty: empty, progress: 0);
         await t.pump(const Duration(milliseconds: 850));
-        f.entry(t, empty: empty, progress: .5);
+        f.entry(t, empty: empty, progress: 850 / (empty ? 1800 : 1700));
         final action = find.text(empty ? 'Create wallet' : 'Unlock wallet');
         expect(action.hitTestable(), findsNothing);
         expect(

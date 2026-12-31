@@ -74,12 +74,12 @@ void main() {
   );
 
   testWidgets(
-    'Gold trail starts only after unlock and reveals Send before Receive',
+    'Confluence starts only after unlock and reveals Send before Receive',
     (t) async {
       await open(t);
       final water = find.byType(TidalBand);
       final band = t.widget<TidalBand>(water);
-      expect(band.entrance, TidalEntrance.goldTrail);
+      expect(band.entrance, TidalEntrance.confluence);
       expect(
         band.clock,
         same(t.widget<GoldThread>(find.byType(GoldThread)).clock),
@@ -263,7 +263,7 @@ void main() {
     expect(fixture.service.events, isEmpty);
     expect(
       t.widget<TidalBand>(find.byType(TidalBand)).entrance,
-      TidalEntrance.goldTrail,
+      TidalEntrance.confluence,
     );
     await close(t);
   }, variant: ios);

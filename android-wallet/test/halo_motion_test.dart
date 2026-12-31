@@ -180,7 +180,9 @@ void main() {
       disabled('Create wallet', 'Restore wallet');
       await t.pump(const Duration(milliseconds: 275));
       expect(returning, findsOneWidget);
-      fixture.orbit(t, const Offset(201.5, 381.5), behind: false);
+      fixture.infinityCoin(t, const Offset(185, 381.5));
+      expect(find.byKey(const ValueKey('infinity-mist')), findsNothing);
+      expect(find.byKey(const ValueKey('infinity-symbols')), findsNothing);
       disabled('Create wallet', 'Restore wallet');
       await t.pump(const Duration(milliseconds: 370));
       expect(returning, findsNothing);
@@ -208,7 +210,12 @@ void main() {
           if (empty) {
             await t.pump();
             fixture.entry(t, empty: true, progress: 1);
-            fixture.orbit(t, const Offset(201.5, 381.5), behind: false);
+            fixture.infinityCoin(t, const Offset(185, 381.5));
+            expect(find.byKey(const ValueKey('infinity-mist')), findsNothing);
+            expect(
+              find.byKey(const ValueKey('infinity-symbols')),
+              findsNothing,
+            );
           }
           await t.pumpAndSettle();
           if (empty) {

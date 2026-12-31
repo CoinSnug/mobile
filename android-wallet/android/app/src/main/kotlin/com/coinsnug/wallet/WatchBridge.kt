@@ -12,6 +12,7 @@ import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,7 +41,7 @@ internal class WatchBridge(
     private class Lookup(val reply: MethodChannel.Result) {
         var work: Future<*>? = null
     }
-    private val reads = mutableMapOf<String, Lookup>()
+    private val reads = mutableMapOf<Any, Lookup>()
 
     private class Prompt(val visit: AndroidSession.Visit, val options: WatchOptions,
                          val reply: MethodChannel.Result, val deadline: Long, val code: Int, val expand: Boolean) {
@@ -52,6 +53,8 @@ internal class WatchBridge(
     companion object {
         private val worker = Executors.newSingleThreadExecutor()
         private val history = Executors.newFixedThreadPool(4)
+        // An index start must not sit behind four slow Activity pages.
+        private val tokenSlots = Executors.newFixedThreadPool(2)
         private val codes = AtomicInteger(1200)
     }
 
@@ -78,24 +81,43 @@ internal class WatchBridge(
     private fun history(visit: AndroidSession.Visit, args: Any?, reply: MethodChannel.Result) {
         val group = requireNotNull(bound(visit))
         val (network, account, cursor) = WatchAccounts.request(args, group.accounts)
+        lookup(group, network, history, reply) { valid ->
+            publicHistory(network, account, cursor, valid, foreground = true).wire()
+        }
+    }
+
+    private fun indexSlot(visit: AndroidSession.Visit, args: Any?, reply: MethodChannel.Result) {
+        val group = requireNotNull(bound(visit))
+        val seconds = ethereumIndexDelay(args, group.accounts.getValue("ETH"))
+        val deadline = now() + 5000L
+        // Each token needs its own slot. It cannot cancel a native page.
+        lookup(group, Any(), tokenSlots, reply) { valid ->
+            ethereumIndexSlot(seconds) { valid() && now() < deadline }
+            true
+        }
+    }
+
+    private fun lookup(group: Binding, key: Any, pool: ExecutorService, reply: MethodChannel.Result,
+                       read: (() -> Boolean) -> Any) {
+        val visit = group.visit
         val lookup = Lookup(reply)
         synchronized(guard) {
             check(active(visit, true) && binding === group)
-            reads.put(network, lookup)?.let { previous ->
+            if (pool === tokenSlots) require(reads.size < 16)
+            reads.put(key, lookup)?.let { previous ->
                 previous.work?.cancel(true)
                 fail(previous.reply)
             }
-            lookup.work = history.submit {
+            lookup.work = pool.submit {
                 val valid = {
                     binding === group && active(visit, true) &&
-                        synchronized(guard) { reads[network] === lookup }
+                        synchronized(guard) { reads[key] === lookup }
                 }
-                val page = try { publicHistory(network, account, cursor, valid, foreground = true).wire() }
-                    catch (_: Exception) { null }
+                val value = try { read(valid) } catch (_: Exception) { null }
                 synchronized(guard) {
-                    if (reads[network] === lookup) {
-                        reads.remove(network)
-                        if (page != null && binding === group && active(visit, true)) reply.success(page)
+                    if (reads[key] === lookup) {
+                        reads.remove(key)
+                        if (value != null && binding === group && active(visit, true)) reply.success(value)
                         else fail(reply)
                     }
                 }
@@ -139,6 +161,7 @@ internal class WatchBridge(
                     }
                     "pollAccounts" -> reply.success(call.arguments == null && poll(visit))
                     "history" -> history(visit, call.arguments, reply)
+                    "ethereumIndexSlot" -> indexSlot(visit, call.arguments, reply)
                     "tip" -> {
                         val height = requireNotNull(AndroidSession.integer(call.arguments))
                         require(height in 840_000L..9_999_999L)

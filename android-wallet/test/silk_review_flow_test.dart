@@ -57,7 +57,7 @@ void main() {
           bus.setMockMethodCallHandler(
             const MethodChannel('com.coinsnug.bitcoin/observations'),
             (c) async => switch (c.method) {
-              'bindAccounts' => true,
+              'watchAccounts' || 'pollAccounts' => true,
               'history' => {'tip': 1000, 'rows': [], 'complete': true},
               _ => false,
             },
