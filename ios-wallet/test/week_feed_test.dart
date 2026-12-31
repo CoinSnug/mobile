@@ -233,6 +233,39 @@ void main() {
       expect(r.reads, hasLength(2));
     },
   );
+  for (final action in ['Send', 'Receive']) {
+    testWidgets(
+      '$action keeps the current chart through the Sky fade without fetching again',
+      (t) async {
+        final rig = _Rig();
+        final f = MotionFixture();
+        await f.start(t, prices: _Rates.new, weeks: rig.open);
+        await t.pumpAndSettle();
+        await f.unlock(t);
+        await t.pumpAndSettle();
+        rig.reads.single.reply(40000);
+        await t.pumpAndSettle();
+        final line = find.byType(PriceLine);
+        final prices = t.widget<PriceLine>(line).week!.values;
+        final plot = find.byKey(const ValueKey('price-sparkline'));
+        final painted = t.renderObject(plot);
+        await t.tap(find.text(action));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 90));
+        expect(t.widget<PriceLine>(line).week!.values, prices);
+        expect(t.renderObject(plot), same(painted));
+        expect(find.bySemanticsLabel('Bitcoin balance'), findsNothing);
+        expect(find.bySemanticsLabel(RegExp('Seven-day price')), findsNothing);
+        expect(find.text('Unavailable'), findsNothing);
+        expect(rig.reads, hasLength(1));
+        await t.pump(const Duration(milliseconds: 100));
+        expect(line, findsNothing);
+        await t.pumpAndSettle();
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
   testWidgets(
     'Real wallet unlock, privacy eye and lock control the chart',
     (t) async {
@@ -303,11 +336,13 @@ void main() {
         () {},
       );
       prices.track(watch.tokens);
+      final controls = GlobalKey<TokenDashboardState>();
       await t.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
               child: TokenDashboard(
+                key: controls,
                 session: watch,
                 enabled: true,
                 concealed: false,
@@ -321,7 +356,7 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(r.reads, isEmpty);
-      await t.tap(find.byKey(ValueKey('watched-${token.id}')));
+      controls.currentState!.showDetails(watch.tokens.single);
       await t.pumpAndSettle();
       expect(r.reads.single.watched!.id, token.id);
       r.reads.single.reply(12);

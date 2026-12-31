@@ -21,15 +21,15 @@ Future<int> _gold(ui.Image image, int y, int left, int right) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'Inner Arc follows the 21 px master across bundled emblem sizes',
+    'Inner Arc stays inside the blue C across bundled emblem sizes',
     () async {
-      for (final (file, y, x, width) in const [
-        ('app', 510, 333, 21),
-        ('inlay', 445, 269, 21),
-        ('logo-primary', 197, 102, 11),
-        ('reverse', 197, 102, 11),
-        ('entry/choice-mark', 415, 250, 20),
-        ('entry/choice-locked-front', 282, 238, 4),
+      for (final (file, y, x, width, glintX, glintY) in const [
+        ('app', 510, 328, 30, 389, 199),
+        ('inlay', 445, 269, 21, 332, 175),
+        ('logo-primary', 197, 102, 11, 136, 52),
+        ('reverse', 197, 102, 11, 136, 52),
+        ('entry/choice-mark', 415, 250, 20, 309, 163),
+        ('entry/choice-locked-front', 282, 238, 4, 250, 230),
       ]) {
         final bytes = await rootBundle.load('assets/$file.png');
         final codec = await ui.instantiateImageCodec(
@@ -37,6 +37,27 @@ void main() {
         );
         final image = (await codec.getNextFrame()).image;
         try {
+          // Enamel has an ice-blue reflection above a deep cobalt body.
+          // Sampling both excludes a lost highlight or a white cut-out.
+          final pixels = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          final glint = (image.width * glintY + glintX) * 4;
+          expect(pixels.getUint8(glint + 3), 255, reason: file);
+          expect(
+            pixels.getUint8(glint),
+            inInclusiveRange(165, 235),
+            reason: file,
+          );
+          expect(pixels.getUint8(glint + 1), greaterThan(214), reason: file);
+          expect(pixels.getUint8(glint + 2), greaterThan(238), reason: file);
+          final blue = (image.width * y + x - width * 2) * 4;
+          expect(
+            pixels.getUint8(blue + 2) - pixels.getUint8(blue),
+            greaterThan(100),
+            reason: file,
+          );
+
           final gold = await _gold(image, y, x - 11, x + 22);
           expect(gold, closeTo(width, 1), reason: file);
           if (file == 'app') {

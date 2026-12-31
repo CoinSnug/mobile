@@ -6,6 +6,7 @@ import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
@@ -41,8 +42,13 @@ private val chainLookups = Executors.newFixedThreadPool(8) { task ->
     Thread(task, "CoinSnug-public-read").apply { isDaemon = true }
 }
 
-internal fun <T, R> List<T>.parallelRead(client: ChainClient, read: (T) -> R): List<R?> {
-    val work = map { item -> chainLookups.submit(Callable { optionalRead { read(item) } }) }
+internal fun <T, R> List<T>.parallelRead(
+    client: ChainClient, pool: ExecutorService = chainLookups, read: (T) -> R
+): List<R?> {
+    val work = map { item -> pool.submit(Callable { optionalRead {
+        client.checkActive()
+        read(item)
+    } }) }
     try {
         return work.map { task ->
             client.checkActive()
@@ -78,6 +84,19 @@ internal fun publicHistory(network: String, address: String, cursor: String?, ac
 }
 
 private fun clock() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
+
+// Dart requests one start (zero) or reports a provider cooldown (seconds).
+// Do not accept endpoints, arbitrary network names or unbound addresses.
+internal fun ethereumIndexDelay(raw: Any?, owner: String): Int {
+    require(raw is List<*> && raw.size == 2 && raw[0] == owner)
+    val seconds = raw[1]
+    require(seconds is Int || seconds is Long)
+    return (seconds as Number).toLong().also { require(it in 0L..3600L) }.toInt()
+}
+
+internal fun ethereumIndexSlot(seconds: Int, active: () -> Boolean) {
+    WatchHttp("ETH", active).indexSlot(seconds)
+}
 
 // Activity and both foreground and scheduled notifications share these
 // budgets. Count every RPC in a batch and honour provider Retry-After.
@@ -144,14 +163,22 @@ private class WatchHttp(
     // verified parts of the current page when the visit is still valid.
     override fun remainingMillis() = (deadline - clock()).coerceAtLeast(0L)
 
+    fun indexSlot(seconds: Int) {
+        require(seconds in 0..3600)
+        checkActive()
+        if (seconds == 0) reserve() else quota.pause(false, seconds, clock())
+        checkActive()
+    }
+
     private fun reserve(method: String? = null, count: Int = 1) {
+        val stop = if (method == null) minOf(deadline, clock() + 5000L) else deadline
         while (true) {
             checkActive()
             val now = clock()
-            if (now + 250 >= deadline) throw IOException()
+            if (now + 250 >= stop) throw IOException()
             val wait = quota.reserve(method, count, now)
             if (wait == 0L) return
-            if (now + wait + 250 >= deadline || (method == null && wait >= 3000)) throw IOException()
+            if (now + wait + 250 >= stop || (method == null && wait >= 3000)) throw IOException()
             Thread.sleep(minOf(wait, 500))
         }
     }
@@ -187,7 +214,9 @@ private class WatchHttp(
             }
             checkActive()
             val status = request.responseCode
-            if (status == 429) throw Limited((request.getHeaderField("Retry-After")?.toIntOrNull() ?: 10).coerceIn(1, 3600))
+            val retry = request.getHeaderField("Retry-After")
+            if (status == 429 || (status == 503 && network == "ETH" && body == null && retry != null))
+                throw Limited((retry?.toIntOrNull() ?: 10).coerceIn(1, 3600))
             if (status != 200) throw IOException()
             require(request.url.toString() == url)
             require((request.contentEncoding ?: "identity").equals("identity", true))
@@ -220,8 +249,9 @@ private class WatchHttp(
             reserve()
             try {
                 val result = fetch(url) as JSONObject
-                if (result.opt("status") == "0" &&
-                    (result.opt("result") as? String)?.contains("rate limit", true) == true) throw Limited(2)
+                if (result.opt("status") == "0" && listOf("result", "message").any {
+                        (result.opt(it) as? String)?.contains("rate limit", true) == true
+                    }) throw Limited(2)
                 return result
             } catch (x: Limited) {
                 quota.pause(false, x.delay, clock())

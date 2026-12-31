@@ -8,6 +8,9 @@ import 'dart:ui' as ui;
 import 'package:coinsnug_btc/assets.dart';
 import 'package:coinsnug_btc/fiat.dart';
 import 'package:coinsnug_btc/price_week.dart';
+import 'package:coinsnug_btc/tidal.dart' show skyRibbon;
+import 'package:coinsnug_btc/motion.dart' show wordmark;
+import 'package:coinsnug_btc/inlay.dart' show inlayMark;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -101,7 +104,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
 
   label('CoinSnug for Android', 58, 51, 38, const Color(0xff101932));
   label(
-    '12.8.45   /   Sample wallet   /   390 dp',
+    '12.8.60   /   Sample wallet   /   390 dp',
     w - 58,
     51,
     21,
@@ -139,7 +142,7 @@ Future<void> sheet(Directory output, List<ui.Image> views) async {
   final picture = recorder.endRecording();
   final image = await picture.toImage((w * 2).round(), (h * 2).round());
   try {
-    await save(output, 'CoinSnug-Android-12.8.45', image);
+    await save(output, 'CoinSnug-Android-12.8.60', image);
   } finally {
     image.dispose();
     picture.dispose();
@@ -166,10 +169,21 @@ void main() {
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
   testWidgets(
-    'Android 12.8.45 offline screen review at 390 dp',
+    'Android 12.8.60 offline screen review at 390 dp',
     (t) async {
       final output = Directory(Platform.environment['COINSNUG_FRAMES']!);
       expect(output.listSync(), isEmpty);
+      // The ribbon is drawn directly by a painter. RawImage checks alone
+      // can finish before its asynchronous decode in a widget test.
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.runAsync(() async {
+        final root = t.binding.rootElement!;
+        await Future.wait([
+          precacheImage(skyRibbon, root),
+          precacheImage(wordmark, root),
+          precacheImage(inlayMark, root),
+        ]).timeout(const Duration(seconds: 15));
+      });
       final f = MotionFixture();
       await f.start(t, prices: _SamplePrices.new, weeks: _SamplePrices.new);
       const edge = FakeViewPadding(top: 56, bottom: 40);
@@ -232,6 +246,14 @@ void main() {
       await capture('activity');
       await t.tap(find.text('Settings'));
       await capture('settings');
+      final about = find.text('About CoinSnug');
+      await t.ensureVisible(about);
+      await t.pumpAndSettle();
+      await t.tap(about);
+      await capture('about');
+      expect(find.text('CoinSnug Pty Ltd'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       for (final row in ['Review backup', 'Recover without CoinSnug']) {
         final target = find.text(row);
         await t.ensureVisible(target);

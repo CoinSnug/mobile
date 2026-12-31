@@ -42,6 +42,7 @@ class _WeekViewState extends State<WeekView> {
   final _cache = <_Market, WeekHistory>{};
   WeekHistory? _history;
   WeekSource? _request;
+  Completer<WeekHistory?>? _stop;
   Timer? _timer;
   int _generation = 0;
 
@@ -82,6 +83,10 @@ class _WeekViewState extends State<WeekView> {
   void _release() {
     final source = _request;
     _request = null;
+    // A source may take time to close. Release the old timeout immediately
+    // on another selection, concealment or lock, even if it never replies.
+    _stop?.complete(null);
+    _stop = null;
     try {
       source?.close();
     } catch (_) {
@@ -123,9 +128,11 @@ class _WeekViewState extends State<WeekView> {
     WeekHistory? result;
     try {
       final source = _request = widget.open!();
-      result = await source
-          .load(key.$1, key.$4, key.$5, token: widget.token)
-          .timeout(const Duration(seconds: 22));
+      final stop = _stop = Completer<WeekHistory?>();
+      result = await Future.any<WeekHistory?>([
+        source.load(key.$1, key.$4, key.$5, token: widget.token),
+        stop.future,
+      ]).timeout(const Duration(seconds: 22));
     } catch (_) {
       // Price failure is local to this chart and cannot block wallet sync.
     } finally {

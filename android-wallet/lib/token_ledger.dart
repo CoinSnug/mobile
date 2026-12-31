@@ -23,6 +23,8 @@ class TokenLedger extends ChangeNotifier {
   bool get hasNext => _logs.values.any((l) => l.next != null);
   bool get canPage => _logs.values.any((l) => !l.loading && l.next != null);
   bool get partial => _logs.values.any((l) => l.partial);
+  Iterable<TokenSpec> get failedTokens =>
+      _logs.values.where((l) => l.partial).map((l) => l.token);
   bool get canRetry => _logs.values.any((l) => !l.loading && l.partial);
   bool loading(TokenSpec token) => _logs[token.id]?.loading == true;
   int tip(TokenSpec token) => _logs[token.id]?.tip ?? 0;

@@ -1,7 +1,7 @@
 name: coinsnug_btc
 description: CoinSnug native multi-asset wallet for iPhone
 publish_to: none
-version: 1.0.117+120
+version: 1.0.132+135
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:
@@ -17,6 +17,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/entry/
+    - assets/tokens/
     - assets/logo-primary.png
     - assets/OFL.txt
     - assets/DMMono-OFL.txt
@@ -25,6 +26,7 @@ flutter:
     - assets/app.png
     - assets/inlay.png
     - assets/folio.png
+    - assets/confluence-sky.png
   fonts:
     - family: DMMono
       fonts:

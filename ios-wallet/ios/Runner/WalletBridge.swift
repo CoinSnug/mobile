@@ -323,6 +323,34 @@ final class WalletBridge: NSObject {
                 reply(true)
                 return
             }
+            if method == "ethereumIndexSlot" {
+                // Custom tokens share the same Routescan allowance as ETH and
+                // USDT. This bridge only paces starts or records a cooldown.
+                // No endpoint, provider response or transaction crosses it.
+                guard let args = call.arguments as? [Any], args.count == 2,
+                      let owner = args[0] as? String, accountAddresses?["ETH"] == owner,
+                      let delay = args[1] as? NSNumber, String(cString: delay.objCType) != "c",
+                      let seconds = Int(delay.stringValue), (0...3600).contains(seconds),
+                      historyReads.count < 16 else {
+                    reply(Self.unavailable)
+                    return
+                }
+                let key = "token-" + UUID().uuidString
+                historyReads[key] = Task { @MainActor [weak self] in
+                    defer { self?.historyReads[key] = nil }
+                    guard !Task.isCancelled, current() else { reply(Self.unavailable); return }
+                    if seconds == 0 {
+                        do { try await EthereumIndexQuota.shared.reserve() }
+                        catch { reply(Self.unavailable); return }
+                    } else {
+                        await EthereumIndexQuota.shared.pause(seconds)
+                    }
+                    guard !Task.isCancelled, current(), self?.accountAddresses?["ETH"] == owner
+                    else { reply(Self.unavailable); return }
+                    reply(true)
+                }
+                return
+            }
             if method == "history" {
                 guard let accounts = accountAddresses,
                       let request = ActivityAccounts.history(call.arguments, accounts: accounts) else {

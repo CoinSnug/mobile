@@ -7,8 +7,14 @@ import 'package:coinsnug_btc/bitcoin_address.dart';
 import 'package:coinsnug_btc/dashboard.dart';
 import 'package:coinsnug_btc/fiat.dart';
 import 'package:coinsnug_btc/main.dart';
+import 'package:coinsnug_btc/native_rpc.dart'
+    show TokenReader, TokenReading, WatchedToken;
 import 'package:coinsnug_btc/price_week.dart';
+import 'package:coinsnug_btc/portfolio_activity.dart';
+import 'package:coinsnug_btc/portfolio_graph.dart';
+import 'package:coinsnug_btc/portfolio_prices.dart';
 import 'package:coinsnug_btc/ripple.dart';
+import 'package:coinsnug_btc/token_prices.dart';
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,8 +27,9 @@ import 'wallet_test.dart' as vector;
 // Deliver old responses even after cancellation to exercise the dashboard's
 // request generation check, including a second visit to the same market.
 class _DelayedWeek implements WeekSource {
-  final closePrice = Completer<double>();
+  final closePrice = Completer<double?>();
   late Asset requested;
+  TokenSpec? market;
   bool closed = false;
 
   @override
@@ -33,7 +40,9 @@ class _DelayedWeek implements WeekSource {
     TokenSpec? token,
   }) async {
     requested = asset;
+    market = token;
     final value = await closePrice.future;
+    if (value == null) return null;
     return WeekHistory(hour, currency, List.filled(169, value));
   }
 
@@ -56,14 +65,60 @@ class _Bitcoin extends Offline {
   }
 }
 
+class _Closes implements MarketHistory {
+  Completer<void>? wait;
+  bool closed = false;
+  @override
+  Future<ClosingPrices> load(FiatCurrency currency, int today) async {
+    if (wait != null) await wait!.future;
+    return ClosingPrices(currency, today, {
+      for (final asset in Asset.values)
+        asset: {
+          for (int i = 1; i <= 30; i++)
+            today - i: ClosingPrices.scale * BigInt.from(50000 - i),
+        },
+    }, {});
+  }
+
+  @override
+  void close() => closed = true;
+}
+
 class _Wallet extends Fake implements NativeService, FiatSource {
   final bitcoin = _Bitcoin();
+  final saved = <WatchedToken>[];
+  TokenPriceSource Function()? tokenPrices;
   final delayed = <Asset, Completer<BigInt>>{};
   Completer<String>? gate;
   Completer<void>? quoteDelay;
   int? cached;
   int preferences = 0;
   int quoteReads = 0;
+  final pageReads = <String>[];
+  final daily = <_Closes>[];
+  Completer<Object?>? ethPage;
+  Completer<void>? dailyGate;
+  static const verifiedEmpty = {
+    'tip': 1000,
+    'rows': <Object>[],
+    'complete': true,
+  };
+
+  Future<Object?> observe(MethodCall call) async {
+    if (call.method == 'watchAccounts' || call.method == 'pollAccounts') return true;
+    if (call.method != 'history') throw StateError(call.method);
+    final [chain, _, cursor] = call.arguments as List;
+    expectSync(cursor, isNull);
+    pageReads.add(chain);
+    if (chain == 'ETH' && ethPage != null) return ethPage!.future;
+    return verifiedEmpty;
+  }
+
+  MarketHistory openHistory() {
+    final item = _Closes()..wait = dailyGate;
+    daily.add(item);
+    return item;
+  }
 
   // USD values are XRP 600, USDT 350, ETH 250 and 100 for Offline's 0.002 BTC.
   final holdings = {
@@ -108,9 +163,10 @@ class _Wallet extends Fake implements NativeService, FiatSource {
         'checkStorage' => 'btc-mainnet-v1',
         'preferences' => preferences,
         'readFolio' => null,
+        'readActivity' => '',
         'checkForUpdate' => await gate!.future,
         'readNativeHolds' => <String, String>{},
-        'readTokens' => <Object?>[],
+        'readTokens' => [for (final token in saved) token.toMap()],
         'pending' => '',
         'readBalance' => cached == null ? null : [cached, 1765000000000],
         'writeBalance' => true,
@@ -127,7 +183,7 @@ class _Wallet extends Fake implements NativeService, FiatSource {
     );
     bus.setMockMethodCallHandler(
       const MethodChannel('com.coinsnug.bitcoin/observations'),
-      (c) async => c.method == 'watchAccounts',
+      observe,
     );
     await t.pumpWidget(
       BitcoinApp(
@@ -136,6 +192,8 @@ class _Wallet extends Fake implements NativeService, FiatSource {
         nativeConnect: () => this,
         prices: () => this,
         weeks: weeks,
+        tokenPrices: tokenPrices,
+        activityPrices: openHistory,
       ),
     );
     await t.pumpAndSettle();
@@ -153,6 +211,68 @@ class _Wallet extends Fake implements NativeService, FiatSource {
     if (settle) await t.pumpAndSettle();
     expect(find.text('Receive'), findsOneWidget);
   }
+}
+
+// Same chain, ticker and precision. Only the contract distinguishes these
+// balances and the requests that may return after a different row is tapped.
+class _TokenWallet extends _Wallet implements TokenReader {
+  _TokenWallet() {
+    for (final digit in ['1', '2']) {
+      saved.add(
+        WatchedToken.parse(
+          network: Asset.eth,
+          symbol: 'UNIT',
+          address: '0x${digit * 40}',
+        ),
+      );
+    }
+    tokenPrices = () => PublicTokenPrices(
+      request: (_, _) async => {
+        'coins': {
+          for (final t in saved)
+            'ethereum:${t.address.toLowerCase()}': {
+              'price': t == saved.first ? 3 : 5,
+              'decimals': 6,
+              'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+              'confidence': .99,
+            },
+        },
+      },
+    );
+  }
+
+  final charts = <_DelayedWeek>[];
+  Completer<TokenReading>? firstBalance;
+
+  _DelayedWeek openWeek() {
+    final chart = _DelayedWeek();
+    charts.add(chart);
+    return chart;
+  }
+
+  @override
+  Future<TokenReading> readToken(WatchedToken token, String account) async {
+    expectSync(account, sender[Asset.eth]);
+    if (token.id == saved.first.id) {
+      if (firstBalance != null) return firstBalance!.future;
+      return const TokenReading(amount: '7', decimals: 6);
+    }
+    return const TokenReading(amount: '11', decimals: 6);
+  }
+}
+
+Finder _watched(WatchedToken token) =>
+    find.byKey(ValueKey('watched-${token.id}'));
+
+Future<void> _tapVisible(WidgetTester t, Finder target) async {
+  if (target.hitTestable().evaluate().isEmpty) {
+    await t.ensureVisible(target);
+    await t.pumpAndSettle();
+  }
+  expect(target.hitTestable(), findsOneWidget);
+  await t.tap(target);
+  await t.pumpAndSettle();
+  expect(t.takeException(), isNull);
 }
 
 Finder _row(Asset asset) => find.byKey(ValueKey('asset-${asset.symbol}'));
@@ -197,6 +317,289 @@ void _selectedFirst(WidgetTester t, Asset expected) {
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
   const funded = 'XRP USDT ETH BTC SOL BNB';
+
+  const chains = ['ETH', 'SOL', 'BNB', 'XRP'];
+  PortfolioGraph graph(WidgetTester t) =>
+      t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
+
+  testWidgets(
+    'Token chart ignores stale ETH and same-symbol contract replies',
+    (t) async {
+      final w = _TokenWallet();
+      final [first, second] = w.saved;
+      await w.open(t, weeks: w.openWeek);
+      await _tapVisible(t, _row(Asset.eth));
+      final eth = w.charts.last;
+      expect(eth.requested, Asset.eth);
+      expect(eth.market, isNull);
+
+      await _tapVisible(t, _watched(first));
+      final previous = w.charts.last;
+      expect(previous.market?.id, first.id);
+      expect(_panel(t).value, '7 UNIT');
+      expect(_panel(t).fiatValue, r'$21.00');
+      await _tapVisible(t, _watched(second));
+      final current = w.charts.last;
+      expect(current.requested, Asset.eth);
+      expect(current.market?.id, second.id);
+      expect(current.market?.decimals, 6);
+      expect(eth.closed && previous.closed, isTrue);
+      expect(t.widget<Semantics>(_watched(second)).properties.selected, isTrue);
+      for (final row in [_row(Asset.eth), _watched(first)]) {
+        expect(t.widget<Semantics>(row).properties.selected, isFalse);
+      }
+      eth.closePrice.complete(2400);
+      await t.pump();
+      expect(_panel(t).week, isNull);
+      expect(_panel(t).loadingWeek, isTrue);
+
+      current.closePrice.complete(4);
+      await t.pumpAndSettle();
+      previous.closePrice.complete(2);
+      await t.pump(const Duration(milliseconds: 90));
+      expect(_panel(t).token?.id, second.id);
+      expect(_panel(t).value, '11 UNIT');
+      expect(_panel(t).fiatValue, r'$55.00');
+      expect(_panel(t).week!.values.first, 4);
+      expect(_panel(t).week!.values.last, 5);
+      expect(_panel(t).week!.change, 25);
+      expect(find.byKey(const ValueKey('price-sparkline')), findsOneWidget);
+      await _tapVisible(t, _row(Asset.eth));
+      expect(_panel(t).token, isNull);
+      expect(_panel(t).week, isNull);
+      expect(w.charts.last.market, isNull);
+      expect(_panel(t).value, '0.1 ETH');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Token chart waits for decimals and keeps the chosen row when balances arrive',
+    (t) async {
+      final w = _TokenWallet()..firstBalance = Completer<TokenReading>();
+      final token = w.saved.first;
+      await w.open(t, weeks: w.openWeek, settle: false);
+      await t.pump(const Duration(seconds: 1));
+      final count = w.charts.length;
+      await _tapVisible(t, _watched(token));
+      expect(_panel(t).token?.id, token.id);
+      expect(w.charts, hasLength(count));
+      expect(_panel(t).week, isNull);
+      w.firstBalance!.complete(const TokenReading(amount: '7', decimals: 6));
+      await t.pumpAndSettle();
+      expect(_panel(t).token?.id, token.id);
+      expect(_panel(t).value, '7 UNIT');
+      expect(w.charts.last.market?.id, token.id);
+      w.charts.last.closePrice.complete(null);
+      await t.pumpAndSettle();
+      expect(_panel(t).loadingWeek, isFalse);
+      expect(_panel(t).week, isNull);
+      expect(
+        find.bySemanticsLabel(RegExp('Seven-day prices unavailable')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('price-sparkline')), findsNothing);
+      expect(_panel(t).fiatValue, r'$21.00');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Token chart startup has a deadline and a late larger token never steals selection',
+    (t) async {
+      final w = _TokenWallet()..firstBalance = Completer<TokenReading>();
+      await w.open(t, settle: false);
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpAndSettle();
+      _selectedFirst(t, Asset.xrp);
+      w.firstBalance!.complete(const TokenReading(amount: '800', decimals: 6));
+      await t.pumpAndSettle();
+      final current = _watched(w.saved.first);
+      expect(
+        t.getTopLeft(current).dy,
+        lessThan(t.getTopLeft(_row(Asset.xrp)).dy),
+      );
+      expect(_panel(t).asset, Asset.xrp);
+      expect(_panel(t).token, isNull);
+      await _tapVisible(t, current);
+      expect(_panel(t).token?.id, w.saved.first.id);
+      expect(_panel(t).fiatValue, r'$2,400.00');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Token chart concealment drops a pending reply and reveal reloads the same contract',
+    (t) async {
+      final w = _TokenWallet();
+      final token = w.saved.last;
+      await w.open(t, weeks: w.openWeek);
+      await _tapVisible(t, _watched(token));
+      final pending = w.charts.last;
+      expect(pending.market?.id, token.id);
+      await _tapVisible(t, find.byTooltip('Hide balance'));
+      expect(pending.closed, isTrue);
+      pending.closePrice.complete(999);
+      await t.pumpAndSettle();
+      expect(_panel(t).concealed, isTrue);
+      expect(_panel(t).week, isNull);
+      expect(find.byKey(const ValueKey('fiat-balance')), findsNothing);
+      expect(find.byKey(const ValueKey('price-sparkline')), findsNothing);
+      await _tapVisible(t, find.byTooltip('Show balance'));
+      expect(_panel(t).token?.id, token.id);
+      final fresh = w.charts.last;
+      expect(fresh, isNot(same(pending)));
+      expect(fresh.market?.id, token.id);
+      fresh.closePrice.complete(8);
+      await t.pumpAndSettle();
+      expect(_panel(t).week!.values.first, 8);
+      expect(_panel(t).week!.values.last, 5);
+      expect(_panel(t).fiatValue, r'$55.00');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Dashboard preloads Activity after the online check and opens a ready chart once',
+    (t) async {
+      final w = _Wallet()..gate = Completer<String>();
+      w.holdings.clear();
+      await w.open(t, settle: false);
+      expect(w.pageReads, isEmpty);
+      expect(w.daily, isEmpty);
+      w.gate!.complete('ok');
+      await t.pumpAndSettle();
+      expect(find.byType(PortfolioActivity, skipOffstage: false), findsNothing);
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily.single.closed, isTrue);
+      await t.tap(find.text('Activity'));
+      await t.pump();
+      expect(graph(t).loading, isFalse);
+      expect(graph(t).liveTotal, isNotNull);
+      expect(graph(t).samples.whereType<BigInt>(), isNotEmpty);
+      expect(find.byKey(const ValueKey('portfolio-loading')), findsNothing);
+      await t.pumpAndSettle();
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily, hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Dashboard time counts towards both Activity deadlines and late ETH clears its warning',
+    (t) async {
+      final w = _Wallet()
+        ..gate = Completer<String>()
+        ..ethPage = Completer<Object?>();
+      w.holdings.clear();
+      await w.open(t, settle: false);
+      w.gate!.complete('ok');
+      await t.pump();
+      await t.pump(const Duration(seconds: 4));
+      expect(w.pageReads, unorderedEquals(chains));
+      await t.tap(find.text('Activity'));
+      await t.pump();
+      expect(graph(t).loading, isTrue);
+      await t.pump(const Duration(milliseconds: 999));
+      expect(graph(t).loading, isTrue);
+      await t.pump(const Duration(milliseconds: 1));
+      expect(graph(t).loading, isFalse);
+      expect(graph(t).liveTotal, isNotNull);
+      expect(find.text('Ethereum failed to load'), findsNothing);
+      await t.pump(const Duration(milliseconds: 4999));
+      expect(find.byKey(const ValueKey('activity-retry')), findsNothing);
+      await t.pump(const Duration(milliseconds: 1));
+      expect(find.text('Ethereum failed to load'), findsOneWidget);
+      w.ethPage!.complete(_Wallet.verifiedEmpty);
+      await t.pumpAndSettle();
+      expect(find.text('Ethereum failed to load'), findsNothing);
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily, hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'A hidden dashboard defers Activity and lock rejects late preload results',
+    (t) async {
+      final w = _Wallet()
+        ..preferences = 1
+        ..dailyGate = Completer<void>()
+        ..ethPage = Completer<Object?>();
+      w.holdings.clear();
+      await w.open(t);
+      expect(w.pageReads, isEmpty);
+      expect(w.daily, isEmpty);
+      await t.tap(find.byTooltip('Show balance'));
+      await t.pumpAndSettle();
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily.single.closed, isFalse);
+      await t.tap(find.byTooltip('Lock'));
+      await t.pumpAndSettle();
+      expect(w.daily.single.closed, isTrue);
+      final stale = w.ethPage!;
+      final stalePrices = w.dailyGate!;
+      w.preferences = 0;
+      w.dailyGate = null;
+      w.ethPage = null;
+      w.pageReads.clear();
+      await w.unlock(t);
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily, hasLength(2));
+      stale.complete(null);
+      stalePrices.complete();
+      await t.pump();
+      await t.tap(find.text('Activity'));
+      await t.pumpAndSettle();
+      expect(graph(t).loading, isFalse);
+      expect(
+        t
+            .widget<PortfolioActivity>(find.byType(PortfolioActivity))
+            .session
+            .ethLog
+            .reliable,
+        isTrue,
+      );
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
+
+  testWidgets(
+    'Activity joins slow dashboard reads and a recovered chain stays quiet at ten seconds',
+    (t) async {
+      final w = _Wallet()
+        ..dailyGate = Completer<void>()
+        ..ethPage = Completer<Object?>();
+      w.holdings.clear();
+      await w.open(t, settle: false);
+      await t.pump(const Duration(seconds: 6));
+      expect(find.text('Receive'), findsOneWidget);
+      expect(w.daily, hasLength(1));
+      await t.tap(find.text('Activity'));
+      await t.pump();
+      expect(graph(t).loading, isFalse);
+      expect(find.text('Ethereum failed to load'), findsNothing);
+      w.dailyGate!.complete();
+      w.ethPage!.complete(_Wallet.verifiedEmpty);
+      await t.pump();
+      await t.pump(const Duration(seconds: 5));
+      expect(find.byKey(const ValueKey('activity-retry')), findsNothing);
+      expect(graph(t).liveTotal, isNotNull);
+      expect(w.pageReads, unorderedEquals(chains));
+      expect(w.daily, hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: android,
+  );
 
   for (final expired in [false, true]) {
     testWidgets(

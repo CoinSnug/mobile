@@ -1,6 +1,7 @@
 import 'eth_activity_test.dart' show EtherFixture;
 import 'package:coinsnug_btc/token_market_history.dart';
 import 'package:coinsnug_btc/token_prices.dart';
+import 'package:coinsnug_btc/token_mark.dart';
 import 'package:coinsnug_btc/portfolio.dart' show Movement;
 import 'dart:async';
 import 'package:coinsnug_btc/asset_rows.dart';
@@ -78,7 +79,20 @@ class _Prices extends Fake implements MarketHistory {
   void close() {}
 }
 
+class _DelayedPrices extends _Prices {
+  _DelayedPrices(this.gate);
+  final Future<void> gate;
+  @override
+  Future<ClosingPrices> load(FiatCurrency currency, int today) async {
+    await gate;
+    return super.load(currency, today);
+  }
+}
+
 class _Public extends Fake implements NativeService {
+  final unavailable = <Asset>{};
+  final reads = <Asset>[];
+  final balances = <Asset, BigInt>{};
   final checks = <(Asset, String)>[];
   final results = <String, NativeStatus?>{};
   Completer<NativeStatus>? delayed;
@@ -93,10 +107,15 @@ class _Public extends Fake implements NativeService {
   }
 
   @override
-  Future<BigInt> balance(Asset asset, String address) async =>
-      asset.parseAmount(
-        ['0.002', '1.24836', '42.1', '0.32457', '250', '1250.75'][asset.index],
-      );
+  Future<BigInt> balance(Asset asset, String address) async {
+    reads.add(asset);
+    if (unavailable.contains(asset)) throw TimeoutException('balance');
+    return balances[asset] ?? defaultBalance(asset);
+  }
+
+  BigInt defaultBalance(Asset asset) => asset.parseAmount(
+    ['0.002', '1.24836', '42.1', '0.32457', '250', '1250.75'][asset.index],
+  );
   @override
   void close() {}
 }
@@ -193,6 +212,7 @@ class _Wallet {
   };
   final _Public rpc = _Public();
   NativeRpc? live;
+  MarketHistory Function() openMarket = _Prices.new;
   final tokens = <WatchedToken>[];
   final methods = <String>[];
   final holds = <String, String>{};
@@ -274,7 +294,7 @@ class _Wallet {
         'rows': [if (incoming != 0) tx(a, 'a', 0, BigInt.from(10))],
       };
     }
-    final amount = await rpc.balance(a, owner);
+    final amount = rpc.balances[a] ?? rpc.defaultBalance(a);
     final gas = BigInt.from(12500000000000);
     final sent = Asset.sol.parseAmount('2.350005');
     return {
@@ -314,6 +334,7 @@ class _Wallet {
     WidgetTester t, {
     bool offline = false,
     bool small = false,
+    bool bitcoinSyncing = false,
     _SavedToken? token,
   }) async {
     bus.setMockMethodCallHandler(session.local, (call) async {
@@ -362,6 +383,7 @@ class _Wallet {
           child: Scaffold(
             backgroundColor: Snug.paper,
             body: PortfolioActivity(
+              bitcoinSyncing: bitcoinSyncing,
               bitcoin: BitcoinResults(
                 approved: approved,
                 history:
@@ -391,7 +413,7 @@ class _Wallet {
                 if (failRefresh) throw TimeoutException('offline');
                 await session.refresh();
               },
-              openMarket: _Prices.new,
+              openMarket: openMarket,
               tokenPrices: token?.feed,
               openTokenMarket: () =>
                   token ?? (throw StateError('Unexpected market request')),
@@ -431,6 +453,12 @@ void main() {
 
   PortfolioGraph graph(WidgetTester t) =>
       t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
+
+  void noNetworkWarning() {
+    expect(key('activity-retry'), findsNothing);
+    expect(find.textContaining('failed to load'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+  }
 
   testWidgets('Staggered networks publish one history after the final reply', (
     t,
@@ -640,6 +668,7 @@ void main() {
       ], (token, cursor) async => TokenPage(rows: items, tip: 201));
       await t.pumpAndSettle();
       expect(key('filter-TEST'), findsNothing);
+      expect(find.byType(TokenMark), findsNWidgets(2));
       expect(find.text('+1.23456789 TEST'), findsOneWidget);
       expect(find.text('−0.000000000000000051 TEST'), findsOneWidget);
       expect(find.text('+1.23456789123456789 TEST'), findsNothing);
@@ -650,6 +679,17 @@ void main() {
         '+1.23456789123456789 TEST',
       );
       expect(find.text(watched.address), findsOneWidget);
+      expect(
+        t
+            .widgetList<TokenMark>(find.byType(TokenMark))
+            .any(
+              (mark) =>
+                  mark.size == 46 &&
+                  mark.address == watched.address &&
+                  !mark.badge,
+            ),
+        isTrue,
+      );
       expect(find.text('Custom token'), findsOneWidget);
       expect(find.text('Ethereum'), findsOneWidget);
       expect(find.text('Confirmations'), findsOneWidget);
@@ -817,6 +857,8 @@ void main() {
         page([6, 5, 4, 3]),
       ]);
       await w.start(t);
+      noNetworkWarning();
+      await t.pump(const Duration(milliseconds: 9600));
       noWarning();
       expect(key('activity-retry'), findsOneWidget);
       await _tap(t, key('filter-SOL'));
@@ -825,7 +867,7 @@ void main() {
       expect(w.solCursors, [null, id(5)]);
       await t.drag(find.byType(CustomScrollView), const Offset(0, -440));
       await t.pumpAndSettle();
-      await _tap(t, key('history-more'));
+      await _tap(t, key('retry-SOL'));
       expect(w.solCursors, [null, id(5), id(7)]);
       noWarning();
       expect(key('activity-retry'), findsNothing);
@@ -1022,6 +1064,7 @@ void main() {
     (t) async {
       final w = _Wallet();
       await w.start(t);
+      await t.pump(const Duration(milliseconds: 9600));
       Future<void> pull() async {
         await t.drag(find.byType(CustomScrollView), const Offset(0, 480));
         await t.pumpAndSettle();
@@ -1105,7 +1148,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
       noWarning();
-      expect(key('activity-retry'), findsOneWidget);
+      noNetworkWarning();
       final partialPlot = t.widget<PortfolioGraph>(find.byType(PortfolioGraph));
       expect(partialPlot.samples.last, isNotNull);
       expect(partialPlot.samples.whereType<BigInt>(), hasLength(31));
@@ -1126,6 +1169,8 @@ void main() {
         expect(find.text('Balance change'), findsNothing);
       }
       expect(find.byType(CoinMark), findsWidgets);
+      await t.pump(const Duration(seconds: 10));
+      expect(key('activity-retry'), findsOneWidget);
       await w.close(t);
     },
   );
@@ -1156,19 +1201,51 @@ void main() {
     },
   );
 
+  testWidgets('An early Solana failure stays quiet until exactly ten seconds', (
+    t,
+  ) async {
+    final w = _Wallet()..fail = true;
+    await w.start(t);
+    noNetworkWarning();
+    // start() pumps 400 ms. Let the paced retry fail before the chart limit.
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    expect(w.session.solLog.busy, isFalse);
+    expect(w.session.solLog.unavailable, isTrue);
+    noNetworkWarning();
+    await t.pump(const Duration(milliseconds: 3600));
+    final partial = graph(t);
+    expect(partial.loading, isFalse);
+    expect(partial.excluded, ['SOL']);
+    expect(partial.samples.whereType<BigInt>(), hasLength(31));
+    noNetworkWarning();
+    await t.tap(key('filter-SOL'));
+    await t.pump();
+    expect(find.text('No SOL payments yet.'), findsNothing);
+    await t.pump(const Duration(milliseconds: 4999));
+    noNetworkWarning();
+    expect(find.text('No SOL payments yet.'), findsNothing);
+    await t.pump(const Duration(milliseconds: 1));
+    expect(find.text('Solana failed to load'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(graph(t).samples, orderedEquals(partial.samples));
+    expect(graph(t).liveTotal, partial.liveTotal);
+    await w.close(t);
+  });
+
   testWidgets('A failed SOL page is distinct from an empty verified history', (
     t,
   ) async {
     final w = _Wallet()..fail = true;
     await w.start(t);
-    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 9600));
     await _tap(t, key('filter-SOL'));
-    expect(find.text('Solana history couldn’t load.'), findsOneWidget);
+    expect(find.text('Solana failed to load'), findsOneWidget);
     expect(find.text('No SOL payments yet.'), findsNothing);
     noWarning();
     w.fail = false;
     w.solReplies.add({'tip': 1001, 'complete': true, 'rows': []});
-    await _tap(t, key('history-more'));
+    await _tap(t, key('retry-SOL'));
     expect(find.text('No SOL payments yet.'), findsOneWidget);
     expect(key('activity-retry'), findsNothing);
     final calls = w.solCursors.length;
@@ -1221,17 +1298,22 @@ void main() {
       await w.start(t);
       await t.pump(const Duration(seconds: 2));
       noWarning();
+      noNetworkWarning();
+      await t.pump(const Duration(milliseconds: 7600));
+      expect(key('retry-XRP'), findsOneWidget);
       final calls = w.solCursors.length;
       w.fail = false;
-      await t.tap(key('activity-retry'));
+      await t.tap(key('retry-SOL'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       expect(w.solCursors.length, calls + 1);
       expect(w.visits.where((n) => n == 'BNB'), hasLength(1));
       expect(key('tx-SOL:$solId'), findsOneWidget);
-      expect(key('activity-retry'), findsNothing);
+      expect(key('retry-SOL'), findsNothing);
+      expect(key('retry-XRP'), findsOneWidget);
       blocked.complete({'tip': 1001, 'complete': true, 'rows': []});
       await t.pumpAndSettle();
+      expect(key('activity-retry'), findsNothing);
       await _tap(t, key('filter-BNB'));
       await _tap(t, key('history-more'));
       expect(w.visits.where((n) => n == 'BNB'), hasLength(2));
@@ -1262,9 +1344,243 @@ void main() {
     ],
   };
   testWidgets(
+    'The chart opens at five seconds and ETH recovery before ten stays quiet',
+    (t) async {
+      final w = _Wallet();
+      final eth = Completer<Object?>();
+      w.firstReply[Asset.eth] = eth.future;
+      await w.start(t);
+      final amount = graph(t).liveTotal;
+      expect(amount, isNotNull);
+      await t.pump(const Duration(milliseconds: 4599));
+      expect(key('portfolio-loading'), findsOneWidget);
+      expect(find.text('Ethereum failed to load'), findsNothing);
+      await t.pump(const Duration(milliseconds: 1));
+      expect(key('portfolio-loading'), findsNothing);
+      expect(graph(t).loading, isFalse);
+      expect(graph(t).animateEntrance, isFalse);
+      expect(graph(t).excluded, ['ETH', 'USDT']);
+      expect(graph(t).samples.whereType<BigInt>(), hasLength(31));
+      expect(graph(t).liveTotal, amount);
+      expect(graph(t).samples.last, lessThan(amount!));
+      noNetworkWarning();
+      await t.pump(const Duration(seconds: 4));
+      noNetworkWarning();
+      eth.complete(
+        await w.handle(
+          MethodCall('history', ['ETH', w.addresses[Asset.eth], null]),
+        ),
+      );
+      await t.pump();
+      await t.pump();
+      expect(graph(t).excluded, isEmpty);
+      expect(graph(t).samples.last, amount);
+      noNetworkWarning();
+      await t.pump(const Duration(seconds: 1));
+      noNetworkWarning();
+      expect(graph(t).samples.last, amount);
+      await w.close(t);
+    },
+  );
+
+  testWidgets(
+    'Rapid tab switches preserve both clocks and join the same pending reads',
+    (t) async {
+      final w = _Wallet();
+      final held = Completer<Object?>();
+      final pending = Completer<void>();
+      var opened = 0;
+      w.openMarket = () {
+        opened++;
+        return _DelayedPrices(pending.future);
+      };
+      w.firstReply[Asset.xrp] = held.future;
+      await w.start(t);
+      final screen = t.widget<MaterialApp>(find.byType(MaterialApp));
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpWidget(screen);
+      await t.pump();
+      expect(opened, 1);
+      expect(w.visits.where((v) => v == 'XRP'), hasLength(1));
+      await t.pump(const Duration(milliseconds: 600));
+      expect(graph(t).loading, isFalse);
+      expect(graph(t).samples.whereType<BigInt>().single, graph(t).liveTotal);
+      noNetworkWarning();
+      pending.complete();
+      await t.pump();
+      await t.pump();
+      expect(graph(t).samples.whereType<BigInt>(), hasLength(31));
+      expect(graph(t).excluded, ['XRP']);
+      noNetworkWarning();
+      for (var i = 0; i < 2; i++) {
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pump(const Duration(seconds: 2));
+        await t.pumpWidget(screen);
+        await t.pump();
+        expect(graph(t).loading, isFalse);
+        noNetworkWarning();
+      }
+      expect(opened, 1);
+      expect(w.visits.where((v) => v == 'XRP'), hasLength(1));
+      await t.pump(const Duration(milliseconds: 999));
+      noNetworkWarning();
+      await t.pump(const Duration(milliseconds: 1));
+      expect(find.text('XRP Ledger failed to load'), findsOneWidget);
+      await w.close(t);
+      held.complete({'tip': 1001, 'complete': true, 'rows': []});
+      await t.pump();
+      expect(w.session.activity.prices, isNull);
+      expect(w.session.activity.displayed, isNull);
+      expect(w.session.activity.ether, isEmpty);
+      expect(w.session.logFor(Asset.xrp).rows, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Bitcoin Retry waits for an automatic sync to finish', (t) async {
+    final w = _Wallet()..bitcoin = PaymentLog(900000, [], true);
+    await w.start(t, bitcoinSyncing: true);
+    await t.pump(const Duration(milliseconds: 9599));
+    noNetworkWarning();
+    await t.pump(const Duration(milliseconds: 1));
+    expect(find.text('Bitcoin failed to load'), findsOneWidget);
+    expect(t.widget<TextButton>(key('retry-BTC')).onPressed, isNull);
+    await w.close(t);
+  });
+
+  testWidgets('A blank ETH index for a funded address is not an empty wallet', (
+    t,
+  ) async {
+    final w = _Wallet()..ethReplies.add(ethPage([]));
+    await w.start(t);
+    noNetworkWarning();
+    await t.pump(const Duration(milliseconds: 9600));
+    await _tap(t, key('filter-USDT'));
+    expect(find.text('Ethereum failed to load'), findsOneWidget);
+    expect(find.text('No USDT payments yet.'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('Retry missing'), findsNothing);
+    w.visits.clear();
+    w.rpc.reads.clear();
+    w.rpc.balances[Asset.eth] = Asset.eth.parseAmount('2.5');
+    await _tap(t, key('retry-ETH'));
+    expect(w.visits, ['ETH']);
+    expect(w.rpc.reads, unorderedEquals([Asset.eth, Asset.usdt]));
+    expect(w.session.observed(Asset.eth), Asset.eth.parseAmount('2.5'));
+    expect(key('retry-ETH'), findsNothing);
+    expect(key('activity-retry'), findsNothing);
+    expect(graph(t).excluded, isEmpty);
+    expect(key('tx-USDT:0x${'1' * 64}'), findsOneWidget);
+    await w.close(t);
+  });
+
+  testWidgets(
+    'Stalled networks retry independently and late cancelled replies cannot erase rows',
+    (t) async {
+      final w = _Wallet();
+      final held = {
+        for (final chain in NativeSession.historyNetworks)
+          chain: Completer<Object?>(),
+      };
+      w.firstReply.addAll(held.map((k, v) => MapEntry(k, v.future)));
+      await w.start(t, small: true);
+      await t.pump(const Duration(milliseconds: 4600));
+      expect(graph(t).loading, isFalse);
+      expect(graph(t).excluded, ['ETH', 'SOL', 'BNB', 'XRP', 'USDT']);
+      expect(graph(t).samples.whereType<BigInt>(), hasLength(31));
+      noNetworkWarning();
+      await t.pump(const Duration(milliseconds: 4999));
+      noNetworkWarning();
+      await t.pump(const Duration(milliseconds: 1));
+      expect(graph(t).loading, isFalse);
+      expect(find.text('Retry'), findsNWidgets(4));
+      for (final chain in NativeSession.historyNetworks) {
+        expect(find.text('${chain.network} failed to load'), findsOneWidget);
+      }
+      w.visits.clear();
+      await _tap(t, key('retry-ETH'));
+      expect(w.visits, ['ETH']);
+      expect(w.session.ethLog.rows, isNotEmpty);
+      held[Asset.eth]!.complete(ethPage([]));
+      await t.pump();
+      expect(w.session.ethLog.rows, isNotEmpty);
+      expect(key('retry-ETH'), findsNothing);
+      expect(key('retry-SOL'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await w.close(t);
+      for (final c in held.values) {
+        if (!c.isCompleted) c.complete(null);
+      }
+      await t.pump();
+    },
+  );
+
+  testWidgets(
+    'Missing native balance uses a labelled subtotal without guessing the holding',
+    (t) async {
+      final w = _Wallet();
+      w.rpc.unavailable.add(Asset.eth);
+      await w.start(t);
+      await t.pumpAndSettle();
+      expect(graph(t).liveTotal, isNotNull);
+      expect(graph(t).unavailableAssets, ['ETH']);
+      expect(find.text('Priced assets'), findsOneWidget);
+      expect(find.text('Balance or price unavailable for ETH'), findsOneWidget);
+      expect(find.text('Total portfolio'), findsNothing);
+      expect(graph(t).loading, isFalse);
+      await w.close(t);
+    },
+  );
+
+  testWidgets(
+    'Returning to Activity shows the current point immediately while all heads refresh',
+    (t) async {
+      final w = _Wallet();
+      await w.start(t);
+      await t.pumpAndSettle();
+      final screen = t.widget<MaterialApp>(find.byType(MaterialApp));
+      final initial = graph(t).samples;
+      final blockers = {
+        for (final a in NativeSession.historyNetworks) a: Completer<Object?>(),
+      };
+      final replies = {
+        for (final a in NativeSession.historyNetworks)
+          a: await w.handle(
+            MethodCall('history', [a.symbol, w.addresses[a], null]),
+          ),
+      };
+      w.firstReply.addAll(blockers.map((k, v) => MapEntry(k, v.future)));
+      w.visits.clear();
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpWidget(screen);
+      expect(graph(t).samples, orderedEquals(initial));
+      expect(graph(t).animateEntrance, isFalse);
+      expect(graph(t).previous, isFalse);
+      expect(graph(t).loading, isFalse);
+      expect(key('portfolio-loading'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      for (final e in blockers.entries) {
+        e.value.complete(replies[e.key]);
+      }
+      await t.pumpAndSettle();
+      expect(w.visits, hasLength(4));
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpWidget(screen);
+      await t.pumpAndSettle();
+      expect(graph(t).samples, orderedEquals(initial));
+      expect(w.visits, hasLength(4));
+      await w.close(t);
+    },
+  );
+
+  testWidgets(
     'ETH continues beyond a missing receipt automatically and preserves the exact retry',
     (t) async {
       final wallet = _Wallet();
+      wallet.rpc.balances[Asset.eth] = Asset.eth.parseAmount('0.006');
+      wallet.rpc.balances[Asset.usdt] = BigInt.zero;
       wallet.ethReplies.addAll([
         ethPage([8], next: 'ETH.7'),
         ethPage([7, 5], next: 'ETH.4', complete: false),
@@ -1275,14 +1591,16 @@ void main() {
       await wallet.start(t);
       await t.pump(const Duration(seconds: 1));
       await t.pumpAndSettle();
+      noNetworkWarning();
+      await t.pump(const Duration(seconds: 10));
       await _tap(t, key('filter-ETH'));
       expect(wallet.ethCursors, [null, 'ETH.7', 'ETH.7', 'ETH.4']);
-      expect(find.byTooltip('Retry Ethereum history'), findsOneWidget);
+      expect(find.text('Ethereum failed to load'), findsOneWidget);
       expect(key('history-beyond-gap'), findsNothing);
       expect(wallet.session.ethLog.rows.length, 5);
       await t.drag(find.byType(CustomScrollView), const Offset(0, -440));
       await t.pumpAndSettle();
-      await _tap(t, key('history-more'));
+      await _tap(t, key('retry-ETH'));
       expect(wallet.ethCursors, [null, 'ETH.7', 'ETH.7', 'ETH.4', 'ETH.7']);
       expect(wallet.session.ethLog.reliable, isTrue);
       expect(wallet.session.ethLog.rows.length, 6);
@@ -1588,6 +1906,8 @@ void main() {
     'A verified empty USDT filter stays quiet when the same Ethereum head is rechecked',
     (t) async {
       final w = _Wallet()..ethReplies.add(ethPage([30]));
+      w.rpc.balances[Asset.eth] = Asset.eth.parseAmount('0.001');
+      w.rpc.balances[Asset.usdt] = BigInt.zero;
       await w.start(t);
       await _tap(t, key('filter-USDT'));
       final screen = t.widget<MaterialApp>(find.byType(MaterialApp));

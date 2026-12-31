@@ -5,7 +5,6 @@ import 'dart:ui' as ui show Gradient, PointMode;
 import 'package:flutter/widgets.dart';
 
 import 'coin_shield.dart';
-import 'inner_arc.dart';
 
 enum PocketScene { empty, paper, success, warning, reconnect }
 
@@ -255,6 +254,15 @@ class _PocketPainter extends CustomPainter {
     final rim = Path()..addOval(disc);
     _shade(canvas, rim, const Offset(0, 6), 3, 0x5b10102b);
 
+    // The empty Activity pocket uses the blank Enamel coin from the emblem.
+    // Status illustrations keep their own action symbols.
+    if (scene == PocketScene.empty) {
+      canvas.scale(.94, 1);
+      paintEnamelCoin(canvas, Offset.zero, 35);
+      canvas.restore();
+      return;
+    }
+
     // A shallow tilt reveals the reeded edge on the right side of the coin.
     canvas.scale(.94, 1);
     canvas.save();
@@ -317,115 +325,11 @@ class _PocketPainter extends CustomPainter {
     canvas.restore();
   }
 
-  // The stationary C and coin use the same coordinates as the wordmark.
-  // Draw the die walls first, then catch the light along the upper left lip.
-  static void _mint(Canvas canvas) {
-    canvas.save();
-    canvas.scale(47 / 100);
-    const track = Rect.fromLTWH(-35.5, -35.5, 71, 71);
-    const dot = Offset(13.25, -10.4);
-    void arc(Offset offset, double edge, Paint p) {
-      canvas.drawArc(
-        track.shift(offset),
-        .085,
-        4.55,
-        false,
-        p
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 23 + 2 * edge
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-
-    void disc(Offset offset, double edge, Paint p) {
-      canvas.drawCircle(dot + offset, 17.4 + edge, p);
-    }
-
-    void strike(
-      void Function(Offset, double, Paint) stamp,
-      Offset centre,
-      double radius,
-    ) {
-      stamp(
-        const Offset(1.25, 3.8),
-        .5,
-        Paint()
-          ..color = const Color(0xb3884405)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.8),
-      );
-      stamp(
-        const Offset(.72, 2.65),
-        .15,
-        Paint()..color = const Color(0xff934b08),
-      );
-      stamp(
-        const Offset(.45, 1.1),
-        .25,
-        Paint()
-          ..shader = const SweepGradient(
-            colors: [
-              Color(0xffca750e),
-              Color(0xffffcf61),
-              Color(0xffae5c07),
-              Color(0xffda7d13),
-              Color(0xffffe292),
-              Color(0xfffff3b7),
-              Color(0xffeb9a24),
-              Color(0xffca750e),
-            ],
-          ).createShader(Rect.fromCircle(center: centre, radius: radius)),
-      );
-      stamp(
-        const Offset(-.52, -1.22),
-        .02,
-        Paint()..color = const Color(0xfffff5c4),
-      );
-      final light = Offset(radius * .43, radius * .87);
-      // Keep the bright die lip. A narrow amber shadow under its upper
-      // edge gives both the C and the disc a recessed gold face.
-      stamp(
-        Offset.zero,
-        -.8,
-        _wash(centre - light, centre + light, const [
-          0xffad5808,
-          0xffd8891a,
-          0xffffdf83,
-        ]),
-      );
-      stamp(
-        const Offset(.32, .82),
-        -1.75,
-        _wash(centre - light, centre + light, const [
-          0xfff6b84c,
-          0xffffdf83,
-          0xffffe595,
-          0xffffcc5a,
-          0xfff9b23a,
-        ]),
-      );
-    }
-
-    strike(arc, Offset.zero, 47);
-    paintInnerArc(
-      canvas,
-      track: track,
-      strokeWidth: 23,
-      start: .085,
-      sweep: 4.55,
-    );
-    strike(disc, dot, 17.4);
-    paintCoinShield(canvas, dot, 17.4);
-    canvas.restore();
-  }
-
   void _relief(Canvas canvas) {
     final strokes = Path();
     final dots = Path();
     double width;
     switch (scene) {
-      case PocketScene.empty:
-        _mint(canvas);
-        return;
       case PocketScene.success:
         canvas.rotate(-.1);
         strokes
@@ -449,6 +353,7 @@ class _PocketPainter extends CustomPainter {
           ..quadraticBezierTo(0, -8, 11, 2);
         dots.addOval(Rect.fromCircle(center: const Offset(0, 12), radius: 4.2));
         width = 5.8;
+      case PocketScene.empty:
       case PocketScene.paper:
         return;
     }

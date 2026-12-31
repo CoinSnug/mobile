@@ -7,6 +7,8 @@ import 'halo.dart' show HaloExit;
 import 'motion.dart' show wordmark;
 import 'pearl_key.dart';
 
+part 'infinity_heading.dart';
+
 enum EntryKind { choice, quiet }
 
 const _ink = Color(0xff0e1b38), _cobalt = Color(0xff214ae8);
@@ -187,7 +189,11 @@ class EntryScreen extends StatelessWidget {
                             // locked controls while keeping Tuck on its own clock.
                             final t = silkWave
                                 ? ((p * 1.70 - .30) * .69).clamp(0.0, .9)
-                                : (setupBack ? 1.0 : p) * (locked ? .9 : 1.70);
+                                : (setupBack ? 1.0 : p) * (locked ? .9 : 1.80);
+                            final titleTop = math.max(
+                              headingY + 21 * scale,
+                              headerY + 61 * scale,
+                            );
                             final headerStart = locked ? .118 : .46;
                             final content = Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,7 +225,7 @@ class EntryScreen extends StatelessWidget {
                                                         ? 'silk-wave'
                                                         : locked
                                                         ? 'tuck'
-                                                        : 'setup-orbit',
+                                                        : 'setup-infinity',
                                                   ),
                                                   silkWave: silkWave,
                                                   progress: setupBack ? 1 : p,
@@ -242,11 +248,23 @@ class EntryScreen extends StatelessWidget {
                                           dy: 7,
                                         ),
                                       ),
-                                      Positioned(
-                                        top: math.max(
-                                          headingY + 21 * scale,
-                                          headerY + 61 * scale,
+                                      if (!locked && t > 0 && t < 1.75)
+                                        Positioned(
+                                          top: titleTop - 41 * scale,
+                                          left: 0,
+                                          width: w,
+                                          height: 144 * scale,
+                                          child: IgnorePointer(
+                                            child: ExcludeSemantics(
+                                              child: FittedBox(
+                                                fit: BoxFit.fill,
+                                                child: _InfinityMist(t),
+                                              ),
+                                            ),
+                                          ),
                                         ),
+                                      Positioned(
+                                        top: titleTop,
                                         left: 28 * scale,
                                         right: 28 * scale,
                                         child: _Heading(kind, t, scale),
@@ -478,11 +496,42 @@ class _Heading extends StatelessWidget {
     final locked = kind == EntryKind.quiet;
     final words = locked ? ['Wallet', 'locked'] : ['Set up your', 'wallet'];
     const font = 42.0;
-    final start = locked ? .193 : .565;
-    final duration = locked ? .30 : .48;
-    final gap = locked ? .048 : .078;
-    final dotTime = start + duration * .61;
-    final dot = _ease(t, dotTime, dotTime + duration * .59);
+    const dotTime = .193 + .30 * .61;
+    final dot = locked
+        ? _ease(t, dotTime, dotTime + .30 * .59)
+        : _ease(t, 1.325, 1.573);
+    Widget word(int i) => Text(
+      words[i],
+      textScaler: TextScaler.noScaling,
+      style: TextStyle(
+        fontFamily: 'Manrope',
+        fontSize: font * s,
+        fontWeight: FontWeight.w700,
+        height: 1,
+        letterSpacing: (locked ? -1.6 : -1.85) * s,
+        color: i == 0 ? _headingInk : _cobalt,
+      ),
+    );
+    final lettering = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final i in [0, 1]) ...[
+          if (i == 1) SizedBox(width: 8 * s),
+          if (locked)
+            _reveal(
+              t,
+              .193 + i * .048,
+              .30 * .66,
+              word(i),
+              dx: -11,
+              dy: 6,
+              travel: .30,
+            )
+          else
+            word(i),
+        ],
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -498,29 +547,7 @@ class _Heading extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final i in [0, 1]) ...[
-                    if (i == 1) SizedBox(width: 8 * s),
-                    _reveal(
-                      t,
-                      start + i * gap,
-                      duration * .66,
-                      Text(
-                        words[i],
-                        textScaler: TextScaler.noScaling,
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontSize: font * s,
-                          fontWeight: FontWeight.w700,
-                          height: 1,
-                          letterSpacing: (locked ? -1.6 : -1.85) * s,
-                          color: i == 0 ? _headingInk : _cobalt,
-                        ),
-                      ),
-                      dx: locked ? -11 : 0,
-                      dy: locked ? 6 : 28,
-                      travel: duration,
-                    ),
-                  ],
+                  locked ? lettering : _infinityReveal(t, lettering),
                   Transform.translate(
                     offset: Offset(0, (font * .295 - 6 * (1 - dot)) * s),
                     child: Transform.scale(
@@ -537,8 +564,8 @@ class _Heading extends StatelessWidget {
           padding: EdgeInsets.only(top: 11 * s, left: s),
           child: _reveal(
             t,
-            locked ? .322 : .74,
-            locked ? .233 : .35,
+            locked ? .322 : 1.49,
+            locked ? .233 : .31,
             Text(_subtitle(locked), style: _detailsStyle(s)),
             dy: 9,
           ),

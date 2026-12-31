@@ -46,7 +46,7 @@ void main() {
   final logo = find.byKey(mark);
   for (final empty in [true, false]) {
     testWidgets(
-      'Each genuine iPhone return uses one full 1700 ms startup, empty $empty',
+      'Each genuine iPhone return uses one full startup, empty $empty',
       (t) async {
         final f = MotionFixture();
         await f.start(t, empty: empty);
@@ -69,20 +69,21 @@ void main() {
           expect(t.getCenter(logo), centre);
           expect(button.hitTestable(), findsNothing);
           await t.pump();
-          await t.pump(const Duration(milliseconds: 850));
+          final half = empty ? 900 : 850;
+          await t.pump(Duration(milliseconds: half));
           f.entry(t, empty: empty, progress: .5);
-          if (empty) f.orbit(t, const Offset(249.80, 391.66), behind: false);
+          if (empty) f.infinityCoin(t, const Offset(187.10, 383.51));
           final midway = t.getCenter(button);
           await nativeLock(t, 'showLock');
           f.entry(t, empty: empty, progress: .5);
           expect(t.getCenter(button), midway);
           // Match the complete cold-open timeline, including the gate for
           // touch, focus and semantics. The earlier short return is gone.
-          var previous = 850;
-          for (final ms in [1169, 1170, 1699, 1700]) {
+          var previous = half;
+          for (final ms in [1169, 1170, 1699, 1700, if (empty) 1800]) {
             await t.pump(Duration(milliseconds: ms - previous));
             previous = ms;
-            f.entry(t, empty: empty, progress: ms / 1700);
+            f.entry(t, empty: empty, progress: ms / (empty ? 1800 : 1700));
             final expected = ms < 1170 ? findsNothing : findsOneWidget;
             expect(button.hitTestable(), expected);
             expect(other.hitTestable(), expected);

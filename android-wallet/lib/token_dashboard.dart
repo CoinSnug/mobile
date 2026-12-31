@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:coinsnug_btc/wallet_material.dart';
 import 'package:flutter/services.dart';
 
-import 'asset_rows.dart';
+import 'asset_rows.dart' show CoinMark, TokenRowAnchor;
 import 'assets.dart';
 import 'finish.dart';
 import 'fiat.dart';
@@ -14,8 +14,11 @@ import 'week_feed.dart';
 import 'token_prices.dart';
 import 'native_rpc.dart';
 import 'token_session.dart';
+import 'token_catalogue.dart';
+import 'token_mark.dart';
 
 part 'token_sheet.dart';
+part 'token_picker.dart';
 
 const _networks = [Asset.eth, Asset.sol, Asset.bnb, Asset.xrp];
 String _ticker(Asset a) => a == Asset.xrp ? 'XRPL' : a.symbol;
@@ -92,10 +95,9 @@ class TokenDashboard extends StatefulWidget {
 class TokenDashboardState extends State<TokenDashboard>
     with SingleTickerProviderStateMixin {
   final _portal = OverlayPortalController();
-  final _addButton = GlobalKey();
   late final AnimationController _motion;
   WatchedToken? _detail;
-  bool _revealing = false;
+  WatchedToken? _reveal;
 
   @override
   void initState() {
@@ -131,13 +133,17 @@ class TokenDashboardState extends State<TokenDashboard>
     if (!widget.enabled || _portal.isShowing) return;
     widget.onInteraction();
     _detail = token;
-    _revealing = false;
+    _reveal = null;
     _portal.show();
     if (MediaQuery.disableAnimationsOf(context)) {
       _motion.value = 1;
     } else {
       _motion.forward(from: 0);
     }
+  }
+
+  void showDetails(WatchedToken token) {
+    if (widget.session.tokens.contains(token)) _open(token);
   }
 
   bool dismissPanel() {
@@ -149,15 +155,21 @@ class TokenDashboardState extends State<TokenDashboard>
       if (!mounted) return;
       _portal.hide();
       _detail = null;
-      if (_revealing) {
+      final added = _reveal;
+      _reveal = null;
+      if (added != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          final anchor = _addButton.currentContext;
-          if (!mounted || anchor == null) return;
+          final anchor = TokenRowAnchor(added).currentContext;
+          if (!mounted ||
+              anchor == null ||
+              !widget.enabled ||
+              _portal.isShowing ||
+              !widget.session.tokens.contains(added))
+            return;
           unawaited(
             Scrollable.ensureVisible(
               anchor,
-              alignment: 1,
-              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+              alignment: .5,
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : Snug.enter,
@@ -210,7 +222,7 @@ class TokenDashboardState extends State<TokenDashboard>
               close: dismissPanel,
               onInteraction: widget.onInteraction,
               added: () {
-                _revealing = true;
+                _reveal = store.tokens.lastOrNull;
                 dismissPanel();
               },
             ),
@@ -219,54 +231,6 @@ class TokenDashboardState extends State<TokenDashboard>
         builder: (context, _) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (store.tokens.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(5, 20, 5, 9),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 10,
-                  runSpacing: 3,
-                  children: [
-                    Text(
-                      'Custom tokens',
-                      style: Snug.action.copyWith(color: Snug.ink),
-                    ),
-                    if (store.connected &&
-                        !widget.concealed &&
-                        widget.prices != null)
-                      Text(
-                        'Est. value · ${widget.currency.code}',
-                        style: _caption,
-                      ),
-                  ],
-                ),
-              ),
-              SnugSurface(
-                padding: const EdgeInsets.all(5),
-                child: Column(
-                  children: [
-                    for (final token in store.tokens)
-                      _TokenRow(
-                        key: ValueKey('watched-${token.id}'),
-                        token: token,
-                        estimate: widget.concealed
-                            ? null
-                            : _estimate(
-                                store,
-                                token,
-                                widget.prices,
-                                widget.rates,
-                                widget.currency,
-                              ),
-                        concealed: widget.concealed,
-                        session: store,
-                        onTap: widget.enabled ? () => _open(token) : null,
-                      ),
-                  ],
-                ),
-              ),
-            ],
             if (!store.ready && !store.loading && widget.enabled)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -278,7 +242,6 @@ class TokenDashboardState extends State<TokenDashboard>
               ),
             const SizedBox(height: 12),
             Padding(
-              key: _addButton,
               padding: const EdgeInsets.only(bottom: 10),
               child: OutlinedButton.icon(
                 key: const ValueKey('add-token'),
@@ -293,136 +256,6 @@ class TokenDashboardState extends State<TokenDashboard>
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TokenRow extends StatelessWidget {
-  const _TokenRow({
-    super.key,
-    required this.token,
-    required this.estimate,
-    required this.session,
-    required this.onTap,
-    required this.concealed,
-  });
-  final TokenSession session;
-  final WatchedToken token;
-  final String? estimate;
-  final VoidCallback? onTap;
-  final bool concealed;
-
-  @override
-  Widget build(BuildContext context) {
-    final stale = !concealed && session.failed(token);
-    final balance = concealed ? null : session.reading(token)?.amount;
-    final value = concealed
-        ? '••••'
-        : balance == null
-        ? (session.checking(token) ? '…' : '—')
-        : dashboardTokenAmount(balance);
-    final count = concealed ? 0 : session.pendingCount(token);
-    final code = token.currency;
-    final unit = code.isEmpty
-        ? ''
-        : code.length == 3
-        ? ' $code'
-        : ' ${code.substring(0, 6)}…';
-    final meta =
-        '${_ticker(token.network)}$unit  ·  ${token.address.substring(0, 5)}…${token.address.substring(token.address.length - 4)}';
-    final identity = Row(
-      children: [
-        CoinMark(asset: token.network, selected: false),
-        const SizedBox(width: 11),
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(token.symbol, style: Snug.action.copyWith(color: Snug.ink)),
-              Text(meta, style: _caption.copyWith(fontSize: 12)),
-            ],
-          ),
-        ),
-      ],
-    );
-    final amount = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          value,
-          textDirection: TextDirection.ltr,
-          style: _amount.copyWith(color: stale ? Snug.muted : Snug.ink),
-        ),
-        if (!concealed && estimate != null)
-          Text(
-            estimate!,
-            key: ValueKey('token-fiat-${token.id}'),
-            textDirection: TextDirection.ltr,
-            style: _caption.copyWith(
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        if (count > 0)
-          Text(
-            count == 1 ? 'Send pending' : '$count sends pending',
-            style: _caption,
-          )
-        else if (!concealed && session.settingLimit(token))
-          const Text('Limit pending', style: _caption)
-        else if (stale || !session.connected)
-          Text(
-            !session.connected
-                ? 'Offline'
-                : balance == null
-                ? 'Unavailable'
-                : 'Last known',
-            style: _caption,
-          ),
-      ],
-    );
-    return Semantics(
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final size = MediaQuery.textScalerOf(context).scale(16);
-              final stacked =
-                  size > 20 ||
-                  box.maxWidth < 188 + size * .61 * value.length ||
-                  box.maxWidth < 188 + size * .55 * (estimate?.length ?? 0) ||
-                  token.symbol.length > 10;
-              return Row(
-                children: [
-                  if (stacked)
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [identity, const SizedBox(height: 6), amount],
-                      ),
-                    )
-                  else ...[
-                    Expanded(child: identity),
-                    const SizedBox(width: 6),
-                    amount,
-                  ],
-                  const SizedBox(width: 5),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: Snug.muted,
-                    size: 18,
-                  ),
-                ],
-              );
-            },
-          ),
         ),
       ),
     );

@@ -37,7 +37,13 @@ class _TokenPanelState extends State<_TokenPanel> {
       _symbol = TextEditingController(),
       _currency = TextEditingController();
   final _scroll = ScrollController();
-  Asset? _network;
+  final _query = TextEditingController();
+  final _resultsScroll = ScrollController(keepScrollOffset: false);
+  double _returnOffset = 0;
+  _TokenMethod? _method;
+  TokenListing? _picking;
+  Asset? _network, _filter;
+  List<TokenListing> _results = tokenDirectory;
   WatchedToken? _candidate;
   TokenReading? _checked;
   bool _working = false, _confirm = false, _copied = false;
@@ -50,6 +56,8 @@ class _TokenPanelState extends State<_TokenPanel> {
     _address.dispose();
     _symbol.dispose();
     _currency.dispose();
+    _query.dispose();
+    _resultsScroll.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -62,6 +70,24 @@ class _TokenPanelState extends State<_TokenPanel> {
       if (_candidate != null) {
         _candidate = null;
         _checked = null;
+        if (_method == _TokenMethod.automatic) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _resultsScroll.hasClients) {
+              _resultsScroll.jumpTo(
+                _returnOffset.clamp(
+                  0.0,
+                  _resultsScroll.position.maxScrollExtent,
+                ),
+              );
+            }
+          });
+        }
+      } else if (_network == null) {
+        _method = null;
+        _query.clear();
+        _filter = null;
+        _results = tokenDirectory;
+        _returnOffset = 0;
       } else {
         _network = null;
         _address.clear();
@@ -73,7 +99,7 @@ class _TokenPanelState extends State<_TokenPanel> {
   }
 
   Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
+    if (_busy || widget.motion.status == AnimationStatus.reverse) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _error = null;
@@ -93,7 +119,11 @@ class _TokenPanelState extends State<_TokenPanel> {
           _scroll.jumpTo(_scroll.position.maxScrollExtent);
       });
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted)
+        setState(() {
+          _working = false;
+          _picking = null;
+        });
     }
   }
 
@@ -105,18 +135,50 @@ class _TokenPanelState extends State<_TokenPanel> {
         symbol: _symbol.text.trim(),
         currency: _currency.text.trim(),
       );
-      if (store.tokens.any((t) => t.id == token.id)) {
-        throw const NativeError('This token is already on your dashboard.');
-      }
-      final reading = await store.check(token);
-      if (!mounted || widget.motion.status == AnimationStatus.reverse) return;
-      setState(() {
-        _candidate = token;
-        _checked = reading;
-      });
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      await _checkCandidate(token);
     }),
   );
+
+  Future<void> _checkCandidate(WatchedToken token) async {
+    if (store.tokens.any((t) => t.id == token.id)) {
+      throw const NativeError('This token is already on your dashboard.');
+    }
+    final reading = await store.check(token);
+    if (!mounted || widget.motion.status == AnimationStatus.reverse) return;
+    setState(() {
+      _candidate = token;
+      _checked = reading;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  void _pick(TokenListing listing) => unawaited(
+    _run(() async {
+      _picking = listing;
+      _returnOffset = _resultsScroll.hasClients ? _resultsScroll.offset : 0;
+      await _checkCandidate(listing.parse());
+    }),
+  );
+
+  // The directory stays in this overlay so locking or switching wallets
+  // discards the query and any uncommitted selection together.
+  void _refreshResults() {
+    if (_resultsScroll.hasClients) _resultsScroll.jumpTo(0);
+    setState(() {
+      _error = null;
+      _results = searchTokens(_query.text, network: _filter);
+    });
+    widget.onInteraction();
+  }
+
+  void _selectMethod(_TokenMethod method) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _method = method;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
 
   void _save() => unawaited(
     _run(() async {
@@ -140,6 +202,8 @@ class _TokenPanelState extends State<_TokenPanel> {
       ? 'Token details'
       : _candidate != null
       ? 'Review token'
+      : _method == _TokenMethod.automatic
+      ? 'Find a token'
       : 'Add token';
 
   @override
@@ -216,6 +280,8 @@ class _TokenPanelState extends State<_TokenPanel> {
 
   Widget _body(double bottom) {
     final token = widget.detail ?? _candidate;
+    final unavailable =
+        !store.ready || !store.connected || store.tokens.length >= 32;
     return Material(
       key: const ValueKey('token-sheet'),
       color: Snug.paper,
@@ -244,7 +310,7 @@ class _TokenPanelState extends State<_TokenPanel> {
                   padding: const EdgeInsets.fromLTRB(10, 5, 10, 3),
                   child: Row(
                     children: [
-                      if (widget.detail == null && _network != null)
+                      if (widget.detail == null && _method != null)
                         IconButton(
                           key: const ValueKey('token-back'),
                           tooltip: 'Back',
@@ -260,11 +326,16 @@ class _TokenPanelState extends State<_TokenPanel> {
                         child: Semantics(
                           header: true,
                           namesRoute: true,
-                          child: Text(
-                            _heading,
-                            style: Snug.title.copyWith(
-                              fontSize: 21,
-                              letterSpacing: -.55,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              _heading,
+                              maxLines: 1,
+                              style: Snug.title.copyWith(
+                                fontSize: 21,
+                                letterSpacing: -.55,
+                              ),
                             ),
                           ),
                         ),
@@ -289,42 +360,48 @@ class _TokenPanelState extends State<_TokenPanel> {
               ],
             ),
           ),
-          Flexible(
-            child: SingleChildScrollView(
-              controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.fromLTRB(20, 4, 20, 18 + bottom),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (token != null)
-                    ..._details(token)
-                  else if (!store.ready ||
-                      !store.connected ||
-                      store.tokens.length >= 32)
-                    ..._unavailable()
-                  else if (_network == null)
-                    ..._choose()
-                  else
-                    ..._form(_network!),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _error!,
-                          style: _caption.copyWith(
-                            color: const Color(0xffa62939),
-                            fontWeight: FontWeight.bold,
+          if (token == null &&
+              !unavailable &&
+              _method == _TokenMethod.automatic)
+            Flexible(child: _picker(bottom))
+          else
+            Flexible(
+              child: SingleChildScrollView(
+                controller: _scroll,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(20, 4, 20, 18 + bottom),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (token != null)
+                      ..._details(token)
+                    else if (unavailable)
+                      ..._unavailable()
+                    else if (_method == null)
+                      ..._methods()
+                    else if (_network == null)
+                      ..._choose()
+                    else
+                      ..._form(_network!),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _error!,
+                            style: _caption.copyWith(
+                              color: const Color(0xffa62939),
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -501,7 +578,24 @@ class _TokenPanelState extends State<_TokenPanel> {
       radius: 19,
       child: Row(
         children: [
-          CoinMark(asset: network, selected: false),
+          ListenableBuilder(
+            listenable: Listenable.merge([_address, _currency]),
+            builder: (context, _) {
+              final entry = findToken(
+                network,
+                _address.text.trim(),
+                _currency.text.trim(),
+              );
+              if (entry == null)
+                return CoinMark(asset: network, selected: false);
+              return TokenMark(
+                network: network,
+                address: entry.address,
+                currency: entry.currency,
+                symbol: entry.symbol,
+              );
+            },
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -599,7 +693,13 @@ class _TokenPanelState extends State<_TokenPanel> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(2),
-                      child: CoinMark(asset: token.network, selected: false),
+                      child: TokenMark(
+                        network: token.network,
+                        address: token.address,
+                        currency: token.currency,
+                        symbol: token.symbol,
+                        size: 40,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -614,6 +714,15 @@ class _TokenPanelState extends State<_TokenPanel> {
                   ),
                 ],
               ),
+              if (findToken(token.network, token.address, token.currency)
+                  case final entry?) ...[
+                const SizedBox(height: 5),
+                Text(
+                  entry.name,
+                  textAlign: TextAlign.center,
+                  style: _caption.copyWith(color: Colors.white),
+                ),
+              ],
               const SizedBox(height: 15),
               Text(label, style: _caption.copyWith(color: Colors.white)),
               const SizedBox(height: 4),
@@ -785,7 +894,11 @@ class _TokenPanelState extends State<_TokenPanel> {
       const SizedBox(height: 15),
       if (preview) ...[
         _note(
-          'Check the address with the issuer. The symbol is your own label. The network and address identify what you can send and receive.',
+          _method == _TokenMethod.automatic
+              ? token.network == Asset.xrp
+                    ? 'Confirm the issuer and currency code with the project before adding this token.'
+                    : 'Confirm the network and address with the issuer before adding this token.'
+              : 'Check the address with the issuer. The symbol is your own label. The network and address identify what you can send and receive.',
         ),
         const SizedBox(height: 18),
         FilledButton(

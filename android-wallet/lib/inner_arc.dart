@@ -1,9 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-/// The animated equivalents of the C · Inner Arc artwork. Its blue C is
-/// 702 px across on the 1024 px master. Follow the live sweep and keep both
-/// ends tapered, so opening the C never leaves a stationary gold segment.
+/// The in-app C has a 21 px inner arc across a 702 px blue mark.
+/// Follow the live sweep and taper the tips as the C opens.
 void paintInnerArc(
   Canvas canvas, {
   required Rect track,

@@ -1,5 +1,9 @@
 part of 'native_rpc.dart';
 
+final class _IndexSlotDenied implements Exception {
+  const _IndexSlotDenied();
+}
+
 /// A page belongs to one token and one account. A partial response may
 /// contain verified rows, but is not evidence of an empty account.
 final class TokenPage {
@@ -66,9 +70,39 @@ extension TokenHistory on NativeRpc {
   // Never trust an indexer's transfer amount, fee or confirmation status.
   Future<_Json> _index(Uri endpoint) async {
     if (_closed) throw _unavailable;
-    if (_fixture != null) {
-      return _map(await _fixture(endpoint, const {'method': 'tokenHistory'}));
+    final quota = endpoint.host == 'api.routescan.io' ? _ethereumIndex : null;
+    if (quota != null) {
+      try {
+        await quota(0);
+      } catch (_) {
+        throw const _IndexSlotDenied();
+      }
+      if (_closed) throw _unavailable;
     }
+    final body = _fixture != null
+        ? _map(await _fixture(endpoint, const {'method': 'tokenHistory'}))
+        : await _fetchIndex(endpoint, quota);
+    if (_closed) throw _unavailable;
+    if (quota != null) {
+      final error = body['error'];
+      final limited =
+          error is Map && (error['code'] == 429 || error['code'] == -32005);
+      if (limited ||
+          body['status'] == '0' &&
+              [body['message'], body['result']].whereType<String>().any(
+                (text) => text.toLowerCase().contains('rate limit'),
+              )) {
+        await quota(2);
+        throw _unavailable;
+      }
+    }
+    return body;
+  }
+
+  Future<_Json> _fetchIndex(
+    Uri endpoint,
+    Future<void> Function(int)? quota,
+  ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 5)
       ..autoUncompress = false
@@ -83,6 +117,13 @@ extension TokenHistory on NativeRpc {
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
       final response = await request.close();
+      if (_closed) throw _unavailable;
+      if (quota != null &&
+          ServiceLimits.observeHttp(ServiceGroup.routescan, response)) {
+        final wait = ServiceLimits.remaining(ServiceGroup.routescan);
+        await quota(((wait.inMilliseconds + 999) ~/ 1000).clamp(1, 3600));
+        throw _unavailable;
+      }
       const limit = 256 * 1024;
       if (response.statusCode != 200 ||
           response.headers.contentType?.mimeType != 'application/json' ||
@@ -157,6 +198,10 @@ extension TokenHistory on NativeRpc {
               !(items.isEmpty && feed['message'] == 'No transactions found')) {
         throw _unavailable;
       }
+    } on _IndexSlotDenied {
+      // An inactive session or a shared cooldown must not turn every
+      // queued token lookup into two extra RPC queries.
+      rethrow;
     } catch (_) {
       // A failed index can still leave recent transfers visible. The
       // recovery window is deliberately small and always retryable. Never

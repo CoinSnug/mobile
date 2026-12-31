@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'coin_shield.dart';
-import 'inner_arc.dart';
+import 'inlay.dart' show paintEnamelArc;
 
 /// Decorative only. No wallet data or deletion progress feeds this artwork.
 class WalletEmblem extends StatelessWidget {
@@ -120,7 +120,7 @@ class _EmblemPainter extends CustomPainter {
       _box(23, 39, 99, 65, 6),
       _fade(28, 34, 29, 53, [0xffffffff, 0xffaccaff, 0xff173caa]),
     );
-    _gold(c, const Offset(66, 35), 24);
+    paintEnamelCoin(c, const Offset(66, 35), 24);
     final front = _box(12, 46, 114, 108, 14);
     c.drawRRect(front.shift(const Offset(0, 4)), _shadow(0x392842bd, 5));
     c.drawRRect(
@@ -154,7 +154,7 @@ class _EmblemPainter extends CustomPainter {
       );
     }
     c.restore();
-    // Recessed white CoinSnug mark and embossed gold coin.
+    // A white keyline separates the blue enamel from the billfold.
     const mark = Rect.fromLTWH(30, 60, 19, 19);
     c.drawArc(
       mark.shift(const Offset(0, 1.1)),
@@ -164,10 +164,9 @@ class _EmblemPainter extends CustomPainter {
       _line(_fill(0xff0d2eac), 7.1),
     );
     c.drawArc(mark, .08, 4.55, false, _line(_fill(0xfff4faff), 6.7));
-    paintInnerArc(c, track: mark, strokeWidth: 6.7, start: .08, sweep: 4.55);
+    paintEnamelArc(c, track: mark, strokeWidth: 5.6, start: .08, sweep: 4.55);
     const coin = Offset(43.8, 65.7);
-    _gold(c, coin, 4.8);
-    paintCoinShield(c, coin, 4.8);
+    paintEnamelCoin(c, coin, 5.35);
     // A folded porcelain clasp, with a tiny raised brass snap.
     final clasp = _box(83, 62, 117, 88, 12);
     c.drawRRect(clasp.shift(const Offset(-1, 4)), _shadow(0x83050e5d, 3));

@@ -95,6 +95,15 @@ class NetworkLog {
     _ranges.clear();
   }
 
+  // A manual retry of a head that missed the display deadline supersedes
+  // that read. Wait for the cancelled owner to leave before starting again.
+  Future<void> interruptHead() {
+    final current = _loading;
+    if (current == null || hasSnapshot) return Future.value();
+    cancelLoad();
+    return current.done.future;
+  }
+
   void cancelLoad() {
     final request = _loading;
     if (request != null && !request.cancelled.isCompleted) {

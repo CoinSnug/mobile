@@ -25,7 +25,6 @@ extension _EtherView on PortfolioActivityState {
     _etherPass++;
     _etherBusy = false;
     _etherRotation = 0;
-    _ether.clear();
   }
 
   void _startEther() {
@@ -34,6 +33,7 @@ extension _EtherView on PortfolioActivityState {
         !widget.session.connected ||
         widget.session.service is! NativeRpc)
       return;
+    _expireEther();
     unawaited(_pollEther());
     _etherTimer = Timer.periodic(const Duration(seconds: 9), (_) {
       if (!mounted) return;

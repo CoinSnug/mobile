@@ -21,11 +21,55 @@ import 'portfolio_prices.dart';
 import 'token_market_history.dart';
 import 'token_portfolio.dart';
 import 'token_prices.dart';
+import 'token_mark.dart';
 
 part 'activity_feed.dart';
 part 'activity_sheet.dart';
 part 'activity_ether.dart';
 part 'activity_recovery.dart';
+
+// The dashboard and Activity use the same token ledger, identifiers and
+// pagination budget. A token may finish resolving after dashboard entry.
+extension ActivityTokens on NativeSession {
+  // Limit automatic paging across all tokens. Manual pagination stays
+  // available on busy accounts. Partial reads always require a retry.
+  void extendTokenChart(int days) {
+    if (!connected || service is! NativeRpc || !watch.ready) return;
+    final extraPages = activity.extraPages;
+    var used = extraPages.values.fold<int>(0, (a, b) => a + b);
+    final firstDay = utcDay(DateTime.now()) - days;
+    for (final t in watch.tokens) {
+      if (used >= 6) break;
+      final spec = watch.spec(t);
+      final n = extraPages[t.id] ?? 0;
+      if (spec == null || n >= 2 || !tokenLog.needsHistory(spec, firstDay))
+        continue;
+      extraPages[t.id] = n + 1;
+      used++;
+      readActivityTokens(older: true, only: t.id);
+    }
+  }
+
+  void readActivityTokens({
+    bool refresh = false,
+    bool older = false,
+    bool retry = false,
+    String? only,
+  }) {
+    if (!connected || !watch.ready) return;
+    final client = service;
+    if (client is! NativeRpc) return;
+    tokenLog.sync(
+      watch.tokens.map(watch.spec).whereType<TokenSpec>(),
+      (t, cursor) =>
+          client.tokenHistory(t, addresses[t.network]!, cursor: cursor),
+      refresh: refresh,
+      older: older,
+      retry: retry,
+      only: only,
+    );
+  }
+}
 
 class PortfolioActivity extends StatefulWidget {
   const PortfolioActivity({
@@ -46,6 +90,7 @@ class PortfolioActivity extends StatefulWidget {
     this.openTokenMarket = PublicTokenHistory.new,
     this.tokenPrices,
     this.waitingForBalances = false,
+    this.bitcoinSyncing = false,
   });
   final BitcoinResults bitcoin;
   final Map<String, String> bitcoinReturns;
@@ -59,10 +104,10 @@ class PortfolioActivity extends StatefulWidget {
   final FiatCurrency currency;
   final FiatRates? rates;
   final Future<void> Function() refresh;
-  final MarketHistory Function() openMarket;
-  final TokenMarketHistory Function() openTokenMarket;
+  final MarketHistory Function()? openMarket;
+  final TokenMarketHistory Function()? openTokenMarket;
   final TokenPriceFeed? tokenPrices;
-  final bool waitingForBalances;
+  final bool waitingForBalances, bitcoinSyncing;
   @override
   State<PortfolioActivity> createState() => PortfolioActivityState();
 }
@@ -88,11 +133,17 @@ class PortfolioActivityState extends State<PortfolioActivity>
     with SingleTickerProviderStateMixin {
   final logs = <Asset, NetworkLog>{};
 
+  void _activityChanged() {
+    if (mounted && online && widget.session.connected) setState(() {});
+  }
+
   void _listenTokens(NativeSession session, bool attach) {
     if (attach) {
+      session.activity.addListener(_activityChanged);
       session.watch.addListener(_tokensChanged);
       session.tokenLog.addListener(_tokenRowsChanged);
     } else {
+      session.activity.removeListener(_activityChanged);
       session.watch.removeListener(_tokensChanged);
       session.tokenLog.removeListener(_tokenRowsChanged);
     }
@@ -105,38 +156,14 @@ class PortfolioActivityState extends State<PortfolioActivity>
     _tokenRowsChanged();
   }
 
-  final _extraPages = <String, int>{};
-
   void _tokenRowsChanged() {
     if (!mounted || !online) return;
     setState(() => _pullNote = null);
     _extendChart();
   }
 
-  // Limit automatic paging across all tokens. Manual pagination stays
-  // available on busy accounts. Partial reads always require a retry.
   void _extendChart() {
-    final session = widget.session;
-    if (!online ||
-        !session.connected ||
-        session.service is! NativeRpc ||
-        !session.watch.ready ||
-        bitcoinTools)
-      return;
-    var used = _extraPages.values.fold<int>(0, (a, b) => a + b);
-    final firstDay = utcDay(DateTime.now()) - days;
-    for (final t in session.watch.tokens) {
-      if (used >= 6) break;
-      final spec = session.watch.spec(t);
-      final n = _extraPages[t.id] ?? 0;
-      if (spec == null ||
-          n >= 2 ||
-          !session.tokenLog.needsHistory(spec, firstDay))
-        continue;
-      _extraPages[t.id] = n + 1;
-      used++;
-      _readTokens(older: true, only: t.id);
-    }
+    if (online && !bitcoinTools) widget.session.extendTokenChart(days);
   }
 
   void _readTokens({
@@ -145,15 +172,8 @@ class PortfolioActivityState extends State<PortfolioActivity>
     bool retry = false,
     String? only,
   }) {
-    final session = widget.session;
-    if (!online || !session.connected || !session.watch.ready) return;
-    final client = session.service;
-    if (client is! NativeRpc) return;
-    final watch = session.watch;
-    session.tokenLog.sync(
-      watch.tokens.map(watch.spec).whereType<TokenSpec>(),
-      (t, cursor) =>
-          client.tokenHistory(t, session.addresses[t.network]!, cursor: cursor),
+    if (!online) return;
+    widget.session.readActivityTokens(
       refresh: refresh,
       older: older,
       retry: retry,
@@ -195,17 +215,20 @@ class PortfolioActivityState extends State<PortfolioActivity>
   String? get detail => _expanded?.key;
   String? copyNotice, _pullNote;
   final _checking = <String>{};
+  final _retryingChains = <Asset>{};
   final _checks = <String, ({NativeStatus? status, String time})>{};
   bool bitcoinTools = false, manual = false;
   Timer? timer, _etherTimer;
-  final _ether = <String, ({EtherReading value, DateTime at})>{};
+  Map<String, ({EtherReading value, DateTime at})> get _ether =>
+      widget.session.activity.ether;
   int _etherPass = 0, _etherRotation = 0;
   bool _etherBusy = false;
-  ClosingPrices? prices;
-  MarketHistory? reading;
+  ClosingPrices? get prices => widget.session.activity.prices;
   bool get online => !widget.bitcoin.offline;
   bool get working =>
-      manual || logs.values.any((l) => l.busy) || reading != null;
+      manual ||
+      logs.values.any((l) => l.busy) ||
+      widget.session.activity.pricing;
   @override
   void initState() {
     super.initState();
@@ -220,10 +243,6 @@ class PortfolioActivityState extends State<PortfolioActivity>
     if (online) {
       days = session.activityDays;
       asset = session.activityFilter;
-      final previous = session.activityPrices;
-      if (previous?.currency == widget.currency &&
-          previous?.today == utcDay(DateTime.now()))
-        prices = previous;
     }
     scroll = ScrollController(
       initialScrollOffset: online ? session.activityOffset : 0,
@@ -283,12 +302,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
       _listenTokens(old.session, false);
       _listenTokens(widget.session, true);
       timer?.cancel();
-      reading?.close();
-      reading = null;
-      prices = null;
-      _resetTokenPrices();
-      _extraPages.clear();
-      _settled = null;
+      if (!online) old.session.activity.pausePrices();
       manual = false;
       _expanded = null;
       _filtering = _searching = false;
@@ -308,12 +322,10 @@ class PortfolioActivityState extends State<PortfolioActivity>
       _pullNote = copyNotice = null;
       _checks.clear();
       _checking.clear();
+      _retryingChains.clear();
       _attachLogs();
       if (online) _start();
     } else if (old.currency != widget.currency && online) {
-      reading?.close();
-      reading = null;
-      prices = null;
       unawaited(_prices());
     }
   }
@@ -331,8 +343,9 @@ class PortfolioActivityState extends State<PortfolioActivity>
         }),
       );
     }
+    final recheck = session.activity.enter();
     _startEther();
-    unawaited(_reload());
+    unawaited(_reload(recheck: recheck));
     timer?.cancel();
     timer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (!working && _checking.isEmpty && online && !bitcoinTools)
@@ -345,8 +358,6 @@ class PortfolioActivityState extends State<PortfolioActivity>
     _endEther();
     _listenTokens(widget.session, false);
     timer?.cancel();
-    reading?.close();
-    _resetTokenPrices();
     _motion.dispose();
     _noticeTimer?.cancel();
     _focus.dispose();
@@ -415,79 +426,15 @@ class PortfolioActivityState extends State<PortfolioActivity>
     setState(() => bitcoinTools = true);
   }
 
-  TokenMarketHistory? _tokenRequest;
-  Timer? _batch;
-  Map<String, Map<int, BigInt>> _closes = const {};
-  int? _closeDay;
-  String? _marketKey;
-
-  void _resetTokenPrices() {
-    _batch?.cancel();
-    _batch = null;
-    _tokenRequest?.close();
-    _tokenRequest = null;
-    _closes = const {};
-    _closeDay = null;
-    _marketKey = null;
-  }
-
-  // Token decimals become available independently as balances load.
-  // Coalesce arrivals and cancel work when the saved identities change.
   void _syncTokenPrices({bool refresh = false}) {
-    final watch = widget.session.watch;
-    if (!online || !watch.connected || !watch.ready || watch.tokens.isEmpty) {
-      _resetTokenPrices();
-      return;
+    final open = widget.openTokenMarket;
+    if (online && open != null) {
+      widget.session.activity.syncTokens(
+        widget.session.watch,
+        open,
+        refresh: refresh,
+      );
     }
-    final specs = watch.tokens.map(watch.spec).whereType<TokenSpec>().toList();
-    final today = utcDay(DateTime.now());
-    final key = [for (final t in specs) '${t.id}/${t.decimals}'].join('|');
-    final changed = key != _marketKey || today != _closeDay;
-    if (!changed && (!refresh || _tokenRequest != null || _batch != null)) {
-      return;
-    }
-    if (changed) _resetTokenPrices();
-    _marketKey = key;
-    _closeDay = today;
-    if (specs.isEmpty) return;
-    final previous = widget.session.tokenCloses;
-    if (changed &&
-        previous != null &&
-        previous.identity == key &&
-        previous.day == today) {
-      _closes = previous.prices;
-      if (!refresh && specs.every((s) => _closes[s.id]?.isNotEmpty == true))
-        return;
-    }
-    _batch = Timer(const Duration(milliseconds: 180), () async {
-      _batch = null;
-      if (!mounted || !online || !watch.connected) return;
-      final source = _tokenRequest = widget.openTokenMarket();
-      try {
-        final fresh = await source
-            .load(specs, today)
-            .timeout(const Duration(seconds: 35));
-        if (!mounted || !online || !watch.connected || source != _tokenRequest)
-          return;
-        // A retry can fill gaps in this UTC day's responses. Previously
-        // verified closes for the same identity and date remain valid.
-        _closes = {
-          for (final t in specs) t.id: {...?_closes[t.id], ...?fresh[t.id]},
-        };
-        widget.session.tokenCloses = (
-          identity: key,
-          day: today,
-          prices: _closes,
-        );
-      } catch (_) {
-        // Keep current quotes independent of the price history service.
-      } finally {
-        source.close();
-        if (mounted && source == _tokenRequest) {
-          setState(() => _tokenRequest = null);
-        }
-      }
-    });
   }
 
   bool get _retryPrices {
@@ -496,7 +443,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
         table.currency != widget.currency ||
         table.today != utcDay(DateTime.now()))
       return true;
-    final checked = widget.session.activityPriceCheck;
+    final checked = widget.session.activity.checked;
     if (checked != null &&
         DateTime.now().difference(checked) < const Duration(seconds: 55))
       return false;
@@ -509,29 +456,11 @@ class PortfolioActivityState extends State<PortfolioActivity>
     });
   }
 
-  Future<void> _prices() async {
-    if (!online || reading != null) return;
-    final source = reading = widget.openMarket();
-    final day = utcDay(DateTime.now());
-    try {
-      final fresh = await source.load(widget.currency, day);
-      if (mounted &&
-          online &&
-          reading == source &&
-          widget.session.connected &&
-          fresh.currency == widget.currency &&
-          fresh.today == day &&
-          day == utcDay(DateTime.now())) {
-        prices = fresh.preserving(prices);
-        widget.session.activityPrices = prices;
-        widget.session.activityPriceCheck = DateTime.now();
-      }
-    } catch (_) {
-      // No synthetic prices when a provider is down.
-    } finally {
-      source.close();
-      if (mounted && reading == source) setState(() => reading = null);
-    }
+  Future<void> _prices() {
+    final open = widget.openMarket;
+    return online && widget.session.connected && open != null
+        ? widget.session.activity.loadPrices(widget.currency, open)
+        : Future.value();
   }
 
   Future<void> _read(
@@ -777,7 +706,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
     }
   }
 
-  Future<void> _reload({bool pull = false}) async {
+  Future<void> _reload({bool pull = false, bool recheck = true}) async {
     if (!online || manual) return;
     final session = widget.session;
     final before = _expanded;
@@ -789,13 +718,17 @@ class PortfolioActivityState extends State<PortfolioActivity>
         _pullNote = null;
       });
     try {
-      _readTokens(refresh: true);
+      _readTokens(refresh: recheck);
+      if (!recheck) _extendChart();
       _syncTokenPrices(refresh: pull);
       await Future.wait([
         if (pull) widget.refresh(),
         if (pull) _pollEther(force: true),
         if (pull || _retryPrices) _prices(),
-        for (final log in logs.values) _refreshLog(log, pull: pull),
+        for (final log in logs.values)
+          if ((pull || !session.activity.preparing(log)) &&
+              (log.busy || recheck || (!log.hasSnapshot && !log.retrying)))
+            _refreshLog(log, pull: pull),
       ]);
       if (pull && mounted) await WidgetsBinding.instance.endOfFrame;
     } catch (_) {
@@ -822,6 +755,7 @@ class PortfolioActivityState extends State<PortfolioActivity>
               session.tokenLog.busy ||
               session.tokenLog.partial ||
               logs.values.any((log) => !log.reliable) ||
+              _ethereumMismatch ||
               session.pending.any(
                 (p) => session.statusUnavailable(p.asset, p.id),
               );
@@ -834,16 +768,6 @@ class PortfolioActivityState extends State<PortfolioActivity>
       }
     }
   }
-
-  // This on-screen snapshot is scoped to a single unlocked view. The
-  // session cache deliberately omits Now, including on a return to this tab.
-  ({
-    (int, FiatCurrency, int, String) scope,
-    ChartPlot plot,
-    BigInt? total,
-    int limited,
-  })?
-  _settled;
 
   Widget _chart(List<Movement> rows) {
     final amounts = <Asset, BigInt?>{
@@ -866,17 +790,20 @@ class PortfolioActivityState extends State<PortfolioActivity>
       for (final token in watch.tokens)
         '${token.id}/${token.symbol}/${watch.spec(token)?.decimals}',
     ].join('|');
-    final scope = (today, widget.currency, days, identity);
-    if (!available || _settled?.scope != scope) _settled = null;
+    final activity = session.activity;
+    final scope = (today, widget.currency, identity);
     final readingTokens =
         watch.loading ||
         session.tokenLog.busy ||
-        _batch != null ||
-        _tokenRequest != null ||
+        activity.pricingTokens ||
         watch.tokens.any(watch.checking);
     final waitingForQuote = widget.tokenPrices?.chartWaiting == true;
+    // Wait only for the first coherent picture. Returning to an already
+    // displayed portfolio or reaching five seconds always opens the chart.
+    final firstVisit = !activity.expired && activity.displayed != scope;
     final settling =
         available &&
+        firstVisit &&
         (working ||
             waitingForQuote ||
             widget.waitingForBalances ||
@@ -891,42 +818,36 @@ class PortfolioActivityState extends State<PortfolioActivity>
             currency: widget.currency,
             today: today,
             days: days,
-            closes: _closeDay == today ? _closes : const {},
+            closes: activity.closes(today),
             liveOnly: settling,
           )
         : null;
-    final current = online
-        ? widget.rates?.portfolioCents(
+    final valuation = available
+        ? widget.rates?.pricedAssets(
             adjusted,
             widget.currency,
             tokens: tokens?.now,
           )
         : null;
-    final memory = session.chartMemory;
+    final unavailable = valuation?.excluded ?? const <String>[];
+    // The live subtotal is labelled separately. Only a comparable endpoint
+    // can complete the historical curve.
+    final current = unavailable.isEmpty ? valuation?.cents : null;
+    final memory = activity.memory;
     final market = prices;
-    var limited = tokens?.withoutHistory ?? 0;
+    final limited = tokens?.withoutHistory ?? 0;
     final ChartPlot plot;
     if (settling) {
-      // Never publish a succession of ETH-only, native-only, then token
-      // curves. Keep the same settled line if the live total still agrees.
-      // Otherwise use only previously verified closes, never a stale Now.
-      final held = _settled;
-      if (held != null &&
-          held.total == current &&
-          (tokens?.unavailable ?? 0) == 0) {
-        plot = held.plot;
-        limited = held.limited;
-      } else {
-        plot =
-            memory.previous(
-              today: today,
-              currency: widget.currency,
-              identity: identity,
-              days: days,
-            ) ??
-            ChartPlot(List<BigInt?>.filled(days + 1, null));
-      }
+      plot =
+          memory.previous(
+            today: today,
+            currency: widget.currency,
+            identity: identity,
+            days: days,
+          ) ??
+          ChartPlot(List<BigInt?>.filled(days + 1, null));
     } else {
+      if (available) activity.displayed = scope;
       final chartCurrent = tokens != null && limited > 0
           ? widget.rates?.portfolioCents(
               adjusted,
@@ -965,24 +886,27 @@ class PortfolioActivityState extends State<PortfolioActivity>
                   (tokens?.unavailable ?? 0) == 0,
             )
           : fresh;
-      if (available && plot.hasHistory) {
-        _settled = (scope: scope, plot: plot, total: current, limited: limited);
-      } else {
-        _settled = null;
-      }
     }
     return PortfolioGraph(
       key: ValueKey((session, today, widget.currency, identity, available)),
-      samples: plot.values,
+      samples:
+          !settling &&
+              !plot.hasHistory &&
+              plot.values.last == null &&
+              valuation?.cents != null
+          ? (List<BigInt?>.filled(days + 1, null)..last = valuation?.cents)
+          : plot.values,
       excluded: plot.excluded,
       previous: plot.previous,
-      liveTotal: current,
+      liveTotal: valuation?.cents,
+      unavailableAssets: unavailable,
+      animateEntrance: firstVisit,
       tokensIncluded: tokens?.included ?? 0,
       tokenCents: tokens?.now.cents,
       tokensUnavailable: tokens?.unavailable ?? 0,
       tokensWithoutHistory: limited,
       listUnavailable: online && watch.connected && !watch.ready,
-      loadingTokens: online && (readingTokens || waitingForQuote),
+      loadingTokens: settling && (readingTokens || waitingForQuote),
       today: today,
       currency: widget.currency,
       changeDays: (d) {

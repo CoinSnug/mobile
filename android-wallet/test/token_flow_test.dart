@@ -258,13 +258,52 @@ class _Wallet extends Fake
     await t.pumpAndSettle();
     await _tap(t, find.text('Unlock wallet'), until: row);
     expect(rowText(noLine ? '0' : '7.5'), findsOneWidget);
+    expect(
+      find.descendant(of: _key('asset-list'), matching: row),
+      findsOneWidget,
+    );
+    expect(find.text('Custom tokens'), findsNothing);
+    // The fixture has prices for its six funded built-ins only.
+    for (final asset in Asset.values) {
+      expect(
+        t.getTopLeft(_key('asset-${asset.symbol}')).dy,
+        lessThan(t.getTopLeft(row).dy),
+      );
+    }
+  }
+
+  void expectSelected(WidgetTester t, WatchedToken choice) {
+    expect(_key('token-sheet'), findsNothing);
+    final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+    expect(panel.asset, choice.network);
+    expect(panel.token?.id, choice.id);
+    expect(
+      t
+          .widget<Semantics>(_key('asset-${choice.network.symbol}'))
+          .properties
+          .selected,
+      isFalse,
+    );
+    for (final item in [token, ...extraTokens]) {
+      expect(
+        t.widget<Semantics>(_key('watched-${item.id}')).properties.selected,
+        item.id == choice.id,
+      );
+    }
   }
 
   Future<void> open(WidgetTester t, {required bool send}) async {
     await _tap(t, row);
-    expect(find.text(token.address), findsOneWidget);
-    await _tap(t, _key(send ? 'send-token' : 'receive-token'));
+    expectSelected(t, token);
+    await _tap(t, find.text(send ? 'Send' : 'Receive'));
     expect(_key('token-sheet'), findsNothing);
+    expect(find.textContaining(token.address), findsOneWidget);
+    if (send) {
+      expect(
+        t.widget<RippleAmount>(find.byType(RippleAmount)).unit,
+        token.symbol,
+      );
+    }
   }
 
   Future<void> review(WidgetTester t) async {
@@ -321,7 +360,15 @@ void main() {
         );
       }
       await f.start(t);
-      expect(find.text('UNIT32'), findsOneWidget);
+      final last = _key('watched-${f.extraTokens.last.id}');
+      expect(
+        find.descendant(of: _key('asset-list'), matching: last),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: last, matching: find.text('UNIT32')),
+        findsOneWidget,
+      );
       final eth = _key('asset-ETH');
       BitcoinPanel panel() => t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
       // Find the live scrollable after each rebuild. Retaining the old
@@ -403,6 +450,64 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  testWidgets(
+    'Switching same-symbol contracts invalidates old shortcuts and survives tab changes',
+    (t) async {
+      final f = _Wallet(Asset.eth);
+      final second = WatchedToken.parse(
+        network: Asset.eth,
+        address: '0x2222222222222222222222222222222222222222',
+        symbol: f.token.symbol,
+      );
+      f.extraTokens.add(second);
+      await f.start(t);
+      await _tap(t, f.row);
+      f.expectSelected(t, f.token);
+      final shortcuts = t
+          .widgetList<WalletShortcut>(find.byType(WalletShortcut))
+          .toList();
+      expect(shortcuts.map((s) => s.label), ['Send', 'Receive']);
+      await _tap(t, _key('watched-${second.id}'));
+      for (final shortcut in shortcuts) {
+        shortcut.onPressed!();
+      }
+      await t.pumpAndSettle();
+      f.expectSelected(t, second);
+      for (final tab in ['Activity', 'Settings']) {
+        await t.tap(find.text(tab).last);
+        await t.pumpAndSettle();
+        expect(find.byType(BitcoinPanel), findsNothing);
+        await t.tap(find.text('Wallet').last);
+        await t.pumpAndSettle();
+        f.expectSelected(t, second);
+      }
+      for (final action in ['Receive', 'Send']) {
+        await _tap(t, find.text(action));
+        expect(find.textContaining(second.address), findsOneWidget);
+        expect(find.textContaining(f.token.address), findsNothing);
+        await _tap(t, find.byType(BackButton));
+        f.expectSelected(t, second);
+      }
+      await _tap(t, _key('asset-ETH'));
+      final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+      expect(panel.asset, Asset.eth);
+      expect(panel.token, isNull);
+      expect(panel.value, '2 ETH');
+      expect(
+        t.widget<Semantics>(_key('asset-ETH')).properties.selected,
+        isTrue,
+      );
+      await _tap(t, find.text('Receive'));
+      final receive = t.widget<RippleReceive>(find.byType(RippleReceive));
+      expect(receive.address, sender[Asset.eth]);
+      expect(receive.tokenSymbol, isNull);
+      expect(find.textContaining(second.address), findsNothing);
+      expect(f.calls, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   for (final network in [Asset.eth, Asset.bnb, Asset.sol, Asset.xrp]) {
     testWidgets(
       'Custom ${network.symbol} receive, verify, approve and reserve the signed transfer',
@@ -417,6 +522,11 @@ void main() {
         if (network == Asset.xrp)
           expect(find.text('Raise trust limit'), findsOneWidget);
         await _tap(t, find.byType(BackButton));
+        f.expectSelected(t, f.token);
+        expect(
+          t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).value,
+          '7.5 DEMO',
+        );
         await f.review(t);
         expect(f.calls, isEmpty);
         await _tap(t, find.text('Confirm and send'), until: f.row);
@@ -453,7 +563,14 @@ void main() {
         expectSentDashboard(t);
         expect(f.rowText('Send pending'), findsOneWidget);
         expect(f.rowText('6.249999'), findsOneWidget);
+        f.expectSelected(t, f.token);
+        expect(
+          t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).value,
+          '6.249999 DEMO',
+        );
+        await _tap(t, _key('asset-${network.symbol}'));
         final panel = t.widget<BitcoinPanel>(find.byType(BitcoinPanel));
+        expect(panel.token, isNull);
         expect(panel.value, network.format(BigInt.parse(hold[2])));
         await t.pumpWidget(const SizedBox.shrink());
       },
@@ -526,6 +643,9 @@ void main() {
       expect(queue.last.split(':')[3], '8');
       expect(f.rowText('0'), findsOneWidget);
       expect(f.rowText('2 sends pending'), findsOneWidget);
+      f.expectSelected(t, f.token);
+      expect(t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).value, '0 DEMO');
+      await _tap(t, _key('asset-ETH'));
       expect(
         t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).value,
         '1.99945 ETH',
@@ -558,6 +678,10 @@ void main() {
           home.lock(manual: true);
           await t.pumpAndSettle();
           await _tap(t, find.text('Unlock wallet'), until: f.row);
+          expect(
+            t.widget<BitcoinPanel>(find.byType(BitcoinPanel)).token,
+            isNull,
+          );
           expect(f.rowText('6.249999'), findsOneWidget);
           expect(f.rowText('Send pending'), findsOneWidget);
           expect(f.checked.last.id, f.wires.single.id);

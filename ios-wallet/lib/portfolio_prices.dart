@@ -285,7 +285,35 @@ class ClosingPrices {
   }
 }
 
-class MarketHistory {
+abstract interface class MarketHistory {
+  factory MarketHistory({Future<Object?> Function(Uri)? request}) =
+      _PublicMarketHistory;
+
+  Future<ClosingPrices> load(FiatCurrency currency, int today);
+  void close();
+}
+
+/// Readers which only supply a final table continue to use [MarketHistory.load].
+extension MarketSnapshots on MarketHistory {
+  Future<ClosingPrices> loadProgressively(
+    FiatCurrency currency,
+    int today,
+    void Function(ClosingPrices) onSnapshot,
+  ) {
+    final source = this;
+    if (source is _PublicMarketHistory) {
+      return source._load(currency, today, onSnapshot);
+    }
+    return source.load(currency, today);
+  }
+}
+
+final class _PublicMarketHistory implements MarketHistory {
+  _PublicMarketHistory({Future<Object?> Function(Uri)? request})
+    : _request = request;
+
+  final Future<Object?> Function(Uri)? _request;
+  bool _closed = false;
   final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5)
     ..autoUncompress = false;
@@ -308,18 +336,37 @@ class MarketHistory {
     return jsonDecode(utf8.decode(bytes.takeBytes()));
   }
 
-  Future<ClosingPrices> load(FiatCurrency currency, int today) async {
+  @override
+  Future<ClosingPrices> load(FiatCurrency currency, int today) =>
+      _load(currency, today, null);
+
+  Future<ClosingPrices> _load(
+    FiatCurrency currency,
+    int today,
+    void Function(ClosingPrices)? onSnapshot,
+  ) async {
     final prices = <Asset, Map<int, BigInt>>{};
     var forex = <int, BigInt>{};
+    // Send independent, cumulative snapshots. A slow market cannot hold
+    // back verified closes, and a later arrival cannot mutate a prior frame.
+    ClosingPrices snapshot() =>
+        ClosingPrices(currency, today, Map.unmodifiable(prices), forex);
+
+    void publish(Map<int, BigInt> table) {
+      if (!_closed && table.isNotEmpty) onSnapshot?.call(snapshot());
+    }
+
     Future<Map<int, BigInt>> extract(Uri url, {FiatCurrency? fiat}) async {
       try {
-        return ClosingPrices.decode(
-          await _get(url).timeout(const Duration(seconds: 10)),
-          today,
-          forex: fiat,
+        return Map.unmodifiable(
+          ClosingPrices.decode(
+            await (_request ?? _get)(url).timeout(const Duration(seconds: 10)),
+            today,
+            forex: fiat,
+          ),
         );
       } catch (_) {
-        return {};
+        return const {};
       }
     }
 
@@ -337,6 +384,7 @@ class MarketHistory {
           ),
         ).then((table) {
           prices[a] = table;
+          publish(table);
         }),
       if (currency != FiatCurrency.usd)
         extract(
@@ -348,12 +396,17 @@ class MarketHistory {
           fiat: currency,
         ).then((table) {
           forex = table;
+          publish(table);
         }),
     ]);
-    return ClosingPrices(currency, today, prices, forex);
+    return snapshot();
   }
 
-  void close() => _client.close(force: true);
+  @override
+  void close() {
+    _closed = true;
+    _client.close(force: true);
+  }
 }
 
 /// A partial page, a stale source or unaccounted-for funds suppresses
@@ -371,7 +424,11 @@ int? chartStart({
   for (final log in logs) {
     if (!log.reliable) return null;
     if (log.next != null) {
-      if (log.rows.isEmpty) return null;
+      // A shared ETH/USDT cursor covers both assets. An undated transfer
+      // cannot extend either asset's coverage to the start of the window.
+      if (log.rows.isEmpty || log.rows.values.any((m) => m.time <= 0)) {
+        return null;
+      }
       final oldest = log.rows.values
           .map((m) => m.time ~/ secondsPerDay)
           .reduce((a, b) => a < b ? a : b);
@@ -383,7 +440,9 @@ int? chartStart({
   for (final m in rows) {
     if (m.token != null || m.saved || m.missing || m.local || m.height == 0)
       continue;
-    sums[m.asset] = sums[m.asset]! + m.delta!;
+    final delta = m.delta;
+    if (delta == null) return null;
+    sums[m.asset] = sums[m.asset]! + delta;
   }
   if (Asset.values.any(
     (a) => !paged.contains(a.feeAsset) && sums[a] != observed[a],

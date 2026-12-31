@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'coin_art.dart' show WalletArt, GoldTraceBand;
+import 'coin_art.dart' show WalletArt;
 import 'gold_trace.dart';
 import 'finish.dart';
 import 'qr.dart';
@@ -45,42 +45,31 @@ class RippleBand extends StatelessWidget {
             right: -inset,
             bottom: -background.bottom,
             height: background.height,
-            child: background,
-          ),
-        Positioned(
-          left: -inset,
-          right: -inset,
-          top: -12,
-          bottom: -extension,
-          child: visit == null
-              ? background == null
-                    ? const WalletArt(unlocked: true)
-                    : const SizedBox.shrink()
-              : FadeTransition(
-                  opacity: ReverseAnimation(
-                    visit.clock.drive(
+            // Sky is already fading with the live balance. Bring in only
+            // the destination art here, never a second dashboard wave.
+            child: visit == null
+                ? background
+                : FadeTransition(
+                    opacity: visit.clock.drive(
                       CurveTween(
                         curve: const Interval(
-                          .20,
-                          .58,
+                          .22,
+                          .55,
                           curve: Curves.easeInOut,
                         ),
                       ),
                     ),
+                    child: background,
                   ),
-                  child: LayoutBuilder(
-                    builder: (_, box) => GoldTraceBand(
-                      progress: visit.clock,
-                      receive: visit.receive,
-                      offsetToDashboard:
-                          visit.band.bottom -
-                          visit.toolbarBottom -
-                          box.maxHeight,
-                      topToDashboard: visit.band.top - visit.toolbarBottom,
-                    ),
-                  ),
-                ),
-        ),
+          )
+        else if (visit == null)
+          Positioned(
+            left: -inset,
+            right: -inset,
+            top: -12,
+            bottom: -extension,
+            child: const WalletArt(unlocked: true),
+          ),
         child,
       ],
     );

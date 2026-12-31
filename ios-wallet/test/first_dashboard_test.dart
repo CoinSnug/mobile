@@ -199,12 +199,12 @@ void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
   for (final restoring in [false, true]) {
     testWidgets(
-      '${restoring ? 'Restore' : 'Create'} plays Ripple only once while awaiting a first balance',
+      '${restoring ? 'Restore' : 'Create'} plays Confluence only once while awaiting a first balance',
       (t) async {
         final client = await _begin(t, restore: restoring);
         final water = find.byType(TidalBand);
         final scene = t.widget<TidalBand>(water);
-        expect(scene.entrance, TidalEntrance.ripple);
+        expect(scene.entrance, TidalEntrance.confluence);
         expect(scene.clock.value, lessThan(.2));
         final mark = find.byKey(const ValueKey('gold-thread-wordmark'));
         expect(t.getCenter(mark).dy, lessThan(105));

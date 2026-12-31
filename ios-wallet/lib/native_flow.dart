@@ -41,12 +41,15 @@ class _DashboardPhysics extends AlwaysScrollableScrollPhysics {
 
 /// Uses the same single secure route as Bitcoin. No payment form survives lock.
 extension _NativeFlow on _Home {
-  void selectAsset(Asset a) {
+  void selectAsset(Asset a, {WatchedToken? token}) {
     if (!mounted ||
         owner == null ||
         page != View.home ||
         busy ||
-        (selected == a && !_needsInitialAsset))
+        (token != null &&
+            (a != token.network ||
+                networks?.watch.tokens.contains(token) != true)) ||
+        (selected == a && _dashboardToken == token && !_needsInitialAsset))
       return;
     feedback();
     touch();
@@ -73,8 +76,7 @@ extension _NativeFlow on _Home {
       }
     }
     _mutate(() {
-      _needsInitialAsset = false;
-      selected = a;
+      _finishSelection(a, token);
       message = '';
       outcomeId = null;
       nativePlan = null;

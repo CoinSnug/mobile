@@ -1,6 +1,10 @@
 import 'dart:math' as math;
+import 'dart:typed_data' show Float32List, Int32List, Uint16List;
 import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
+
+part 'infinity_coin.dart';
+part 'infinity_silk.dart';
 
 /// Only the independent decorative layers. Never captures or reads the wallet.
 class ChoiceArt extends StatelessWidget {
@@ -21,6 +25,7 @@ class ChoiceArt extends StatelessWidget {
     'assets/entry/choice-setup-back.png',
     'assets/entry/choice-setup-front.png',
     'assets/entry/choice-coin.png',
+    'assets/entry/choice-mark.png',
   ];
   static const lockedAssets = [
     'assets/entry/choice-locked-back.png',
@@ -31,103 +36,54 @@ class ChoiceArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = progress.clamp(0.0, 1.0);
-    final t = p * 1.70;
     final cards = Stack(
       clipBehavior: Clip.none,
       fit: StackFit.expand,
       children: !locked
-          ? _orbit(t)
+          ? _infinity(p * 1.80)
           : silkWave && p < 1
-          ? _wave(t)
+          ? _wave(p * 1.70)
           : _tuck(p * .90),
     );
-    // The new overlap shortens the pair from the left. Recenter it as the
-    // orbit contracts, keeping the coin, glint and white card together.
     return IgnorePointer(
-      child: ExcludeSemantics(
-        child: RepaintBoundary(
-          child: locked
-              ? cards
-              : Transform.translate(
-                  offset: Offset(-16.5 * _smooth(t, .632, 1.011), 0),
-                  child: cards,
-                ),
-        ),
-      ),
+      child: ExcludeSemantics(child: RepaintBoundary(child: cards)),
     );
   }
 
-  // Orbit is driven entirely by the entry clock. Coming back from a setup
-  // form or using Reduce Motion supplies the settled pose directly.
-  List<Widget> _orbit(double t) {
-    final back = 1 - _flow(t, .186, .926, 2.34);
-    final front = 1 - _flow(t, .308, 1.017, 2.42);
-    final position = _OrbitPoint.at(t);
-    final trail = t < 1.132 ? _orbitSamples(t, position) : null;
-    final coin = _place(
-      key: const ValueKey('setup-orbit-coin'),
-      x: position.center.dx,
-      y: position.center.dy,
-      width: 96,
-      height: 96,
-      scale:
-          1 +
-          (.27 * position.depth - .025) * position.spread +
-          .43 * (1 - _flow(t, 0, .33, 3.3)),
-      roll: position.roll,
-      alpha: 1,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          _sprite(setupAssets.last),
-          if (t > .905 && t < 1.28)
-            _paint((c) {
-              c.translate(48, 48);
-              c.clipPath(
-                Path()..addOval(const Rect.fromLTRB(-28, -28, 28, 28)),
-              );
-              _gloss(c, _unit(t, .905, 1.28), 44, strength: .50);
-            }),
-        ],
-      ),
-    );
-
+  // Both cards approach the crossing independently. Absolute coordinates
+  // keep the two ribbon passes and the coin aligned as the cards settle.
+  List<Widget> _infinity(double t) {
+    final back = 1 - _flow(t, .187, 1.04, 2.28);
+    final front = 1 - _flow(t, .277, 1.11, 2.5);
+    final sweep = math.sin(math.pi * back);
+    final lift = math.sin(math.pi * front);
     return [
-      if (trail != null)
-        _paint((c) {
-          if (t < 1.02) _orbitRings(c, t);
-          _orbitTrail(c, t, trail, near: false);
-        }),
-      if (!position.near) coin,
+      if (t < 1.124) _paint((c) => _infinitySilk(c, t, true)),
       _card(
         front: false,
-        // Keep Orbit's starting point. Settle farther under the white
-        // card without moving its coin, the action panel, or the lock art.
-        x: 188 + 22 * back,
-        y: 379 + 35 * back,
-        roll: -.282 - 1.1 * back,
-        yaw: 1.31 * back,
-        pitch: -.42 * back,
-        scale: 1.11 - .45 * back,
-        alpha: _smooth(t, .185, .404),
-        light: _unit(t, .361, .811),
+        x: 171.5 - 115 * back,
+        y: 379 + 24 * back - 17 * sweep,
+        roll: -.282 - .54 * back + .19 * sweep,
+        yaw: 1.29 * back,
+        pitch: -.425 * back,
+        scale: 1.11 - .24 * back,
+        alpha: _smooth(t, .187, .403),
+        light: _unit(t, .35, .795),
       ),
       _card(
         front: true,
-        x: 241 - 52 * front,
-        y: 389 - 51 * front,
-        roll: .146 + .92 * front,
-        yaw: -1.3 * front,
-        pitch: .31 * front,
-        scale: 1.14 - .41 * front,
-        alpha: _smooth(t, .314, .574),
-        dots: _unit(t, .506, .876),
-        light: _unit(t, .542, .927),
+        x: 224.5 + 109 * front,
+        y: 389 - 48 * front + 9 * lift,
+        roll: .146 + .55 * front - .09 * lift,
+        yaw: -1.27 * front,
+        pitch: .32 * front,
+        scale: 1.14 - .29 * front,
+        alpha: _smooth(t, .277, .504),
+        dots: _unit(t, .559, .983),
+        light: _unit(t, .49, .981),
       ),
-      if (trail != null) _paint((c) => _orbitTrail(c, t, trail, near: true)),
-      if (position.near) coin,
-      if (t > .911 && t < 1.232)
-        _paint((c) => _orbitGlint(c, _pulse(t, .911, 1.232))),
+      if (t < 1.36) _paint((c) => _infinitySilk(c, t, false)),
+      ..._infinityCoin(t),
     ];
   }
 
@@ -272,7 +228,7 @@ class ChoiceArt extends StatelessWidget {
     final images = locked ? lockedAssets : setupAssets;
     final face = images[front ? 1 : 0];
     final side = math.sin(yaw).abs() + math.sin(pitch).abs();
-    // Orbit uses the studio's orthographic card projection. The locked
+    // Infinity uses the studio's orthographic card projection. The locked
     // entrance retains the existing camera distance and highlights.
     return _place(
       key: locked ? null : ValueKey(face),
@@ -509,165 +465,6 @@ void _gloss(Canvas c, double fraction, double extent, {double strength = .54}) {
     ]),
   );
   c.restore();
-}
-
-// Sample the same inclined ellipse for the coin and all five trailing lines.
-// The sign of the depth puts each piece of the arc on the correct side of
-// the cards, even when a frame is skipped during an app switch.
-const _orbitCenter = Offset(201.5, 381.5);
-const _inclination = -.29;
-final _orbitCos = math.cos(_inclination);
-final _orbitSin = math.sin(_inclination);
-
-Offset _tiltOrbit(double x, double y) =>
-    Offset(x * _orbitCos - y * _orbitSin, x * _orbitSin + y * _orbitCos);
-
-class _OrbitPoint {
-  const _OrbitPoint(this.center, this.step, this.depth, this.spread, this.roll);
-
-  final Offset center, step;
-  final double depth, spread, roll;
-  bool get near => depth >= 0;
-
-  factory _OrbitPoint.at(double t) {
-    if (t >= 1.011) {
-      return const _OrbitPoint(_orbitCenter, Offset.zero, 1, 0, 0);
-    }
-    final phase = _unit(t, -.05, 1.02);
-    final angle = 1.31 + 6.56 * (.62 * phase + .38 * _smooth(t, -.05, 1.02));
-    final depth = math.sin(angle);
-    final spread =
-        (.11 + .89 * _flow(t, -.028, .423, 2.24)) *
-        (1 - _smooth(t, .632, 1.011));
-    final x = spread * math.cos(angle);
-    final y = spread * depth;
-    final center =
-        _orbitCenter +
-        _tiltOrbit(156 * x, 87 * y) +
-        Offset(0, 24 * (1 - _flow(t, 0, .27, 3.3)));
-    return _OrbitPoint(center, _tiltOrbit(x, .5 * y), depth, spread, .37 * x);
-  }
-}
-
-// The studio uses a 425 ms tail. Sample by elapsed time rather than frame
-// count so 60 Hz and 120 Hz displays get the same arc and fade.
-const _segments = 51;
-final _orbitWeights = List<double>.generate(
-  _segments + 1,
-  (i) => math.pow(i / _segments, 1.1).toDouble(),
-  growable: false,
-);
-
-List<_OrbitPoint?> _orbitSamples(double t, _OrbitPoint coin) =>
-    List<_OrbitPoint?>.generate(_segments + 1, (j) {
-      if (j == _segments) return coin;
-      final time = t - .425 * (1 - j / _segments);
-      return time < 0 ? null : _OrbitPoint.at(time);
-    }, growable: false);
-
-void _orbitRings(Canvas c, double t) {
-  final a = (1 - _smooth(t, .672, 1.02)) * _smooth(t, -.02, .25);
-  final scale = .68 + .32 * _flow(t, 0, .5, 3.3);
-  _lamp(c, _orbitCenter, 170, const Color(0xff609cff), .27 * a);
-  c.save();
-  c.translate(_orbitCenter.dx, _orbitCenter.dy);
-  c.rotate(_inclination);
-  for (var i = 0; i < 4; i++) {
-    final radius = (152 + 8 * i) * scale;
-    final ink = _band(const Offset(-170, 0), const Offset(170, 0), [
-      const Color(0x004e91ff),
-      i == 1
-          ? _tone(const Color(0xffeca12e), a * 179 / 255)
-          : _tone(const Color(0xff5393f7), a * 161 / 255),
-      _tone(_white, a),
-      _tone(const Color(0xff5185e8), a * 178 / 255),
-      _tone(const Color(0xff4879ee), a * 23 / 255),
-    ]);
-    c.drawOval(
-      Rect.fromCenter(
-        center: Offset.zero,
-        width: 2 * radius,
-        height: 2 * radius * (.53 + .026 * i),
-      ),
-      _line(ink, i == 1 ? 1.3 : .78),
-    );
-  }
-  c.restore();
-}
-
-void _orbitTrail(
-  Canvas c,
-  double t,
-  List<_OrbitPoint?> samples, {
-  required bool near,
-}) {
-  const colors = [
-    Color(0xff7db2ff),
-    Color(0xffffcf4d),
-    Color(0xffe79a13),
-    _white,
-    Color(0xff7db2ff),
-  ];
-  final a = (1 - _smooth(t, .847, 1.132)) * _smooth(t, -.014, .18);
-  final ink = Paint()..strokeCap = StrokeCap.round;
-  final spark = Paint();
-  for (var m = -2; m <= 2; m++) {
-    ink.strokeWidth = m == 0 ? 2.8 : 1.07;
-    spark.color = _tone(m.isEven ? const Color(0xffffb423) : _white, a);
-    Offset? previous;
-    for (var j = 0; j <= _segments; j++) {
-      final sample = samples[j];
-      if (sample == null || sample.near != near) {
-        previous = null;
-        continue;
-      }
-      final u = j / _segments;
-      final point = sample.center + sample.step * (m * (4.2 + 4.7 * (1 - u)));
-      if (previous != null) {
-        ink.color = _tone(colors[m + 2], a * _orbitWeights[j]);
-        c.drawLine(previous, point, ink);
-      }
-      if (m != 0 && j % 4 == 0 && j < 42) {
-        final jitter = math.sin(j * 1223.67 + m * 32.32);
-        c.drawCircle(
-          point.translate(6 * jitter, 8 * jitter),
-          math.max(.4, (1.22 + .55 * jitter) * u),
-          spark,
-        );
-      }
-      previous = point;
-    }
-  }
-  final coin = samples.last!;
-  if (coin.near == near && coin.spread > 0) {
-    _lamp(c, coin.center, 66, const Color(0xffffd868), .55 * coin.spread);
-  }
-}
-
-void _orbitGlint(Canvas c, double alpha) {
-  c.translate(185, 359);
-  c.rotate(-.36);
-  const size = 18.0;
-  _lamp(c, Offset.zero, size * 1.38, const Color(0xffffb714), .67 * alpha);
-  _lamp(c, Offset.zero, size * .56, const Color(0xfffff29b), alpha);
-  c.save();
-  for (final length in [1.0, .68]) {
-    c.save();
-    c.scale(.08, length);
-    _lamp(c, Offset.zero, size * 1.48, _white, alpha);
-    c.restore();
-    c.rotate(math.pi / 2);
-  }
-  c.restore();
-  const r = size * .87;
-  final star = Path()
-    ..moveTo(0, -r)
-    ..quadraticBezierTo(.05 * r, -.05 * r, .74 * r, 0)
-    ..quadraticBezierTo(.05 * r, .05 * r, 0, r)
-    ..quadraticBezierTo(-.05 * r, .05 * r, -.74 * r, 0)
-    ..quadraticBezierTo(-.05 * r, -.05 * r, 0, -r)
-    ..close();
-  c.drawPath(star, Paint()..color = _tone(_white, alpha));
 }
 
 void _glint(Canvas c, double x, double y, double r, double alpha) {

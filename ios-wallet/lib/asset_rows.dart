@@ -4,6 +4,9 @@ import 'assets.dart';
 import 'fiat.dart';
 import 'finish.dart';
 import 'gold_thread.dart';
+import 'dashboard_holdings.dart';
+import 'native_rpc.dart' show WatchedToken;
+import 'token_mark.dart';
 
 // The original immutable order also breaks ties. Never sort the shared enum
 // or persist which assets this wallet holds.
@@ -14,32 +17,8 @@ List<Asset> dashboardAssetOrder(
   FiatRates? rates,
   FiatCurrency currency,
 ) {
-  final funded = <Asset, FiatAmount?>{};
-  for (final asset in defaultDashboardOrder) {
-    final units = balances[asset];
-    if (units != null && units > BigInt.zero) {
-      funded[asset] = rates?.holdingValue(asset, units, currency);
-    }
-  }
-  if (funded.isEmpty) return defaultDashboardOrder;
-
-  final ranked = funded.keys.toList()
-    ..sort((a, b) {
-      final left = funded[a], right = funded[b];
-      // Unpriced holdings follow priced ones, ahead of zero or unknown rows.
-      // Don't compare unlike coin counts or round to the displayed precision.
-      if (left == null && right != null) return 1;
-      if (left != null && right == null) return -1;
-      if (left != null && right != null) {
-        final byValue = (right.n * left.d).compareTo(left.n * right.d);
-        if (byValue != 0) return byValue;
-      }
-      return a.index.compareTo(b.index);
-    });
   return [
-    ...ranked,
-    for (final asset in defaultDashboardOrder)
-      if (!funded.containsKey(asset)) asset,
+    for (final row in dashboardHoldings(balances, rates, currency)) row.asset,
   ];
 }
 
@@ -68,6 +47,12 @@ String _shortAmount(String amount, {required bool exactWhenTiny}) {
   return whole == '-0' ? '>-0.00000001' : '<0.00000001';
 }
 
+/// The most recently added token may have moved above the viewport once
+/// its price was resolved. The anchor follows the saved object across sorts.
+class TokenRowAnchor extends GlobalObjectKey {
+  const TokenRowAnchor(WatchedToken super.value);
+}
+
 /// Public asset names stay selectable when amounts are concealed. Values
 /// are replaced in the same frame, including the spoken button labels.
 class AssetRows extends StatelessWidget {
@@ -77,13 +62,18 @@ class AssetRows extends StatelessWidget {
     required this.balances,
     required this.concealed,
     required this.onSelect,
-    this.order = defaultDashboardOrder,
+    this.holdings,
+    this.selectedToken,
+    this.onSelectToken,
+    this.onTokenDetails,
     this.progressLabel,
   });
 
   // No check mark or selected accessibility label until the opening reads settle.
   final Asset? selected;
-  final List<Asset> order;
+  final List<DashboardHolding>? holdings;
+  final WatchedToken? selectedToken;
+  final ValueChanged<WatchedToken>? onSelectToken, onTokenDetails;
   final Map<Asset, String> balances;
   final bool concealed;
   final ValueChanged<Asset>? onSelect;
@@ -91,7 +81,9 @@ class AssetRows extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visible = concealed ? defaultDashboardOrder : order;
+    final visible =
+        holdings ??
+        [for (final a in defaultDashboardOrder) DashboardHolding(a)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -103,21 +95,44 @@ class AssetRows extends StatelessWidget {
           label: 'Assets',
           child: Column(
             children: [
-              for (final asset in visible)
+              for (final row in visible)
                 GoldReveal(
-                  switch (asset) {
-                    Asset.btc => GoldPart.row0,
-                    Asset.eth => GoldPart.row1,
-                    Asset.sol => GoldPart.row2,
-                    Asset.bnb || Asset.xrp || Asset.usdt => GoldPart.row3,
-                  },
-                  key: ValueKey(asset),
+                  row.token != null
+                      ? GoldPart.row3
+                      : switch (row.asset) {
+                          Asset.btc => GoldPart.row0,
+                          Asset.eth => GoldPart.row1,
+                          Asset.sol => GoldPart.row2,
+                          Asset.bnb || Asset.xrp || Asset.usdt => GoldPart.row3,
+                        },
+                  key: row.token == null
+                      ? ValueKey(row.asset)
+                      : onTokenDetails == null
+                      ? ValueKey(row.token!.id)
+                      : TokenRowAnchor(row.token!),
                   child: _AssetButton(
-                    asset: asset,
-                    selected: selected == asset,
-                    divider: asset != visible.last,
-                    amount: concealed ? null : balances[asset] ?? '—',
-                    onPressed: onSelect == null ? null : () => onSelect!(asset),
+                    row: row,
+                    selected: row.token == null
+                        ? selectedToken == null && selected == row.asset
+                        : row.token == selectedToken,
+                    divider: row != visible.last,
+                    amount: concealed
+                        ? null
+                        : row.token == null
+                        ? balances[row.asset] ?? '—'
+                        : row.reading == null
+                        ? (row.waiting ? '…' : '—')
+                        : dashboardTokenAmount(row.reading!.amount),
+                    onPressed: row.token == null
+                        ? onSelect == null
+                              ? null
+                              : () => onSelect!(row.asset)
+                        : onSelectToken == null
+                        ? null
+                        : () => onSelectToken!(row.token!),
+                    onDetails: row.token == null || onTokenDetails == null
+                        ? null
+                        : () => onTokenDetails!(row.token!),
                   ),
                 ),
             ],
@@ -183,14 +198,17 @@ const _ledgerInk = Color(0xff101b38);
 
 class _AssetButton extends StatelessWidget {
   const _AssetButton({
-    required this.asset,
+    required this.row,
+    required this.onDetails,
     required this.selected,
     required this.amount,
     required this.divider,
     required this.onPressed,
   });
 
-  final Asset asset;
+  final DashboardHolding row;
+  Asset get asset => row.asset;
+  final VoidCallback? onDetails;
   final bool selected;
   final bool divider;
   final String? amount;
@@ -204,57 +222,205 @@ class _AssetButton extends StatelessWidget {
       '…' => 'Checking balance',
       final String value => value,
     };
-    final name = asset == Asset.usdt
+    final token = row.token;
+    final name = token != null
+        ? '${token.symbol} on ${asset.network}, ${row.identity}'
+        : asset == Asset.usdt
         ? 'USDT on ${asset.networkLabel}'
         : asset.network;
     const radius = BorderRadius.all(Radius.circular(19));
-    return Semantics(
-      key: ValueKey('asset-${asset.symbol}'),
+    final button = Semantics(
+      key: token == null
+          ? ValueKey('asset-${asset.symbol}')
+          : ValueKey('watched-${token.id}'),
       container: true,
       excludeSemantics: true,
       button: true,
       selected: selected,
       enabled: onPressed != null,
       onTap: onPressed,
-      label: '$name, $spoken',
-      child: Stack(
-        children: [
-          if (divider)
-            const Positioned(
-              left: 54,
-              right: 9,
-              bottom: 0,
-              child: ColoredBox(
-                color: Color(0xffe5ebf6),
-                child: SizedBox(height: .7),
-              ),
-            ),
-          PressScale(
-            enabled: onPressed != null,
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: radius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onPressed,
-                splashFactory: NoSplash.splashFactory,
-                highlightColor: const Color(0x0b2745ba),
-                borderRadius: radius,
-                excludeFromSemantics: true,
-                child: ConstrainedBox(
-                  // Share the former card's padding across the six tap targets.
-                  // Larger text and longer amounts can grow beyond this height.
-                  constraints: const BoxConstraints(minHeight: 298 / 6),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(9, 6, 5, 6),
-                    child: LayoutBuilder(builder: _contents),
-                  ),
+      label: [
+        name,
+        spoken,
+        if (amount != null && row.estimate != null) row.estimate!,
+        if (row.note != null) row.note!,
+      ].join(', '),
+      child: PressScale(
+        enabled: onPressed != null,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: const Color(0x0b2745ba),
+            borderRadius: radius,
+            excludeFromSemantics: true,
+            child: ConstrainedBox(
+              // Match the original row height for every asset.
+              // Larger text and longer amounts can grow beyond this height.
+              constraints: const BoxConstraints(minHeight: 298 / 6),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(9, 6, 5, 6),
+                child: LayoutBuilder(
+                  builder: token == null ? _contents : _tokenContents,
                 ),
               ),
             ),
           ),
-        ],
+        ),
       ),
+    );
+
+    final content = token == null
+        ? button
+        : Row(
+            children: [
+              Expanded(child: button),
+              IconButton(
+                key: ValueKey('token-details-${token.id}'),
+                tooltip: '${token.symbol} details on ${asset.network}',
+                onPressed: onDetails,
+                constraints: const BoxConstraints(minHeight: 48, minWidth: 44),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.info_outline_rounded,
+                  size: 19,
+                  color: Snug.muted,
+                ),
+              ),
+            ],
+          );
+    return Stack(
+      children: [
+        if (divider)
+          const Positioned(
+            left: 54,
+            right: 9,
+            bottom: 0,
+            child: ColoredBox(
+              color: Color(0xffe5ebf6),
+              child: SizedBox(height: .7),
+            ),
+          ),
+        content,
+      ],
+    );
+  }
+
+  Widget _tokenContents(BuildContext context, BoxConstraints box) {
+    final token = row.token!;
+    final scale = MediaQuery.textScalerOf(context).scale(16);
+    final length = (amount?.length ?? 4).clamp(row.estimate?.length ?? 0, 512);
+    final stacked =
+        scale > 20 ||
+        box.maxWidth < 164 + length * scale * .56 ||
+        token.symbol.length > 10;
+    const caption = TextStyle(
+      fontFamily: 'DMSans',
+      fontSize: 11.5,
+      height: 1.32,
+      color: Snug.muted,
+    );
+    final title = Row(
+      children: [
+        TokenMark(
+          network: asset,
+          address: token.address,
+          currency: token.currency,
+          symbol: token.symbol,
+          selected: selected,
+          size: 33,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                token.symbol,
+                style: Snug.action.copyWith(
+                  color: selected ? _ledgerBlue : _ledgerInk,
+                  fontSize: 16.4,
+                  letterSpacing: -.38,
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                row.identity,
+                style: caption,
+                textDirection: TextDirection.ltr,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    final balance = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xffebf1ff) : Colors.transparent,
+            borderRadius: BorderRadius.circular(25),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                amount ?? '••••',
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontFamily: 'SnugFigures',
+                  fontFamilyFallback: const ['DMSans'],
+                  fontSize: 15.7,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -.38,
+                  height: 1.1,
+                  color: row.stale
+                      ? Snug.muted
+                      : selected
+                      ? _ledgerBlue
+                      : _ledgerInk,
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (amount != null && row.estimate != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 9),
+            child: Text(
+              row.estimate!,
+              key: ValueKey('token-fiat-${token.id}'),
+              style: caption,
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+        if (row.note != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 9),
+            child: Text(row.note!, style: caption),
+          ),
+      ],
+    );
+    if (stacked)
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [title, const SizedBox(height: 4), balance],
+      );
+    return Row(
+      children: [
+        Expanded(child: title),
+        const SizedBox(width: 5),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
+          child: balance,
+        ),
+      ],
     );
   }
 

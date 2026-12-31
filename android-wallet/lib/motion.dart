@@ -10,6 +10,7 @@ const wordmark = ResizeImage(AssetImage('assets/logo-primary.png'), width: 576);
 
 abstract final class Pace {
   static const launch = Duration(milliseconds: 1700);
+  static const setupLaunch = Duration(milliseconds: 1800);
   static const launchWidth = 191.4;
   static double smooth(double ms, int start, int end) {
     final x = ((ms - start) / (end - start)).clamp(0.0, 1.0);
@@ -50,7 +51,7 @@ class LaunchFrame extends StatelessWidget {
   final Key? unlockLoaderKey;
   final bool checking;
   final bool silkWave;
-  final Animation<double> clock;
+  final AnimationController clock;
   final Widget child;
 
   @override
@@ -99,10 +100,13 @@ class LaunchFrame extends StatelessWidget {
         child: child,
         builder: (_, scaffold) {
           final covered = clock.value == 0;
-          final ms = clock.value * Pace.launch.inMilliseconds;
-          final wait = ms < 1170;
+          // Preserve the absolute interaction gate across both launch lengths.
+          final length = (clock.duration ?? Pace.launch).inMicroseconds;
+          final elapsed = (clock.value * length).round();
+          final ms = elapsed / 1000;
+          final wait = elapsed < 1170000;
           // Blend the native-matched first frame into the blue silk only.
-          // A storage check, a prompt and Orbit have their own covers.
+          // A storage check, a prompt and Infinity have their own covers.
           final opacity = silkWave
               ? 1.0 - Pace.smooth(ms, 5, 145)
               : covered

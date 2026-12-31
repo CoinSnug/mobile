@@ -321,4 +321,46 @@ void main() {
       rpc.close();
     },
   );
+
+  test('A pruned pair or absent block restarts verification on dRPC', () async {
+    for (final absentPair in [true, false]) {
+      final f = EtherFixture()
+        ..mined = true
+        ..finalized = true;
+      final rpc = NativeRpc(
+        post: (uri, body) async {
+          final method = body['method'] as String;
+          if (uri.host == 'ethereum-rpc.publicnode.com' &&
+              (absentPair
+                  ? method.startsWith('eth_getTransaction')
+                  : method == 'eth_getBlockByNumber')) {
+            return {'jsonrpc': '2.0', 'id': body['id'], 'result': null};
+          }
+          return f.post(uri, body);
+        },
+      );
+      final result = await rpc.etherProbe(f.owner).lookup(f.hash);
+      expect(result?.finalized, isTrue);
+      expect(
+        f.calls.where((call) => call.startsWith('eth.drpc.org/')),
+        containsAll([
+          'eth.drpc.org/eth_chainId',
+          'eth.drpc.org/eth_getTransactionByHash',
+          'eth.drpc.org/eth_getTransactionReceipt',
+          'eth.drpc.org/eth_getBlockByNumber',
+        ]),
+      );
+      rpc.close();
+    }
+  });
+
+  test('An absent hash is checked once per node and remains absent', () async {
+    final f = EtherFixture()..dropped = true;
+    expect(await f.probe.lookup(f.hash), isNull);
+    expect(
+      f.calls.where((call) => call.endsWith('/eth_getTransactionByHash')),
+      hasLength(2),
+    );
+    f.rpc.close();
+  });
 }

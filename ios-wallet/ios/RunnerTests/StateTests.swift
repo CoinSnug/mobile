@@ -1998,7 +1998,8 @@ final class EVMHistoryTests: XCTestCase {
             let base = fixture(keys.map { tx($0, other, owner, value: "0x1") }, indexes: ["txlist": keys.map(item)],
                                unavailable: unavailable)
             let client = ChainClient(get: { url in
-                XCTAssertTrue(url.path.hasSuffix("/etherscan/api") || url.path.hasSuffix("/internal-operations"))
+                XCTAssertTrue(url.path.hasSuffix("/etherscan/api") || url.path.hasSuffix("/internal-operations") ||
+                              (unavailable == "tokentx" && url.path.hasSuffix("/erc20-transfers")))
                 return try await base.get(url)
             }, rpc: base.rpc)
             let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
@@ -2119,5 +2120,126 @@ final class EVMHistoryTests: XCTestCase {
         let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
         XCTAssertFalse(page.complete)
         XCTAssertEqual(page.rows.map(\.height), [92])
+    }
+
+    private actor HistoryActivity {
+        private(set) var peak = 0
+        private var current = 0
+        private(set) var crossChecked = false
+        func enter() { current += 1; peak = max(current, peak) }
+        func leave() { current -= 1 }
+        func checked() { crossChecked = true }
+    }
+
+    func testETHReceiptPairsAreBoundedAndAdvanceWhileOthersAreInFlight() async throws {
+        let meter = HistoryActivity()
+        let keys = Array((95...100).reversed())
+        let base = fixture(keys.map { tx($0, other, owner, value: "0x1") }, indexes: ["txlist": keys.map(item)])
+        let client = ChainClient(get: base.get, rpc: { network, method, args in
+            if ["eth_getTransactionReceipt", "eth_getTransactionByHash"].contains(method) {
+                await meter.enter()
+                try await Task.sleep(nanoseconds: 12_000_000)
+                await meter.leave()
+            }
+            return try await base.rpc(network, method, args)
+        })
+        let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+        let peak = await meter.peak
+        XCTAssertLessThanOrEqual(peak, 6)
+        XCTAssertTrue(page.complete)
+        XCTAssertEqual(page.rows.map(\.height), keys)
+    }
+
+    func testETHRepairStartsWhileTokenIndexIsStillWaiting() async throws {
+        let meter = HistoryActivity()
+        let base = fixture([tx(91, other, owner, value: "0x21")], indexes: [:], unavailable: "txlist")
+        let client = ChainClient(get: { [self] url in
+            if url.path.hasSuffix("/transactions") {
+                await meter.checked()
+                return ["items": [dataItem(91)], "link": JSON()] as JSON
+            }
+            if url.absoluteString.contains("action=tokentx") {
+                for _ in 0..<100 {
+                    if await meter.crossChecked { break }
+                    try await Task.sleep(nanoseconds: 5_000_000)
+                }
+                let ready = await meter.crossChecked
+                XCTAssertTrue(ready, "USDT stalled direct ETH discovery")
+            }
+            return try await base.get(url)
+        }, rpc: base.rpc)
+        let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+        XCTAssertTrue(page.complete)
+        XCTAssertEqual(page.rows.map(\.delta), ["33"])
+    }
+
+    private func tokenData(_ n: Int) -> JSON {
+        ["chainId": "1", "timestamp": dataItem(n)["timestamp"]!, "blockNumber": n, "txHash": word(n),
+         "from": other, "to": owner, "tokenAddress": tether, "tokenDecimals": 6,
+         "amount": "99999999999999", "logIndex": 1]
+    }
+
+    private func tokenDataClient(_ base: ChainClient, entries: [JSON], more: Bool = false) -> ChainClient {
+        ChainClient(get: { [self] url in
+            if url.path.hasSuffix("/erc20-transfers") {
+                XCTAssertEqual(url.absoluteString, "https://api.routescan.io/v2/network/mainnet/evm/1/address/" +
+                               owner + "/erc20-transfers?limit=25")
+                let link: JSON = more ? ["nextToken": "untrusted"] : [:]
+                return ["items": entries, "link": link] as JSON
+            }
+            return try await base.get(url)
+        }, rpc: base.rpc)
+    }
+
+    func testUSDTOutageUsesPinnedTokenReceiptAndKeepsETH() async throws {
+        let records = [tx(92, other, owner, value: "0x3"), tx(90, other, tether, logs: [log(90, 1, other, owner, 42)])]
+        let base = fixture(records, indexes: ["txlist": [item(92)]], unavailable: "tokentx")
+        var unrelated = tokenData(91)
+        unrelated["tokenAddress"] = contract
+        let rows = [unrelated, tokenData(90), tokenData(90)]
+        for more in [false, true] {
+            let client = tokenDataClient(base, entries: rows, more: more)
+            let result = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+            XCTAssertEqual(result.complete, !more)
+            XCTAssertEqual(result.rows.map(\.asset), ["ETH", "USDT"])
+            XCTAssertEqual(result.rows.map(\.delta), ["3", "42"])
+            XCTAssertNil(result.next)
+        }
+    }
+
+    func testMissingOrUnrelatedTokenEvidenceNeverCompletesAReplacement() async throws {
+        let base = fixture([tx(91, other, owner, value: "0x1"), tx(90, other, tether)],
+                           indexes: ["txlist": [item(91)]], unavailable: "tokentx")
+        for (key, value) in [("chainId", "56"), ("tokenDecimals", 18), ("to", contract),
+                             ("txHash", word(87)), ("amount", "5")] as [(String, Any)] {
+            var entry = tokenData(90)
+            entry[key] = value
+            let client = tokenDataClient(base, entries: [entry])
+            let result = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+            XCTAssertFalse(result.complete, key)
+            XCTAssertEqual(result.rows.map(\.id), [word(91)])
+        }
+    }
+
+    func testIncomingLogWithNoDirectPaymentCannotCloseAnUnrelatedDirectIndexGap() async throws {
+        let base = fixture([tx(91, other, tether, logs: [log(91, 1, other, owner, 7)])],
+                           indexes: ["txlist": [item(91)]])
+        let result = try await EVMHistory.read(base, network: "ETH", address: owner, cursor: nil)
+        XCTAssertFalse(result.complete)
+        XCTAssertEqual(result.rows.map(\.asset), ["USDT"])
+        XCTAssertEqual(result.rows.map(\.delta), ["7"])
+    }
+
+    func testMismatchedTransactionAndReceiptPositionCannotShowAnETHCredit() async throws {
+        let base = fixture([tx(91, other, owner, value: "0x2")], indexes: ["txlist": [item(91)]])
+        let client = ChainClient(get: base.get, rpc: { network, method, args in
+            let response = try await base.rpc(network, method, args)
+            guard var record = response as? JSON, method.hasPrefix("eth_getTransaction") else { return response }
+            record["transactionIndex"] = method == "eth_getTransactionReceipt" ? "0x4" : "0x5"
+            return record
+        })
+        let page = try await EVMHistory.read(client, network: "ETH", address: owner, cursor: nil)
+        XCTAssertFalse(page.complete)
+        XCTAssertTrue(page.rows.isEmpty)
     }
 }

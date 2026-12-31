@@ -58,59 +58,47 @@ Future<_Frame> _capture(
 }
 
 void main() {
-  // Both the dashboard (116 pt) and Activity (100 pt) use the same
-  // illustration. Sample the C and dot separately in the 128-unit grid
-  // to catch either the old blue inlay or an unmarked gold face.
+  // Inspect the clear face above the pocket seam at both display sizes.
   for (final size in [100.0, 116.0]) {
-    testWidgets('Empty pocket has a gold relief and blue fabric at $size pt', (
-      t,
-    ) async {
-      final boundary = GlobalKey();
-      await t.pumpWidget(
-        Center(
-          child: RepaintBoundary(
-            key: boundary,
-            child: ColoredBox(
-              color: Snug.paper,
-              child: PocketArt(PocketScene.empty, size: size),
+    testWidgets(
+      'Empty pocket has a blank gold coin and blue fabric at $size pt',
+      (t) async {
+        final boundary = GlobalKey();
+        await t.pumpWidget(
+          Center(
+            child: RepaintBoundary(
+              key: boundary,
+              child: ColoredBox(
+                color: Snug.paper,
+                child: PocketArt(PocketScene.empty, size: size),
+              ),
             ),
           ),
-        ),
-      );
-      final picture = await _capture(t, boundary, pixelRatio: 3);
-      expect(picture.width, (size * 3).round());
-      expect(picture.height, picture.width);
-      for (final region in const [
-        Rect.fromLTRB(41, 32, 56, 49),
-        Rect.fromLTRB(60, 29, 78, 46),
-      ]) {
-        final pixels = picture._region(
-          Rect.fromLTRB(
-            region.left / 128,
-            region.top / 128,
-            region.right / 128,
-            region.bottom / 128,
-          ),
         );
-        var light = 0, shadow = 0, blue = 0;
-        for (var i = 0; i < pixels.length; i += 4) {
-          final r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-          if (b > r + 30) blue++;
-          if (r > 245 && g >= 232 && b > 155) light++;
-          if (g < 143 && r - b > 110) shadow++;
+        final picture = await _capture(t, boundary, pixelRatio: 3);
+        expect(picture.width, (size * 3).round());
+        expect(picture.height, picture.width);
+        final face = picture._region(
+          const Rect.fromLTRB(46 / 128, 32 / 128, 78 / 128, 49 / 128),
+        );
+        var low = 255, high = 0, gold = 0;
+        for (var i = 0; i < face.length; i += 4) {
+          final g = face[i + 1];
+          if (g < low) low = g;
+          if (g > high) high = g;
+          if (face[i] - face[i + 2] > 72) gold++;
         }
-        final count = pixels.length ~/ 4;
-        expect(blue, 0);
-        expect(light, greaterThan(count * .012));
-        expect(shadow, greaterThan(count * .003));
-      }
-      final pocket = picture._region(const Rect.fromLTRB(.39, .68, .54, .80));
-      var cobalt = 0;
-      for (var i = 0; i < pocket.length; i += 4) {
-        if (pocket[i + 2] > pocket[i] + 30) cobalt++;
-      }
-      expect(cobalt, greaterThan(pocket.length / 4 * .9));
-    });
+        expect(gold, face.length ~/ 4);
+        expect(low, greaterThan(130));
+        expect(high - low, inInclusiveRange(36, 100));
+        final pocket = picture._region(const Rect.fromLTRB(.39, .68, .54, .80));
+        var cobalt = 0;
+        for (var i = 0; i < pocket.length; i += 4) {
+          if (pocket[i + 2] > pocket[i] + 30) cobalt++;
+        }
+        expect(cobalt, greaterThan(pocket.length / 4 * .9));
+      },
+    );
   }
 
   for (final ratio in [.83, 1.24]) {
@@ -181,14 +169,14 @@ void main() {
           );
         }
         // Pale openings on both sides of the dot must stay clear. Also
-        // check that the raised gold disc has a lit edge and a shaded one.
+        // sample the Enamel highlight and the warmer lower right of the disc.
         for (final p in [const Offset(41, 57), const Offset(85, 23)]) {
           expect(channel(p, 0), greaterThan(180));
           expect(channel(p, 2), greaterThan(190));
         }
         expect(
-          channel(const Offset(55, 29), 1) - channel(const Offset(67, 51), 1),
-          greaterThan(22),
+          channel(const Offset(61, 38), 1) - channel(const Offset(71, 48), 1),
+          greaterThan(50),
         );
 
         // The fine strands of Horizon cross the lower half. Sample two
@@ -255,7 +243,9 @@ void main() {
     ),
   );
 
-  testWidgets('Dashboard and legacy Buy waves avoid gold stars', (t) async {
+  testWidgets('Wallet options and legacy Buy retain their Tidal line work', (
+    t,
+  ) async {
     // Inspect only the wave layer, leaving the coin and its reflection alone.
     List<Paint> paths(Finder band, double lineWidth) {
       final layer = find
@@ -282,9 +272,24 @@ void main() {
       return strokes;
     }
 
-    await t.pumpWidget(scene('0 BTC', reduce: true));
-    final dashboard = paths(find.byType(TidalBand), 1.16);
-    expect(dashboard.where((pen) => pen.style == PaintingStyle.fill), isEmpty);
+    await t.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(disableAnimations: true),
+        child: Center(
+          child: SizedBox(
+            width: 393,
+            height: 196,
+            child: TidalBand(
+              clock: kAlwaysCompleteAnimation,
+              entrance: TidalEntrance.goldTrail,
+              drift: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    final tidal = paths(find.byType(TidalBand), 1.16);
+    expect(tidal.where((pen) => pen.style == PaintingStyle.fill), isEmpty);
     for (final review in [false, true]) {
       await t.pumpWidget(
         MaterialApp(
@@ -418,7 +423,7 @@ void main() {
 
   for (final reduce in [false, true]) {
     testWidgets(
-      'Tidal drifts continuously without moving balances. Reduced motion $reduce',
+      'Confluence drifts continuously without moving balances. Reduced motion $reduce',
       (t) async {
         final boundary = GlobalKey();
         Widget build(String amount) => RepaintBoundary(
@@ -426,7 +431,7 @@ void main() {
           child: scene(amount, reduce: reduce),
         );
         Future<_Frame> capture() async {
-          final rect = t.getRect(find.byType(TidalBand));
+          final rect = t.getRect(find.byType(BitcoinPanel));
           final image = await _capture(t, boundary);
           return _Frame(
             rect.width.round(),
@@ -442,6 +447,9 @@ void main() {
           );
         }
 
+        await t.runAsync(
+          () => precacheImage(skyRibbon, t.binding.rootElement!),
+        );
         await t.pumpWidget(build('0.002 BTC'));
         expect(find.text('0.002 BTC'), findsOneWidget);
         expect(

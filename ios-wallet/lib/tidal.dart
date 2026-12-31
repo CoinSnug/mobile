@@ -5,13 +5,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+part 'confluence.dart';
 part 'tidal_drop.dart';
 
-enum TidalEntrance { goldTrail, ripple }
+enum TidalEntrance { goldTrail, ripple, confluence }
 
-/// The white dashboard is independent of the artwork on Send, Receive,
-/// the locked wallet and transaction receipts. Paint only this band's
-/// logical rectangle, anchored 46 points above the real shortcuts.
+/// Share timing and visibility handling between the dashboard illustration
+/// and the original Tidal surface on Wallet options.
 class TidalBand extends StatefulWidget {
   const TidalBand({
     super.key,
@@ -32,6 +32,31 @@ class _TidalBandState extends State<TidalBand> with WidgetsBindingObserver {
   // The entrance runs at display cadence. Only the thin water surface
   // repaints during the six-second idle loop, capped at 24 frames/sec.
   final _phase = ValueNotifier<double>(0);
+  ImageStream? _skyStream;
+  ImageInfo? _sky;
+  late final _listener = ImageStreamListener((info, synchronous) {
+    _sky?.dispose();
+    _sky = info;
+    if (!synchronous && mounted) setState(() {});
+  });
+
+  void _resolveSky() {
+    if (widget.entrance == TidalEntrance.confluence) {
+      if (_skyStream != null) return;
+      _skyStream = skyRibbon.resolve(ImageConfiguration.empty)
+        ..addListener(_listener);
+    } else {
+      _releaseSky();
+    }
+  }
+
+  void _releaseSky() {
+    _skyStream?.removeListener(_listener);
+    _skyStream = null;
+    _sky?.dispose();
+    _sky = null;
+  }
+
   Timer? _timer;
   bool _quiet = true;
   @override
@@ -39,11 +64,13 @@ class _TidalBandState extends State<TidalBand> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.clock.addStatusListener(_status);
+    _resolveSky();
   }
 
   @override
   void didUpdateWidget(TidalBand old) {
     super.didUpdateWidget(old);
+    if (old.entrance != widget.entrance) _resolveSky();
     if (old.clock != widget.clock) {
       old.clock.removeStatusListener(_status);
       widget.clock.addStatusListener(_status);
@@ -89,6 +116,7 @@ class _TidalBandState extends State<TidalBand> with WidgetsBindingObserver {
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     widget.clock.removeStatusListener(_status);
+    _releaseSky();
     _phase.dispose();
     super.dispose();
   }
@@ -106,12 +134,18 @@ class _TidalBandState extends State<TidalBand> with WidgetsBindingObserver {
                   ? const ValueKey('tidal-surface')
                   : const ValueKey('gold-thread'),
               willChange: !_quiet && (widget.drift || !clock.isCompleted),
-              painter: _TidalPainter(
-                widget.entrance,
-                _quiet ? .85 : clock.value * .85,
-                _phase,
-                widget.showLineStars,
-              ),
+              painter: widget.entrance == TidalEntrance.confluence
+                  ? _ConfluencePainter(
+                      _quiet ? .85 : clock.value * .85,
+                      _phase,
+                      _sky?.image,
+                    )
+                  : _TidalPainter(
+                      widget.entrance,
+                      _quiet ? .85 : clock.value * .85,
+                      _phase,
+                      widget.showLineStars,
+                    ),
             ),
           ),
         ),

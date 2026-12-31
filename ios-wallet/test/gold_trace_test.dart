@@ -1,4 +1,9 @@
-import 'package:coinsnug_btc/coin_art.dart' show GoldTraceBand;
+import 'package:coinsnug_btc/coin_art.dart' show WalletArt;
+import 'package:coinsnug_btc/tidal.dart'
+    show TidalBand, TidalEntrance, skyRibbon;
+import 'package:coinsnug_btc/transfer_art.dart' show TransferArt;
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:coinsnug_btc/dashboard.dart' show DashboardBevel;
 import 'package:coinsnug_btc/finish.dart' show Snug;
 import 'package:coinsnug_btc/gold_trace.dart' show TraceLeadIn;
@@ -36,6 +41,7 @@ void main() {
     final fixture = MotionFixture();
     await fixture.start(t, systemQuiet: systemQuiet, savedQuiet: savedQuiet);
     await t.pumpAndSettle();
+    await t.runAsync(() => precacheImage(skyRibbon, t.binding.rootElement!));
     await fixture.unlock(t);
     await t.pump();
     expect(trace, findsNothing);
@@ -71,7 +77,72 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
   }
 
+  Future<Uint8List> ribbon(WidgetTester t) async {
+    final band = find.byType(TidalBand);
+    final boundary = t.renderObject<RenderRepaintBoundary>(
+      find.descendant(of: band, matching: find.byType(RepaintBoundary)).first,
+    );
+    final bytes = await t.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 2);
+      try {
+        return Uint8List.sublistView((await image.toByteData())!);
+      } finally {
+        image.dispose();
+      }
+    });
+    return bytes!;
+  }
+
   for (final action in ['Send', 'Receive']) {
+    testWidgets('Held $action retains its white face and the exact Sky frame', (
+      t,
+    ) async {
+      await open(t);
+      await t.pump(const Duration(milliseconds: 1300));
+      final label = find.text(action);
+      final button = find
+          .ancestor(of: label, matching: find.byType(TextButton))
+          .first;
+      final style = t.widget<TextButton>(button).style!;
+      expect(
+        style.overlayColor!.resolve({WidgetState.pressed}),
+        Colors.transparent,
+      );
+      expect(style.splashFactory, NoSplash.splashFactory);
+      final gesture = await t.startGesture(t.getCenter(label));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 125));
+      final box = t.getRect(button);
+      final before = await ribbon(t);
+      expect(before.where((v) => v < 180).length, greaterThan(1000));
+      await gesture.up();
+      await t.pump();
+      final caption = find.descendant(
+        of: trace,
+        matching: find.text(action, findRichText: true),
+      );
+      final echo = find.ancestor(
+        of: caption,
+        matching: find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is DashboardBevel,
+        ),
+      );
+      final start = t.getRect(echo);
+      expect(start.center.dx, closeTo(box.center.dx, .1));
+      expect(start.center.dy, closeTo(box.center.dy, .1));
+      expect(start.width, closeTo(box.width, .1));
+      for (final step in [0, 50, 40, 55]) {
+        await t.pump(Duration(milliseconds: step));
+        expect(find.byType(WalletArt), findsNothing);
+        expect(listEquals(before, await ribbon(t)), isTrue);
+      }
+      await t.pump(const Duration(milliseconds: 40));
+      expect(find.byType(TidalBand), findsNothing);
+      expect(find.byType(TransferArt), findsOneWidget);
+      await t.pumpAndSettle();
+      await close(t);
+    }, variant: ios);
+
     testWidgets(
       '$action gets a single 650 ms trace, then Back keeps the wallet fade',
       (t) async {
@@ -210,16 +281,15 @@ void main() {
     (t) async {
       await open(t);
       for (final action in ['Send', 'Receive']) {
-        final source = t.getRect(find.byKey(const ValueKey('balance panel')));
+        final band = find.byType(TidalBand);
+        final source = t.getRect(band);
+        final state = t.state(band);
         await enter(t, action);
-        final band = find.byType(GoldTraceBand);
-        final wave = t.widget<GoldTraceBand>(band);
-        final bounds = t.getRect(band);
-        expect(bounds.top + wave.topToDashboard, closeTo(source.top, .01));
-        expect(
-          bounds.bottom + wave.offsetToDashboard,
-          closeTo(source.bottom + 13, .01),
-        );
+        expect(t.getRect(band), source);
+        expect(t.state(band), same(state));
+        expect(t.widget<TidalBand>(band).entrance, TidalEntrance.confluence);
+        expect(t.widget<TidalBand>(band).drift, isFalse);
+        expect(find.byType(WalletArt), findsNothing);
         expect(find.byType(TraceLeadIn), findsOneWidget);
         expect(find.text('Activity').hitTestable(), findsNothing);
         await t.pump(const Duration(milliseconds: 183));

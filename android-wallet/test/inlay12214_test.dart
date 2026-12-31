@@ -51,8 +51,8 @@ void main() {
           // The fingerprint stays behind the white card in the settled
           // setup pose. Positions use the 393 x 852 illustration coordinates.
           for (final (index, centre) in const [
-            (0, Offset(188, 379)),
-            (1, Offset(241, 389)),
+            (0, Offset(171.5, 379)),
+            (1, Offset(224.5, 389)),
           ]) {
             final layer = t.widget<Positioned>(
               find.byKey(ValueKey(ChoiceArt.setupAssets[index])),
@@ -60,7 +60,7 @@ void main() {
             expect(layer.left! + layer.width! / 2, centre.dx);
             expect(layer.top! + layer.height! / 2, centre.dy);
           }
-          f.orbit(t, const Offset(201.5, 381.5), behind: false);
+          f.infinityCoin(t, const Offset(185, 381.5));
           for (final name in ChoiceArt.lockedAssets) {
             expect(find.image(AssetImage(name)), findsNothing);
           }

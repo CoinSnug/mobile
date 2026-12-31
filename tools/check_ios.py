@@ -13,7 +13,7 @@ import xml.etree.ElementTree as xml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify import ROOT, check as need, manifest, verify
 
-NATIVE_TESTS = 153
+NATIVE_TESTS = 159
 
 
 def check_summary(summary):
@@ -31,12 +31,14 @@ def validate():
     os.chdir(ROOT / "ios-wallet")
     sources = [name.removeprefix("ios-wallet/") for name in files if name.startswith("ios-wallet/")]
     pub = Path('pubspec.yaml').read_text('utf8')
-    need("version: 1.0.117+120" in pub.splitlines() and
-         "const String appVersion = '1.0.117';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
+    need("version: 1.0.132+135" in pub.splitlines() and
+         "const String appVersion = '1.0.132';" in Path("lib/main.dart").read_text("utf8"), "App version mismatch")
     need('family: SnugOpen' in pub and 'assets/SnugOpen_600SemiBold.ttf' in pub and
          Path('assets/SnugOpen_600SemiBold.ttf').stat().st_size > 0, 'Missing Send and Receive typeface')
     suites = {Path(name).stem for name in sources if name.startswith('test/') and name.endswith('_test.dart')}
-    need(len(suites) == 127 and {'coin_shield_test', 'inner_arc_test', 'pearl_key_test', 'dashboard_shortcut_test',
+    need(len(suites) == 132 and {'coin_shield_test', 'inner_arc_test', 'pearl_key_test', 'dashboard_shortcut_test',
+         'ribbon12210_test', 'confluence_test', 'delete_retry_test', 'market_progress_test',
+         'portfolio_porcelain_test', 'token_catalogue_test', 'token_dashboard_test', 'eth_activity_test',
          'reveal_backup_test', 'skip_verification_test', 'dashboard_order_test', 'buy_keypad_test',
          'silk_review_test', 'silk_review_flow_test', 'restore_lengths_test', 'recovery_interop_test'} <= suites, 'Incomplete iPhone test tree')
     need(hashlib.sha256(Path("pubspec.lock").read_bytes()).hexdigest() ==
@@ -69,7 +71,8 @@ def validate():
                   'openBTC', 'saveBTC', 'transferCustom', 'setTrustLimit', 'evaluatePolicy', 'httpBody'):
         need(token not in read, 'Check foreground history isolation: ' + token)
     need('URLSessionConfiguration.ephemeral' in read and 'ActivityAccounts.history(' in bridge and
-         'method == "bindAccounts"' in bridge and "'bindAccounts'" in dart,
+         'method == "bindAccounts"' in bridge and "'bindAccounts'" in dart and
+         'method == "ethereumIndexSlot"' in bridge and "'ethereumIndexSlot'" in dart,
          'Missing foreground history binding')
     for token in ('WatchNotifications', 'WatchReader.swift', 'registerForRemoteNotifications',
                   'register(forTaskWithIdentifier:', 'requestAuthorization(', 'UNNotificationRequest(',
@@ -101,8 +104,28 @@ def validate():
         data = (icons / row['filename']).read_bytes()
         dim = int(float(row['size'].split('x')[0]) * int(row['scale'][0]))
         need(struct.unpack('>II', data[16:24]) == (dim,dim) and data[25] == 2, 'Incorrect icon ' + row['filename'])
+    # The 120 px Home Screen and Spotlight slots use different emblem scales.
+    need((icons / 'Icon-App-60x60@2x.png').read_bytes() != (icons / 'Icon-App-40x40@3x.png').read_bytes(),
+         'Home Screen and Spotlight must retain separate artwork')
     need(Path('assets/app.png').read_bytes() == Path('ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png').read_bytes(), 'App icon and master must match')
+    need(all('    - ' + item in pub.splitlines() for item in
+             ('assets/entry/', 'assets/confluence-sky.png', 'assets/tokens/')), 'Missing bundled artwork')
+    logos = {Path(name) for name in sources if name.startswith('assets/tokens/') and name.endswith('.png')}
+    entries = re.findall(r', "((?:cg|xrpl)\d+)"(?:, currency: "[^"]+")?\),$',
+                         Path('lib/token_entries.dart').read_text('utf8'), re.M)
+    need(len(entries) == 1134 and len(logos) == 775 and set(entries) == {p.stem for p in logos},
+         'Token catalogue and bundled emblems differ')
+    for logo in sorted(logos):
+        data = logo.read_bytes()
+        need(len(data) >= 33 and data[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' and
+             struct.unpack('>II', data[16:24]) == (112, 112) and data[-8:] == b'IEND\xaeB\x60\x82',
+             'Invalid token emblem ' + str(logo))
+    need(hashlib.sha256(Path('assets/entry/choice-coin.png').read_bytes()).hexdigest() ==
+         'd6e124ac5e6972e70b4848e0c03343e388739f921205c0e027e9d6cc3399a639',
+         'Expected the original wallet setup coin')
     marks = {'assets/folio.png': (480,440), 'assets/inlay.png': (900,900), 'assets/logo-primary.png': (1800,395), 'assets/reverse.png': (1800,395)}
+    marks['assets/confluence-sky.png'] = (1024, 238)
+    marks['assets/entry/infinity-vapor.png'] = (2358, 1152)
     for edge, names in [(840, ['choice-mark']), (384, ['choice-drop', 'choice-coin']), (400, ['touch', 'pearl-key']),
                         (224, ['new-wallet', 'restore']), (120, ['choice-lock']), (96, ['shield']), (48, ['period'])]:
         for name in names:
@@ -123,7 +146,7 @@ def validate():
         need(struct.unpack('>II', raw[16:24]) == size and raw[25] == 6, 'Incorrect size or transparency in ' + str(name))
     need('image="LaunchImage"' in Path('ios/Runner/Base.lproj/LaunchScreen.storyboard').read_text(), 'Launch mark missing')
     need('UIImage(named: "LaunchImage")' in Path('ios/Runner/WalletBridge.swift').read_text(), 'Privacy cover mark missing')
-    print(f'CoinSnug 12.8.45 project, icons and {methods} native test declarations checked.', flush=True)
+    print(f'CoinSnug 12.8.60 project, icons and {methods} native test declarations checked.', flush=True)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -8,6 +8,16 @@ The CoinSnug name, wordmark, logos, icons, splash imagery and original illustrat
 
 This includes the CoinSnug PNG artwork under both `assets/` directories, Android launcher and splash assets, and the iOS asset catalog. Font files have their own licences.
 
+## Token directory and emblems
+
+The 31 December 2026 directory contains 1,134 public listings. These cover 523 Ethereum contracts, 348 BNB Smart Chain contracts, 239 Solana mints and 24 XRP Ledger issuer and currency pairs. The [Android](android-wallet/lib/token_entries.dart) and [iPhone](ios-wallet/lib/token_entries.dart) files contain identical listings. Multiple listings can share artwork.
+
+- Data by [CoinGecko](https://www.coingecko.com/en/api). The directory draws on the [market data](https://docs.coingecko.com/reference/coins-markets), [platform identifiers](https://docs.coingecko.com/reference/coins-list) and token lists for [Ethereum](https://tokens.coingecko.com/ethereum/all.json), [BNB Smart Chain](https://tokens.coingecko.com/binance-smart-chain/all.json) and [Solana](https://tokens.coingecko.com/solana/all.json).
+- XRP Ledger entries draw on [XRPScan](https://xrpscan.com/), [XRPLMeta](https://xrplmeta.org/) and issuer metadata.
+- The 775 emblems in each platform’s `assets/tokens/` directory come from CoinGecko and XRP Ledger token metadata. Third-party data, names and emblems are outside the CoinSnug MIT code licence. Rights remain with their respective owners.
+
+Search and logo display use local files. Selecting a token checks the network and identifier. A listing or logo does not establish authenticity, value or transfer support.
+
 ## Included material and dependencies
 
 | Component | Terms and location |

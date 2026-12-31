@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'coin_shield.dart';
-import 'inner_arc.dart';
+import 'inlay.dart' show paintEnamelArc;
 
 /// Draws one frame of the 2.6 s Send orbit. The caller owns the clock and
 /// supplies phase .25 for a still frame when motion is reduced.
@@ -250,28 +250,6 @@ class _Orbit {
     0xff09247e,
     0xff0d226a,
   ], 30);
-  static final _rim = _gradient(0, -65, 0, 60, [
-    0xffa3d3ff,
-    0xff1542de,
-    0xff0a37d4,
-    0xff729aff,
-  ], 30);
-  static final _bevel = _gradient(-46, -49, 19, 46, [
-    0xff408cff,
-    0xff1636cf,
-    0xff2227ca,
-    0xff1543f0,
-    0xff4989ff,
-  ], 27);
-  static final _face = _gradient(-26, -60, 15, 62, [
-    0xff599bff,
-    0xff2859ff,
-    0xff1a2cd0,
-    0xff1747ed,
-    0xff357aff,
-  ], 23);
-  static final _outer = _solid(0xab99d9ff, 1.6);
-  static final _inner = _solid(0xa80b1ea8, 2.6);
 
   void _enamel(double q) {
     c.save();
@@ -279,12 +257,7 @@ class _Orbit {
     c.rotate(-.23 + .14 * math.sin(q));
     final gap = 4.49 - .23 * math.sin(q + .6);
     _arc(5.5, 44, .105, gap, _depth);
-    _arc(0, 44, .105, gap, _rim);
-    _arc(.3, 44, .105, gap, _bevel);
-    _arc(-.4, 44, .105, gap, _face);
-    _arc(0, 57, 3.03, 4.58, _outer);
-    _arc(0, 31.5, 1.28, 3.1, _inner);
-    paintInnerArc(
+    paintEnamelArc(
       c,
       track: const Rect.fromLTWH(-44, -44, 88, 88),
       strokeWidth: 30,
@@ -293,7 +266,7 @@ class _Orbit {
     );
     c.translate(20 + 7 * math.sin(q), -15 - 6 * math.cos(q));
     c.rotate(-.16);
-    c.scale(30 / 50);
+    c.scale(25 / 50);
     _brass(.36 + .68 * math.sin(q - .32), q + .28);
     c.restore();
   }
@@ -307,35 +280,6 @@ class _Orbit {
     0xffd27203,
     0xff963d06,
   ]);
-  static final _coin = _gradient(-20, -45, 28, 45, [
-    0xfffff3ae,
-    0xfffffcce,
-    0xffee920e,
-    0xffffe885,
-    0xffbe5d01,
-    0xfffff195,
-  ]);
-  static final _edgeLine = _solid(0xffd77d10, .9);
-  static final _innerRim = _gradient(-20, -45, 26, 45, [
-    0xffbb5500,
-    0xffed9017,
-    0xffffdf79,
-    0xffffb019,
-    0xffffdd73,
-  ]);
-  static final _faceLine = _solid(0xffffe99f, 1);
-  static final _dots = _solid(0x99a85906);
-  static final _dotsPath = _beading();
-  static Path _beading() {
-    final path = Path();
-    for (int i = 0; i < 36; i++) {
-      final a = i * _turn / 36;
-      final centre = Offset(39 * math.cos(a), 39 * math.sin(a));
-      path.addOval(Rect.fromCircle(center: centre, radius: .83));
-    }
-    return path;
-  }
-
   static final _coinClip = Path()
     ..addOval(const Rect.fromLTRB(-50, -50, 50, 50));
 
@@ -357,25 +301,7 @@ class _Orbit {
     );
     c.translate(depth / 2, 0);
     c.scale(width / 50, 1);
-    c.drawCircle(Offset.zero, 50, _coin);
-    c.drawCircle(Offset.zero, 50, _edgeLine);
-    c.drawCircle(Offset.zero, 45, _innerRim);
-    final metal = Paint()
-      ..shader = Gradient.radial(
-        Offset(-24 + math.sin(shine) * 11, -34),
-        90,
-        const [
-          Color(0xfffff6ae),
-          Color(0xffffd257),
-          Color(0xffffa51b),
-          Color(0xfff2820a),
-        ],
-        const [0, 1 / 3, 2 / 3, 1],
-      );
-    c.drawCircle(Offset.zero, 42, metal);
-    c.drawCircle(Offset.zero, 42, _faceLine);
-    c.drawPath(_dotsPath, _dots);
-    paintCoinShield(c, Offset.zero, 50);
+    paintEnamelCoin(c, Offset.zero, 50, projectedEdge: true);
     _glint(_coinClip, shine / _turn, 64, 55);
   }
 

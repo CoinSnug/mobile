@@ -2,6 +2,8 @@ package com.coinsnug.wallet
 
 import java.math.BigInteger
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,6 +26,11 @@ internal class WatchEvm(
         private const val MIN_TIME = 1438269973L
         private const val WINDOW = 12
         private const val PAGE = 6
+        // This pool schedules up to three ETH pairs. Actual RPCs use the
+        // separate public-read pool, so a pair never waits on its own pool.
+        private val evidencePairs = Executors.newFixedThreadPool(3) { task ->
+            Thread(task, "CoinSnug-ETH-evidence").apply { isDaemon = true }
+        }
         private val hashPattern = Regex("0x[0-9a-fA-F]{1,64}")
         private val pathPattern = Regex("[0-9_]{1,128}")
         private val decimalPattern = Regex("[0-9]{1,31}")
@@ -61,19 +68,21 @@ internal class WatchEvm(
     private data class Trace(val key: String, val from: String, val to: String, val amount: BigInteger)
     private data class Candidate(
         val id: String, val stamp: Long, val height: Long?, val block: String?,
-        val traces: List<Trace> = emptyList()
+        val traces: List<Trace> = emptyList(),
+        val expectsToken: Boolean = false, val expectsDirect: Boolean = false
     ) {
         val key get() = height ?: stamp
     }
 
-    private data class Feed(val items: List<Candidate>, val complete: Boolean, val boundary: Long?)
+    private data class Feed(val items: List<Candidate>, val complete: Boolean, val boundary: Long?,
+                            val exhausted: Boolean = false)
 
-    private fun discover(action: String, before: Long?, size: Int = WINDOW): Feed {
+    private fun discover(source: ChainClient, action: String, before: Long?, size: Int = WINDOW): Feed {
         val entries = if (eth) {
             val token = if (action == "tokentx") "&contractaddress=$TETHER" else ""
             val url = API + "module=account&action=$action$token&address=$who" +
                 "&page=1&offset=$size&sort=desc&startblock=0&endblock=${before ?: MAX_BLOCK}"
-            val response = client.get(url) as JSONObject
+            val response = source.get(url) as JSONObject
             val items = response.getJSONArray("result").values(size)
             require(!response.has("error"))
             val status = response.get("status")
@@ -82,7 +91,7 @@ internal class WatchEvm(
         } else {
             val url = "https://api.binplorer.com/getAddressTransactions/$who?apiKey=freekey&limit=$size" +
                 "&showZeroValues=true" + (before?.let { "&timestamp=$it" } ?: "")
-            (client.get(url) as JSONArray).values(size)
+            (source.get(url) as JSONArray).values(size)
         }
         if (entries.size == size && (size == WINDOW ||
                 (foreground && eth && size == 128 && action != "tokentx"))) {
@@ -92,10 +101,10 @@ internal class WatchEvm(
                     .distinct().size == 1
             }
             if (dense == true) {
-                if (size == WINDOW) return discover(action, before, if (eth) 128 else 50)
+                if (size == WINDOW) return discover(source, action, before, if (eth) 128 else 50)
                 // One bounded expansion for native ETH. On a capped or failed
                 // request retain the original hashes and explicit gap.
-                val larger = optionalRead { discover(action, before, 256) }
+                val larger = optionalRead { discover(source, action, before, 256) }
                 if (larger != null && larger.items.size > size) return larger
                 client.checkActive()
             }
@@ -133,7 +142,8 @@ internal class WatchEvm(
                     traces = listOf(Trace(path, from, to, value))
                 }
                 previous = key
-                items.add(Candidate(id, stamp, height, block, traces))
+                items.add(Candidate(id, stamp, height, block, traces,
+                    expectsToken = action == "tokentx", expectsDirect = action == "txlist"))
             }
             if (accepted != true) complete = false
         }
@@ -145,10 +155,16 @@ internal class WatchEvm(
     // Check short or degraded foreground indexes, including apparently
     // successful empty pages. Only the fixed API below is queried. Never
     // follow links from a response or use its amounts for direct payments.
-    private fun supplement(source: ChainClient, before: Long?, operations: Boolean): Feed {
+    private fun supplement(source: ChainClient, before: Long?, action: String): Feed {
         source.checkActive()
+        val operations = action == "txlistinternal"
+        val tokens = action == "tokentx"
         val limit = 25
-        val url = MAINNET + "address/$who/" + if (!operations) {
+        val url = MAINNET + "address/$who/" + if (tokens) {
+            // No contract or block filter is supported here. A partial result
+            // cannot establish that all relevant transfers were discovered.
+            "erc20-transfers?limit=$limit"
+        } else if (!operations) {
             "transactions?categories=evm_tx&sort=desc&limit=$limit" +
                 (before?.let { "&blockNumberTo=${it + 1}" } ?: "")
         } else {
@@ -182,16 +198,21 @@ internal class WatchEvm(
                 if (before != null && height > before) return@optionalRead true
                 if (height > (previous ?: Long.MAX_VALUE)) complete = false
                 previous = height
-                val id = hex(tx.get(if (operations) "txHash" else "id"), 64)
+                if (tokens) {
+                    if (hex(tx.get("tokenAddress"), 40) != TETHER) return@optionalRead true
+                    tx.optional("tokenDecimals")?.let { require(positive(it, 6) == 6L) }
+                }
+                val id = hex(tx.get(if (operations || tokens) "txHash" else "id"), 64)
                 if (id in conflicts) return@optionalRead true
                 parent = id
-                val block = if (operations) null else hex(tx.get("blockHash"), 64)
+                val block = if (operations || tokens) null else hex(tx.get("blockHash"), 64)
                 val text = tx.get("timestamp") as String
                 require(text.length <= 32)
                 val utc = if (text.endsWith(".000Z")) text.dropLast(5) + "Z" else text
                 val stamp = Instant.parse(utc)
                 require(stamp.nano == 0 && stamp.toString() == utc && stamp.epochSecond in MIN_TIME..MAX_TIME)
-                val candidate = items[id] ?: Candidate(id, stamp.epochSecond, height, block)
+                val candidate = items[id] ?: Candidate(id, stamp.epochSecond, height, block,
+                    expectsToken = tokens, expectsDirect = action == "txlist")
                 require(candidate.height == height && candidate.stamp == stamp.epochSecond && candidate.block == block)
                 if (operations) {
                     // Trace evidence is considered only when its own status
@@ -215,7 +236,7 @@ internal class WatchEvm(
                 } else {
                     val from = hex(tx.get("from"), 40)
                     val to = recipient(tx.get("to"))
-                    require(tx.get("type") == "evm_tx" && (from == who || to == who))
+                    require((tokens || tx.get("type") == "evm_tx") && (from == who || to == who))
                     items[id] = candidate
                 }
                 true
@@ -225,13 +246,20 @@ internal class WatchEvm(
                 parent?.let { items.remove(it); conflicts.add(it) }
             }
         }
-        val token = response.optJSONObject("link")?.opt("nextToken") as? String
+        val link = response.optJSONObject("link")
+        val exhausted = entries.size < limit && link != null &&
+            link.optional("next") == null && link.optional("nextToken") == null
+        if (tokens) {
+            // A busy unrelated token window must never move the ETH cursor.
+            return Feed(items.values.toList(), complete && exhausted, null, exhausted)
+        }
+        val token = link?.opt("nextToken") as? String
         val more = entries.size == limit || !token.isNullOrEmpty()
         val boundary = previous.takeIf { more }
         if (more && boundary == null) complete = false
         // Never include half a trace set when the last block was split.
         val rows = items.values.filterNot { operations && it.height == boundary }
-        return Feed(rows, complete, boundary)
+        return Feed(rows, complete, boundary, exhausted)
     }
 
     private data class Head(val tip: Long, val time: Long)
@@ -239,10 +267,11 @@ internal class WatchEvm(
     private fun head(backup: Boolean): Head {
         // An unreachable endpoint may fall back. A positive wrong-chain or
         // malformed response never grants access to another endpoint.
-        val chain = client.rpc("eth_chainId", alternate = backup)
+        val source = if (eth && foreground) client.bounded(5000L) else client
+        val chain = source.rpc("eth_chainId", alternate = backup)
         if (chain === JSONObject.NULL) throw java.io.IOException()
         require(quantity(chain) == identity)
-        val result = client.rpc("eth_getBlockByNumber", listOf("finalized", false), backup)
+        val result = source.rpc("eth_getBlockByNumber", listOf("finalized", false), backup)
         if (result === JSONObject.NULL) throw java.io.IOException()
         val block = result as JSONObject
         val tip = quantity(block.get("number"))
@@ -261,8 +290,9 @@ internal class WatchEvm(
     }
 
     private fun evidence(id: String): Pair<JSONObject, JSONObject> {
-        val transaction = lookup("eth_getTransactionByHash", id)
-        val receipt = lookup("eth_getTransactionReceipt", id)
+        val methods = listOf("eth_getTransactionByHash", "eth_getTransactionReceipt")
+        val (transaction, receipt) = if (eth && foreground) methods.parallelRead(client) { lookup(it, id) }
+            else methods.map { lookup(it, id) }
         if (transaction != null && receipt != null) return transaction as JSONObject to receipt as JSONObject
         require(eth && (transaction != null || receipt != null))
         val method = if (transaction == null) "eth_getTransactionByHash" else "eth_getTransactionReceipt"
@@ -274,9 +304,11 @@ internal class WatchEvm(
 
     private inner class Net {
         var value = BigInteger.ZERO
+        var involvesOwner = false
         private val peers = mutableSetOf<String>()
         val peer get() = peers.singleOrNull()
         fun add(from: String, to: String?, amount: BigInteger) {
+            if (from == who || to == who) involvesOwner = true
             if (amount.signum() <= 0 || from == to) return
             if (from == who) { value -= amount; to?.let { peers.add(it) } }
             else if (to == who) { value += amount; peers.add(from) }
@@ -300,7 +332,7 @@ internal class WatchEvm(
                 return "0x" + value.takeLast(40)
             }
             val amount = units(log.get("data"), true)
-            if (amount.signum() > 0) result.add(account(1), account(2), amount)
+            result.add(account(1), account(2), amount)
         }
         return result
     }
@@ -323,6 +355,12 @@ internal class WatchEvm(
             hex(receipt.get("from"), 40) == sender && recipient(receipt.get("to")) == target)
         require(if (height <= head.tip) stamp <= head.time else stamp >= head.time)
         tx.optional("chainId")?.let { require(quantity(it) == identity) }
+        if (eth) {
+            val txPosition = tx.optional("transactionIndex")
+            val receiptPosition = receipt.optional("transactionIndex")
+            if (txPosition != null && receiptPosition != null)
+                require(quantity(txPosition) == quantity(receiptPosition))
+        }
         val own = sender == who
         val nonce = if (own) optionalRead { quantity(tx.get("nonce")) } else null
         val native = Net()
@@ -364,6 +402,10 @@ internal class WatchEvm(
                 if (own && native.value == -fee) target else native.peer, status == 0L, nonce = nonce))
         if (token.value.signum() != 0) rows.add(
             ChainRow("USDT", item.id, stamp, height, token.value.toString(), "0", token.peer, false, nonce = nonce))
+        // An unrelated receipt does not close a discovery gap. Independent
+        // transfers and network fees from that receipt can still be shown.
+        if (item.expectsToken && !token.involvesOwner) complete = false
+        if (item.expectsDirect && !own && target != who) complete = false
         return Verified(rows, own, complete)
     }
 
@@ -397,14 +439,42 @@ internal class WatchEvm(
             head(true)
         }
         val actions = if (eth) listOf("txlist", "txlistinternal", "tokentx") else listOf("direct")
-        val feeds = actions.parallelRead(client) { discover(it, bound) }
+        // Leave at least twelve seconds for receipt verification. Each broken
+        // stream starts its repair as soon as it can, independent of the others.
+        // Publish the primary first, so a late repair cannot erase good rows.
+        val bounded = eth && foreground
+        val allowance = (client.remainingMillis() - 12000L).coerceIn(0L, 11000L)
+        val discovery = if (bounded) client.bounded(allowance) else client
+        val primary = if (bounded) discovery.bounded(minOf(7000L, allowance)) else client
+        val feeds = ConcurrentHashMap<String, Feed>()
+        val repairs = ConcurrentHashMap<String, Feed>()
+        actions.parallelRead(discovery) { action ->
+            val feed = optionalRead { discover(primary, action, bound) }
+            if (feed != null) feeds[action] = feed
+            // Keep the scheduled Android notification request set unchanged.
+            val repair = if (foreground)
+                feed?.complete != true || (action != "tokentx" && feed.boundary == null)
+            else action == "txlist" && feed?.complete != true
+            if (eth && repair) {
+                val source = if (foreground) discovery.bounded(4000L) else client
+                repairs[action] = supplement(source, bound, action)
+            }
+        }
+        client.checkActive()
         val items = mutableMapOf<String, Candidate>()
         val conflicts = mutableSetOf<String>()
         var complete = true
         var responding = 0
         var cutoff = 0L
-        for (feed in feeds) {
-            if (feed == null) { complete = false; continue }
+        // Merge the primary feeds first, irrespective of completion order.
+        for (action in actions) {
+            val feed = feeds[action]
+            if (feed == null) {
+                val replacement = repairs[action]
+                if (!foreground || action == "txlistinternal" || replacement?.complete != true ||
+                    !replacement.exhausted) complete = false
+                continue
+            }
             responding++
             complete = complete && feed.complete
             cutoff = maxOf(cutoff, feed.boundary ?: 0)
@@ -417,44 +487,38 @@ internal class WatchEvm(
                     complete = false
                     conflicts.add(item.id)
                     items.remove(item.id)
-                } else items[item.id] = old.copy(block = old.block ?: item.block, traces = old.traces + item.traces)
+                } else items[item.id] = old.copy(block = old.block ?: item.block,
+                    traces = old.traces + item.traces,
+                    expectsToken = old.expectsToken || item.expectsToken,
+                    expectsDirect = old.expectsDirect || item.expectsDirect)
+            }
+        }
+        for (action in actions) {
+            val extra = repairs[action] ?: continue
+            if (extra.items.isNotEmpty()) responding++
+            if (foreground) {
+                complete = complete && extra.complete
+                cutoff = maxOf(cutoff, extra.boundary ?: 0)
+            }
+            for (item in extra.items) {
+                if (item.id in conflicts) continue
+                val old = items[item.id]
+                if (old == null) { items[item.id] = item; continue }
+                if (!foreground) continue
+                if (old.height != item.height || old.stamp != item.stamp ||
+                    (old.block != null && item.block != null && old.block != item.block)) {
+                    complete = false
+                    continue
+                }
+                // The two APIs have different trace identifiers.
+                // Keep one complete representation of each parent.
+                items[item.id] = old.copy(block = old.block ?: item.block,
+                    traces = old.traces.ifEmpty { item.traces },
+                    expectsToken = old.expectsToken || item.expectsToken,
+                    expectsDirect = old.expectsDirect || item.expectsDirect)
             }
         }
         client.checkActive()
-        if (eth) {
-            val checks = mutableListOf<Boolean>()
-            if (feeds[0]?.complete != true || (foreground && feeds[0]?.boundary == null)) checks.add(false)
-            if (foreground && (feeds[1]?.complete != true || feeds[1]?.boundary == null)) checks.add(true)
-            if (checks.isNotEmpty()) {
-                // Preserve the existing scheduled notification request set.
-                // Only foreground Activity consults short or empty windows.
-                val source = if (foreground) client.bounded(6000L) else client
-                val extras = checks.parallelRead(source) { supplement(source, bound, it) }
-                for (extra in extras.filterNotNull()) {
-                    if (extra.items.isNotEmpty()) responding++
-                    if (foreground) {
-                        complete = complete && extra.complete
-                        cutoff = maxOf(cutoff, extra.boundary ?: 0)
-                    }
-                    for (item in extra.items) {
-                        if (item.id in conflicts) continue
-                        val old = items[item.id]
-                        if (old == null) { items[item.id] = item; continue }
-                        if (!foreground) continue
-                        if (old.height != item.height || old.stamp != item.stamp ||
-                            (old.block != null && item.block != null && old.block != item.block)) {
-                            complete = false
-                            continue
-                        }
-                        // The two APIs have different trace identifiers.
-                        // Keep one complete representation of each parent.
-                        items[item.id] = old.copy(block = old.block ?: item.block,
-                            traces = old.traces.ifEmpty { item.traces })
-                    }
-                }
-                client.checkActive()
-            }
-        }
         require(responding > 0)
         var ordered = items.values.sortedWith(compareByDescending<Candidate> { it.key }.thenBy { it.id })
         if (anchor != null) {
@@ -480,7 +544,9 @@ internal class WatchEvm(
             nextKey = bound - 1
         }
         val rows = mutableListOf<ChainRow>()
-        for (batch in selected.parallelRead(client) { verify(it, head) }) {
+        val batches = if (bounded) selected.parallelRead(client, evidencePairs) { verify(it, head) }
+            else selected.parallelRead(client) { verify(it, head) }
+        for (batch in batches) {
             if (batch == null) { complete = false; continue }
             rows.addAll(batch.rows)
             if (!eth && batch.sent) sent++

@@ -128,12 +128,21 @@ final class EtherProbe {
 
   Future<EtherReading?> lookup(String hash) {
     final id = _ethHash(hash);
+    var visited = false;
     return _read((node) async {
+      final retry = visited;
+      visited = true;
       final facts = await Future.wait([
         node.call('eth_getTransactionByHash', [id]),
         node.call('eth_getTransactionReceipt', [id]),
       ]);
-      if (facts.first == null && facts.last == null) return null;
+      // A lagging or pruned node can successfully return two nulls. Give
+      // the other node one independent check before dropping a known ID.
+      // Unrelated or contradictory non-null evidence never enters this path.
+      if (facts.first == null && facts.last == null) {
+        if (!retry) throw const _EtherOffline();
+        return null;
+      }
       final tx = _map(facts.first);
       final from = _ethAddress(tx['from']), to = _ethAddress(tx['to']);
       final own = from == _owner;
@@ -298,10 +307,11 @@ final class _EtherNode {
     return doc['result'];
   }
 
-  Future<_Json> block(String tag) => _blocks.putIfAbsent(
-    tag,
-    () => call('eth_getBlockByNumber', [tag, false]).then(_map),
-  );
+  Future<_Json> block(String tag) => _blocks.putIfAbsent(tag, () async {
+    final value = await call('eth_getBlockByNumber', [tag, false]);
+    if (value == null) throw const _EtherOffline();
+    return _map(value);
+  });
 
   Future<({int? tip, int finalized, String? hash})> _heads() async {
     // Exact canonical membership alone establishes one inclusion. An

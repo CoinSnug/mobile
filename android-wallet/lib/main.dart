@@ -19,9 +19,12 @@ import 'package:flutter/services.dart';
 import 'address_paste.dart';
 import 'assets.dart';
 import 'asset_rows.dart';
+import 'dashboard_holdings.dart';
 import 'token_dashboard.dart';
 import 'token_prices.dart';
 import 'portfolio_activity.dart';
+import 'portfolio_prices.dart' show MarketHistory;
+import 'token_market_history.dart' show TokenMarketHistory, PublicTokenHistory;
 import 'portfolio_graph.dart' show ActivityGraphPreview;
 import 'native_rpc.dart';
 import 'native_session.dart';
@@ -30,6 +33,7 @@ import 'wallet_options.dart';
 import 'finish.dart';
 import 'motion.dart';
 import 'gold_thread.dart';
+import 'tidal.dart' show skyRibbon;
 import 'gold_trace.dart';
 import 'artwork.dart';
 import 'entry_screen.dart';
@@ -68,8 +72,8 @@ part 'bitcoin_return.dart';
 part 'token_flow.dart';
 part 'native_fees.dart';
 
-const String appVersion = '1.0.117';
-// Set only by private Android review builds for pre-publication testing. An ordinary release
+const String appVersion = '1.0.132';
+// Set only by run-iphone.sh for pre-publication testing. An ordinary release
 // needs a verified listing. No runtime preference can enable review mode.
 const bool _localReview = bool.fromEnvironment('COINSNUG_LOCAL_REVIEW');
 const bool _directApk = bool.fromEnvironment('COINSNUG_DIRECT_APK');
@@ -98,6 +102,8 @@ void main() {
   binding.addPostFrameCallback((_) async {
     try {
       final context = binding.rootElement!;
+      // Warm Sky in parallel without extending the launch gate.
+      unawaited(precacheImage(skyRibbon, context));
       await Future.wait([
         precacheImage(wordmark, context),
         precacheImage(inlayMark, context),
@@ -137,6 +143,8 @@ class BitcoinApp extends StatelessWidget {
     super.key,
     this.connect,
     this.activityReader,
+    this.activityPrices,
+    this.activityTokenPrices,
     this.prices,
     this.weeks,
     this.tokenPrices,
@@ -153,6 +161,8 @@ class BitcoinApp extends StatelessWidget {
   @visibleForTesting
   final SandboxCheckout Function()? checkoutFactory;
   final BitcoinReader Function()? activityReader;
+  final MarketHistory Function()? activityPrices;
+  final TokenMarketHistory Function()? activityTokenPrices;
   final bool checkUpdates;
   final Future<void>? launchReady;
   @override
@@ -165,6 +175,14 @@ class BitcoinApp extends StatelessWidget {
       activityReader:
           activityReader ??
           (connect == null || connect == Live.new ? BitcoinReader.new : null),
+      activityPrices:
+          activityPrices ??
+          (connect == null || connect == Live.new ? MarketHistory.new : null),
+      activityTokenPrices:
+          activityTokenPrices ??
+          (connect == null || connect == Live.new
+              ? PublicTokenHistory.new
+              : null),
       nativeConnect:
           nativeConnect ??
           (connect == null || connect == Live.new ? NativeRpc.new : null),
@@ -197,6 +215,8 @@ class Home extends StatefulWidget {
   const Home(
     this.connect, {
     this.activityReader,
+    this.activityPrices,
+    this.activityTokenPrices,
     super.key,
     this.prices,
     this.weeks,
@@ -215,6 +235,8 @@ class Home extends StatefulWidget {
   @visibleForTesting
   final SandboxCheckout Function()? checkoutFactory;
   final BitcoinReader Function()? activityReader;
+  final MarketHistory Function()? activityPrices;
+  final TokenMarketHistory Function()? activityTokenPrices;
   final Future<void>? launchReady;
   @override
   State<Home> createState() => _Home();
@@ -242,6 +264,7 @@ enum View {
   backupError,
   privacy,
   checkingRemoval,
+  recheckingRemoval,
   remove,
   finalDelete,
 }
@@ -262,6 +285,8 @@ const _tabs = [
 ];
 
 typedef _RemovalFunds = ({int confirmed, int incoming, int pending});
+
+enum _RemovalChange { unverified, payments }
 
 class _Home extends State<Home>
     with WidgetsBindingObserver, TickerProviderStateMixin {
@@ -286,6 +311,7 @@ class _Home extends State<Home>
       intro.value = 1;
     } else if (stored != null && !busy) {
       // The same launch clock serves cold starts and returns to the Android app.
+      intro.duration = stored == false ? Pace.setupLaunch : Pace.launch;
       intro.forward();
     }
   }
@@ -421,6 +447,9 @@ class _Home extends State<Home>
   late final AnimationController _trace;
   final _sendShortcut = GlobalKey(), _receiveShortcut = GlobalKey();
   final _dashboardPanel = GlobalKey();
+  // Only the decorative painters move to the first 182 ms of the fade.
+  // Balance semantics, controls and the network feed stay on Home.
+  final _skyKey = GlobalKey(), _plotKey = GlobalKey();
   double? _assetExtentAfter;
   TraceVisit? _traceVisit;
   bool get _traceEntry =>
@@ -431,11 +460,16 @@ class _Home extends State<Home>
         reduced ||
         (next != View.send && next != View.receive))
       return null;
-    final send = TraceVisit.bounds(_sendShortcut);
-    final receive = TraceVisit.bounds(_receiveShortcut);
+    final send = TraceVisit.face(_sendShortcut);
+    final receive = TraceVisit.face(_receiveShortcut);
+    final view = _dashboardPanel.currentWidget;
     final panel = TraceVisit.bounds(_dashboardPanel);
     final viewport = TraceVisit.bounds(_dashboardPanel, viewport: true);
-    if (send == null || receive == null || panel == null || viewport == null)
+    if (send == null ||
+        receive == null ||
+        panel == null ||
+        viewport == null ||
+        view is! BitcoinPanel)
       return null;
     return TraceVisit(
       clock: _trace.view,
@@ -443,13 +477,16 @@ class _Home extends State<Home>
       receive: next == View.receive,
       sendButton: send,
       receiveButton: receive,
-      sendEnabled: onlineAllowed,
-      band: Rect.fromLTRB(
-        panel.left,
-        panel.top,
-        panel.right,
-        panel.bottom + 13,
-      ),
+      panel: panel,
+      opening: _threadEntry ? _thread.value : 1,
+      ripple: _rippleEntry,
+      week: hidden ? null : view.week,
+      quotes: {
+        if (!hidden)
+          for (final t in networks?.watch.tokens ?? const <WatchedToken>[])
+            if (_markets?.quote(t) case final q?) t.id: q,
+      },
+      loadingWeek: !hidden && view.loadingWeek,
     );
   }
 
@@ -653,7 +690,64 @@ class _Home extends State<Home>
   }
 
   void _mutate(VoidCallback action) => setState(action);
+  // Keep the dashboard choice separate from the in-flight payment draft.
+  // ETH, for example, is not interchangeable with any of its contracts.
   Asset selected = Asset.btc;
+  WatchedToken? _dashboardToken;
+  Timer? _openingTokenTimer;
+  void _finishSelection(Asset asset, WatchedToken? token) {
+    assert(token == null || token.network == asset);
+    _openingTokenTimer?.cancel();
+    _openingTokenTimer = null;
+    _needsInitialAsset = false;
+    selected = asset;
+    _dashboardToken = token;
+  }
+
+  List<DashboardHolding> _holdings(
+    Map<Asset, BigInt?> units,
+    FiatCurrency currency, {
+    bool opening = false,
+    bool leadIn = false,
+  }) => dashboardHoldings(
+    units,
+    _fiat?.rates,
+    currency,
+    watch: networks?.watch,
+    quoteFor: leadIn
+        ? (token) => _traceVisit?.quotes[token.id]
+        : _markets?.quote,
+    concealed: hidden,
+    opening: opening,
+  );
+
+  void _selectFirstHolding() {
+    final first = _holdings(
+      _dashboardUnits(_shownBitcoin),
+      FiatCurrency.fromOptions(options),
+    ).first;
+    _finishSelection(first.asset, first.token);
+  }
+
+  void _watchChanged(NativeSession session) {
+    if (!mounted || networks != session) return;
+    _updateTokenPrices();
+    _prepareActivityTokens(session);
+    if (page == View.home) {
+      setState(() {
+        if (_dashboardToken != null &&
+            !session.watch.tokens.contains(_dashboardToken)) {
+          _selectFirstHolding();
+          justSubmitted = outcomeId = _nativeUncertain = null;
+        } else {
+          _resolveInitialAsset();
+        }
+      });
+    } else if (_custom != null && (page == View.send || page == View.receive)) {
+      setState(() {});
+    }
+  }
+
   bool _needsInitialAsset = false;
 
   // A private dashboard uses the public default order until first reveal.
@@ -686,16 +780,42 @@ class _Home extends State<Home>
       (a) => units[a] == null && !session.unavailable(a),
     ))
       return;
+    final watch = session.watch;
+    final funded = watch.tokens.where((t) {
+      final value = watch.reading(t)?.amount;
+      return value != null &&
+          !value.startsWith('-') &&
+          value.contains(RegExp('[1-9]'));
+    });
     if (_fiat?.awaitingRates == true &&
-        units.values.where((u) => u != null && u > BigInt.zero).length > 1) {
+        units.values.where((u) => u != null && u > BigInt.zero).length +
+                funded.length >
+            1) {
       return;
     }
-    selected = dashboardAssetOrder(
-      units,
-      _fiat?.rates,
-      FiatCurrency.fromOptions(options),
-    ).first;
-    _needsInitialAsset = false;
+    // Give price and balance lookups a short grace period. A slow token
+    // never blocks the wallet indefinitely or reselects itself afterwards.
+    if (watch.loading ||
+        (watch.connected &&
+            watch.ready &&
+            (watch.tokens.any(
+                  (t) => !watch.failed(t) && watch.reading(t) == null,
+                ) ||
+                (_markets?.loading == true &&
+                    funded.any((t) => _markets?.quote(t) == null))))) {
+      _openingTokenTimer ??= Timer(const Duration(milliseconds: 1200), () {
+        _openingTokenTimer = null;
+        if (mounted &&
+            networks == session &&
+            _choosingAsset &&
+            page == View.home &&
+            onlineAllowed) {
+          setState(_selectFirstHolding);
+        }
+      });
+      return;
+    }
+    _selectFirstHolding();
   }
 
   NativeSession? networks;
@@ -866,13 +986,42 @@ class _Home extends State<Home>
       return;
     }
     _markets ??= TokenPriceFeed(open, () {
-      if (mounted && _showPrices) setState(() {});
+      if (mounted && _showPrices) setState(_resolveInitialAsset);
     });
     _markets!.track(watch.tokens);
   }
 
+  // The live Bitcoin sync already fills the Bitcoin ledger. Prepare the
+  // remaining inputs in the same unlock, without mounting an offscreen tab
+  // or waiting for history before showing the dashboard.
+  void _prepareActivity() {
+    final session = networks;
+    if (page != View.home ||
+        !_showPrices ||
+        session == null ||
+        !session.connected)
+      return;
+    final activity = session.activity;
+    activity.prepareHistory(session);
+    final open = widget.activityPrices;
+    if (open != null) {
+      activity.preparePrices(FiatCurrency.fromOptions(options), open);
+    }
+    _prepareActivityTokens(session);
+  }
+
+  void _prepareActivityTokens(NativeSession session) {
+    if (page != View.home || !_showPrices || !session.connected) return;
+    session.readActivityTokens();
+    session.extendTokenChart(session.activityDays);
+    final open = widget.activityTokenPrices;
+    if (open != null) session.activity.syncTokens(session.watch, open);
+  }
+
   void _updateFiatVisibility() {
+    if (hidden || !onlineAllowed) networks?.activity.pausePrices();
     _updateTokenPrices();
+    _prepareActivity();
     final open = widget.prices;
     if (open == null) {
       _resolveInitialAsset();
@@ -1651,6 +1800,7 @@ class _Home extends State<Home>
       // Defer reads during backup verification, removal and settings changes.
       refreshDue = true;
       refreshIfDue();
+      _prepareActivity();
     }
   }
 
@@ -2002,8 +2152,7 @@ class _Home extends State<Home>
     _stopNativePricing(reset: true);
     networks?.close();
     networks = null;
-    selected = Asset.btc;
-    _needsInitialAsset = false;
+    _finishSelection(Asset.btc, null);
     _custom = null;
     _settingLimit = false;
     nativePlan = null;
@@ -2149,7 +2298,7 @@ class _Home extends State<Home>
     }
     if (returningFromBackground) {
       // Consume this return once. A fresh vault result selects either
-      // Orbit or Silk Wave, with the same timing as a cold start.
+      // Infinity or Silk Wave, with the same timing as a cold start.
       returningFromBackground = false;
       startEntryIfReady();
     }
@@ -2405,14 +2554,15 @@ class _Home extends State<Home>
           });
         });
         networks = session;
-        session.watch.addListener(() {
-          if (mounted && networks == session) _updateTokenPrices();
+        session.tokenLog.addListener(() {
           if (mounted &&
               networks == session &&
-              _custom != null &&
-              (page == View.send || page == View.receive))
-            setState(() {});
+              page == View.home &&
+              _showPrices) {
+            session.extendTokenChart(session.activityDays);
+          }
         });
+        session.watch.addListener(() => _watchChanged(session));
         unawaited(session.watch.load());
         unawaited(session.loadActivity());
         try {
@@ -2491,6 +2641,7 @@ class _Home extends State<Home>
     if (valid(id) && page == View.home && owner != null && !offline) {
       if (onlineAllowed) networks?.online();
       unawaited(onlineAllowed ? sync(keepNotice: true) : connectWallet());
+      _prepareActivity();
     }
   }
 
@@ -2539,7 +2690,10 @@ class _Home extends State<Home>
     if (next == View.send && !onlineAllowed) return;
     if (next == View.buy && (!sandboxBuyEnabled || owner == null || !tab))
       return;
-    if (retryOriginal != null) selected = Asset.btc;
+    if (retryOriginal != null) {
+      _finishSelection(Asset.btc, null);
+      _custom = null;
+    }
     if ((next == View.receive || next == View.send) && receiveAddress == null)
       return;
     if (page == View.review) {
@@ -2711,6 +2865,8 @@ class _Home extends State<Home>
     if (session == null) return bitcoin;
     return PortfolioActivity(
       key: portfolioKey,
+      openMarket: widget.activityPrices,
+      openTokenMarket: widget.activityTokenPrices,
       bitcoinReturns: Map.unmodifiable(_bitcoinReturns),
       reviewReturn: _returnsReadable ? _reviewBitcoinReturn : null,
       submitReturn: _submitBitcoinReturn,
@@ -2761,6 +2917,7 @@ class _Home extends State<Home>
       bitcoinInfo: (id) =>
           history?.entries.where((entry) => entry.txid == id).firstOrNull,
       bitcoin: bitcoin,
+      bitcoinSyncing: refreshing || busy,
       session: session,
       btc: snapshotStale ? null : history?.balance,
       adjusted: snapshotStale ? null : displayedBalance,
@@ -4107,7 +4264,7 @@ class _Home extends State<Home>
     ),
     (
       'Other network services',
-      'While unlocked online, CoinSnug checks all five other balances automatically. PublicNode (ETH and Ethereum USDT), BNB Chain (BNB), Solana and Ripple (XRP) can see your IP address and the relevant public address even with balances hidden. They may see the recipient, amount and transaction details during payment checks and receive signed transactions for broadcast. ETH, USDT and BNB use the same address, which links these accounts. When you open Send, fee estimates may include the recipient and amount. Activity also uses Routescan and dRPC for Ethereum and Binplorer for BNB. They receive your public address and IP. Provider history can have gaps. Opening a transaction in a browser shares its ID and your IP with the selected explorer (mempool.space, Etherscan, BscScan, Solana Explorer or XRPScan). The encrypted wallet stores each unresolved transaction ID, amount, fee limit, submission time, projected balances and any account sequence number. Recovery also saves available expiry details and a cancellation ID and gas price if you approve one. Recovery checks can share public transaction IDs, network details and your IP with dRPC, PublicNode, Ripple and XRPL Cluster. Ethereum, BNB and XRP checks can include the public account address.',
+      'While unlocked online, CoinSnug checks all five other balances automatically. PublicNode (ETH and Ethereum USDT), BNB Chain (BNB), Solana and Ripple (XRP) can see your IP address and the relevant public address even with balances hidden. They may see the recipient, amount and transaction details during payment checks and receive signed transactions for broadcast. ETH, USDT and BNB use the same address, which links these accounts. When you open Send, fee estimates may include the recipient and amount. When balances are visible, Activity starts checking payment history from the dashboard. It also uses Routescan and dRPC for Ethereum and Binplorer for BNB. They receive your public address and IP. Provider history can have gaps. Opening a transaction in a browser shares its ID and your IP with the selected explorer (mempool.space, Etherscan, BscScan, Solana Explorer or XRPScan). The encrypted wallet stores each unresolved transaction ID, amount, fee limit, submission time, projected balances and any account sequence number. Recovery also saves available expiry details and a cancellation ID and gas price if you approve one. Recovery checks can share public transaction IDs, network details and your IP with dRPC, PublicNode, Ripple and XRPL Cluster. Ethereum, BNB and XRP checks can include the public account address.',
     ),
     (
       'Custom tokens',
@@ -4119,7 +4276,7 @@ class _Home extends State<Home>
     ),
     (
       'Fiat prices',
-      'Dashboard and Activity use Coinbase rates. The seven-day price line uses hourly market prices from Coinbase or Kraken and the latest available quote. The chart in a saved token’s details requests its hourly price history from DefiLlama using the token’s network and contract, mint or issuer and currency. For visible custom tokens, CoinSnug requests prices by network and contract or mint from DefiLlama and, if needed, DEX Screener. These services can see which tokens you track together. XRP Ledger estimates use public order books from Ripple for the issuer and currency. Activity requests daily prices for the built-in assets from Coinbase and historical prices from DefiLlama using a custom token’s network and contract, mint or issuer and currency code. Kraken provides historical AUD or EUR exchange rates when selected. Price services see your IP and the requested markets. Your balances and wallet addresses stay on this device during pricing. Activity estimates use daily UTC closes. Hiding your balance or choosing Unlock offline pauses price requests.',
+      'Dashboard and Activity use Coinbase rates. The seven-day price line uses hourly market prices from Coinbase or Kraken and the latest available quote. Selecting a saved token or viewing its details requests its hourly price history from DefiLlama using the token’s network and contract, mint or issuer and currency. For visible custom tokens, CoinSnug requests prices by network and contract or mint from DefiLlama and, if needed, DEX Screener. These services can see which tokens you track together. XRP Ledger estimates use public order books from Ripple for the issuer and currency. Activity requests daily prices for the built-in assets from Coinbase and historical prices from DefiLlama using a custom token’s network and contract, mint or issuer and currency code. Kraken provides historical AUD or EUR exchange rates when selected. Price services see your IP and the requested markets. Your balances and wallet addresses stay on this device during pricing. Activity estimates use daily UTC closes. Hiding your balance or choosing Unlock offline pauses price requests.',
     ),
     if (sandboxBuyEnabled)
       (
@@ -4259,18 +4416,23 @@ class _Home extends State<Home>
 
   bool get removalScreen =>
       page == View.checkingRemoval ||
+      page == View.recheckingRemoval ||
       page == View.remove ||
       page == View.finalDelete;
 
   // Only the authenticated Settings path can look up an address. This read
   // never writes the balance cache or relaxes a pending-payment reservation.
   Live? removalClient;
+  // Retain only the last complete reading for this visit. An unavailable
+  // recheck changes the warning, not the previously observed amounts.
   _RemovalFunds? removalFunds;
+  _RemovalChange? _removalChange;
 
   void clearRemovalCheck() {
     removalClient?.close();
     removalClient = null;
     removalFunds = null;
+    _removalChange = null;
   }
 
   Future<_RemovalFunds?> readRemovalFunds() async {
@@ -4311,8 +4473,18 @@ class _Home extends State<Home>
     if (owner == null) {
       return 'Balance unverified. Choose Keep wallet and unlock to check your funds.';
     }
-    if (check == null) {
-      return 'Balance unverified. Choose Keep wallet and check your funds before deleting.';
+    if (check == null || _removalChange == _RemovalChange.unverified) {
+      final last = [
+        if (check != null && check.confirmed > 0)
+          'The last check showed Bitcoin in this wallet.',
+        if (check != null && (check.incoming > 0 || check.pending > 0))
+          'The last check showed a pending Bitcoin payment.',
+      ];
+      return [
+        'Balance unverified.',
+        ...last,
+        'Choose Keep wallet and check your funds before deleting.',
+      ].join(' ');
     }
     final messages = <String>[
       if (check.confirmed > 0)
@@ -4326,7 +4498,12 @@ class _Home extends State<Home>
       else if (check.pending > 0)
         'A Bitcoin payment is awaiting confirmation.',
     ];
-    if (messages.isEmpty) return '';
+    if (messages.isEmpty) {
+      if (_removalChange != _RemovalChange.payments) return '';
+      return hidden
+          ? 'Balance hidden. Choose Keep wallet to review your funds.'
+          : 'The latest check found no Bitcoin balance or pending Bitcoin payments. Check your other assets before deleting.';
+    }
     return '${messages.join(' ')} Choose Keep wallet and check that all funds have moved before deleting.';
   }
 
@@ -4344,51 +4521,68 @@ class _Home extends State<Home>
     go(View.settings);
   }
 
-  Future<void> beginRemoval() async {
-    final settings = page == View.settings && owner != null;
-    if ((!settings && page != View.lock) || stored != true || busy) return;
-    // The warnings are reversible. Keep an existing session and its normal
-    // idle lock until the user explicitly requests permanent deletion.
-    if (settings) {
-      ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
-      go(View.checkingRemoval);
-    } else {
-      setState(() {
-        busy = true;
-        message = '';
-      });
-    }
-    // Navigation invalidates a late local probe independently of any
-    // dashboard refresh that was already in progress.
-    final request = ++edit;
-    String? pending;
+  // Both entry points require a readable local journal twice. This is
+  // independent of Bitcoin availability, even on a locked, offline device.
+  Future<String?> _pendingRemoval() async {
     try {
-      pending = await local
+      return await local
           .invokeMethod<String>('pending')
           .timeout(const Duration(seconds: 5));
     } catch (_) {
-      // Unknown storage status must never allow deletion.
+      return null;
     }
-    bool active() =>
-        mounted &&
-        edit == request &&
-        page == (settings ? View.checkingRemoval : View.lock);
+  }
+
+  static const _pendingUnknown =
+      'Could not check pending payments. Keep your wallet and try again.';
+
+  Future<void> beginRemoval() async {
+    final settings = page == View.settings && owner != null;
+    final locked = page == View.privacy && showWalletOptions && owner == null;
+    if ((!settings && !locked) || stored != true || busy) return;
+    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    go(View.checkingRemoval);
+    if (page != View.checkingRemoval) return;
+    // Both probes can finish after Back, dismissal, or another visit.
+    final request = edit;
+    bool active() => mounted && edit == request && page == View.checkingRemoval;
+    final pending = await _pendingRemoval();
     if (!active()) return;
-    final funds = settings && pending == '' ? await readRemovalFunds() : null;
-    if (!active()) return;
-    setState(() {
-      busy = false;
-      if (pending != '') {
-        if (settings) reset();
+    if (pending != '') {
+      setState(() {
+        reset();
         message = pending == null
-            ? 'Could not check pending payments. Keep your wallet and try again.'
+            ? _pendingUnknown
             : 'Unlock your wallet and wait for the pending payment to confirm before deleting.';
-        return;
-      }
-      removalFunds = funds;
-      page = View.remove;
-      touch();
-    });
+      });
+      return;
+    }
+    final funds = settings ? await readRemovalFunds() : null;
+    if (!active()) return;
+    removalFunds = funds;
+    _removalChange = null;
+    go(View.remove);
+  }
+
+  _RemovalChange? _changedWarning(_RemovalFunds? latest) {
+    final previous = removalFunds;
+    if (latest == null) {
+      // Warn once on loss of verification. After explicit re-acknowledgement
+      // the same unknown state or the return of the same figures is safe to
+      // pass to the local journal check. Never interpret an outage as zero.
+      return previous != null && _removalChange != _RemovalChange.unverified
+          ? _RemovalChange.unverified
+          : null;
+    }
+    // A complete empty result adds no exposure to an unverified warning.
+    // Any newly visible funds or actual change still needs fresh consent.
+    if (previous == null &&
+        latest.confirmed == 0 &&
+        latest.incoming == 0 &&
+        latest.pending == 0) {
+      return null;
+    }
+    return latest == previous ? null : _RemovalChange.payments;
   }
 
   void finalWarning() {
@@ -4405,75 +4599,71 @@ class _Home extends State<Home>
         busy ||
         stored != true)
       return;
+    FocusScope.of(context).unfocus();
+    typed.clear();
+    understands = false;
     if (owner != null) {
-      // Recheck before authorising removal. A changed amount, incoming
-      // payment or loss of verification requires new acknowledgement.
-      FocusScope.of(context).unfocus();
-      typed.clear();
-      understands = false;
-      go(View.checkingRemoval);
+      go(View.recheckingRemoval);
+      if (page != View.recheckingRemoval) return;
       final request = edit;
       final latest = await readRemovalFunds();
-      if (!mounted || edit != request || page != View.checkingRemoval) return;
-      if (latest != removalFunds) {
-        removalFunds = latest;
+      if (!mounted || edit != request || page != View.recheckingRemoval) return;
+      final changed = _changedWarning(latest);
+      if (changed != null) {
+        if (latest != null) removalFunds = latest;
+        _removalChange = changed;
         go(View.remove);
         return;
       }
-      // Close the session before the second local pending-payment check
-      // and the separate Android approval. The lock route is already closed.
+      // Native deletion requires a closed session and a fresh Android approval.
       reset();
       page = View.finalDelete;
     }
     final id = ++epoch;
-    typed.clear();
     setState(() {
       busy = true;
-      understands = false;
       message = '';
     });
-    String result =
-        'Could not check pending payments. Keep your wallet and try again.';
-    try {
-      final tx = await local
-          .invokeMethod<String>('pending')
-          .timeout(const Duration(seconds: 5));
-      guard(id);
-      if (tx == null) throw StateError('storage');
-      if (tx.isNotEmpty) {
-        result = 'Check the pending payment before removing your wallet.';
-      } else {
-        result = 'Could not confirm deletion. Check your wallet status.';
-        // Bind the Android approval to this request only. No recovery
-        // material is entered or returned as part of deletion.
+    final tx = await _pendingRemoval();
+    if (!valid(id)) return;
+    String? response;
+    if (tx == '') {
+      try {
         final token = challenge();
         auth = token;
-        final response = await vault
+        response = await vault
             .invokeMethod<String>('deleteBTC', [token, confirmation])
             .timeout(const Duration(seconds: 65));
-        guard(id);
+        if (!valid(id)) return;
         auth = null;
-        result = switch (response) {
-          'deleted' => 'Wallet removed from this phone.',
-          'pending' => 'Check the pending payment before removing your wallet.',
-          'cancelled' => 'Deletion cancelled. Your wallet is still saved.',
-          _ => 'Check wallet status before continuing.',
-        };
-      }
-    } catch (_) {}
-    if (valid(id)) {
-      reset();
-      message = result;
-      final next = epoch + 1;
-      await status();
-      if (valid(next) &&
-          stored == true &&
-          result == 'Wallet removed from this phone.') {
-        setState(
-          () => message = 'Your wallet is still saved. Please try again.',
-        );
+      } catch (_) {
+        // An interrupted approval can race a committed deletion. Cancel
+        // outstanding work and resolve the actual state before reporting it.
+        if (!valid(id)) return;
       }
     }
+    reset();
+    final next = epoch + 1;
+    await status();
+    if (!valid(next) || stored == null || page != View.lock) return;
+    setState(() {
+      if (stored == false) {
+        message = 'Wallet removed from this phone.';
+      } else if (tx == null) {
+        message = _pendingUnknown;
+      } else if (tx.isNotEmpty || response == 'pending') {
+        message = 'Check the pending payment before removing your wallet.';
+      } else {
+        message = switch (response) {
+          'cancelled' => 'Deletion cancelled. Your wallet is still saved.',
+          'passcode' =>
+            'Android approval is unavailable. Check your screen lock and try again.',
+          'busy' || 'blocked' =>
+            'Android approval could not start. Your wallet is still saved. Try again.',
+          _ => 'Your wallet is still saved. Please try again.',
+        };
+      }
+    });
   }
 
   String otherRemovalWarning() {
@@ -4495,6 +4685,13 @@ class _Home extends State<Home>
   }
 
   List<Widget> removePage() => [
+    if (_removalChange case final change?)
+      WalletNotice(switch (change) {
+        _RemovalChange.unverified =>
+          'CoinSnug couldn’t recheck Bitcoin. Nothing was deleted. Review the warning again before continuing.',
+        _RemovalChange.payments =>
+          'Bitcoin payment details need another review. Nothing was deleted. Check the updated warning before continuing.',
+      }),
     WalletRemovalReview(
       wordCount: folio?.wordCount,
       reduced: reduced,
@@ -4532,7 +4729,7 @@ class _Home extends State<Home>
     String label,
     VoidCallback? tap,
   ) => WalletShortcut(
-    key: key,
+    faceKey: key,
     icon: icon,
     label: label,
     onPressed: busy ? null : tap,
@@ -4564,9 +4761,17 @@ class _Home extends State<Home>
     final visit = _viewVisit;
     final asset = selected;
     final choosing = _choosingAsset;
+    final token = choosing ? null : _dashboardToken;
     bool active() => !leadIn && _currentTab(View.home, visit);
     void shortcutTo(View next) {
-      if (active() && !_choosingAsset && selected == asset) {
+      if (!active() ||
+          _choosingAsset ||
+          selected != asset ||
+          token != _dashboardToken)
+        return;
+      if (token != null) {
+        _openCustom(token, next == View.send, fromShortcut: true);
+      } else {
         go(next, fromShortcut: true);
       }
     }
@@ -4576,6 +4781,20 @@ class _Home extends State<Home>
     final units = _dashboardUnits(shown);
     final native = units[asset];
     final currency = FiatCurrency.fromOptions(options);
+    final holdings = _holdings(
+      units,
+      currency,
+      opening: choosing,
+      leadIn: leadIn,
+    );
+    final custom = token == null
+        ? null
+        : holdings.firstWhere((h) => h.token == token);
+    final spec = token == null ? null : networks?.watch.spec(token);
+    final tokenQuote = token == null ? null : _markets?.quote(token);
+    final tokenValue = custom?.reading == null
+        ? (custom?.waiting == true ? '…' : '—')
+        : dashboardTokenAmount(custom!.reading!.amount);
     final block = MaterialLocalizations.of(context).formatDecimal(payments.tip);
     final weekSource = !leadIn && page == View.home && _showPrices
         ? widget.weeks
@@ -4625,7 +4844,8 @@ class _Home extends State<Home>
             !choosing &&
                     onlineAllowed &&
                     receiveAddress != null &&
-                    (bitcoin || networks?.ready == true)
+                    (bitcoin || networks?.ready == true) &&
+                    (token == null || _canSendToken(token))
                 ? () => shortcutTo(View.send)
                 : null,
           );
@@ -4641,24 +4861,43 @@ class _Home extends State<Home>
           );
     return [
       KeyedSubtree(
-        key: leadIn ? null : _dashboardPanel,
+        key: leadIn ? null : const ValueKey('balance panel'),
         child: WeekView(
-          open: choosing ? null : weekSource,
+          open: choosing || (token != null && spec == null) ? null : weekSource,
           asset: asset,
+          token: spec,
           currency: currency,
           refresh: _weekRefresh,
-          spot: _fiat?.rates?.unitPrice(asset, currency),
-          quoteLoading: _fiat?.loading == true,
+          spot: token == null
+              ? _fiat?.rates?.unitPrice(asset, currency)
+              : spec == null
+              ? null
+              : tokenQuote?.unitPrice(spec, _fiat?.rates, currency),
+          quoteLoading: token == null
+              ? _fiat?.loading == true
+              : (_markets?.loading == true && tokenQuote == null) ||
+                    _fiat?.awaitingRates == true,
           builder: (week, loading) => BitcoinPanel(
             enableWeek: widget.weeks != null,
-            week: week,
-            loadingWeek: loading || (choosing && widget.weeks != null),
-            key: leadIn ? null : const ValueKey('balance panel'),
-            showWave: !leadIn,
+            week: leadIn ? _traceVisit?.week : week,
+            loadingWeek: leadIn
+                ? _traceVisit!.loadingWeek
+                : loading ||
+                      (choosing && widget.weeks != null) ||
+                      (weekSource != null &&
+                          custom?.waiting == true &&
+                          spec == null),
+            key: leadIn ? null : _dashboardPanel,
+            ribbonKey: _skyKey,
+            plotKey: _plotKey,
+            handoff: leadIn,
             asset: choosing ? null : asset,
+            token: token,
             sentVisit: leadIn || justSubmitted == null ? null : outcomeVisit,
             value: choosing
                 ? null
+                : token != null
+                ? '$tokenValue ${token.symbol}'
                 : bitcoin
                 ? (shown == null ? null : displayAmount(shown, useSats))
                 : (native == null
@@ -4666,6 +4905,8 @@ class _Home extends State<Home>
                       : asset.format(native, places: 8)),
             fiatValue: choosing
                 ? null
+                : custom != null
+                ? (hidden || !onlineAllowed ? null : custom.estimate ?? '—')
                 : bitcoin
                 ? _fiatValue(shown, currency)
                 : hidden || !onlineAllowed
@@ -4677,11 +4918,23 @@ class _Home extends State<Home>
             concealed: hidden,
             status: choosing
                 ? 'Checking balances…'
+                : custom != null
+                ? hidden
+                      ? 'Balance hidden'
+                      : [
+                          custom.identity,
+                          if (custom.note != null)
+                            custom.note!
+                          else if (custom.waiting)
+                            'Checking balance…',
+                        ].join(' · ')
                 : bitcoin
                 ? status
                 : nativeStatusLabel(),
             pending: choosing
                 ? false
+                : custom != null
+                ? custom.pending || custom.waiting
                 : bitcoin
                 ? cached || count > 0
                 : networks?.held(asset) == true ||
@@ -4754,10 +5007,19 @@ class _Home extends State<Home>
                   : connecting
                   ? 'Connecting wallet'
                   : null,
-              selected: choosing ? null : asset,
-              order: hidden || choosing
-                  ? defaultDashboardOrder
-                  : dashboardAssetOrder(units, _fiat?.rates, currency),
+              selected: choosing || token != null ? null : asset,
+              selectedToken: token,
+              holdings: holdings,
+              onSelectToken: leadIn || busy
+                  ? null
+                  : (t) {
+                      if (active()) selectAsset(t.network, token: t);
+                    },
+              onTokenDetails: leadIn || busy
+                  ? null
+                  : (t) {
+                      if (active()) tokenKey.currentState?.showDetails(t);
+                    },
               balances: {
                 Asset.btc: shown == null ? '—' : displayAmount(shown, useSats),
                 for (final a in Asset.values.skip(1))
@@ -5097,12 +5359,7 @@ class _Home extends State<Home>
       reduced: reduced,
       offline: offlineFromEntry,
       privacy: () => setState(() => showWalletOptions = false),
-      remove: () {
-        if (busy || owner != null || stored != true || page != View.privacy)
-          return;
-        go(View.lock);
-        if (page == View.lock) unawaited(beginRemoval());
-      },
+      remove: beginRemoval,
     ),
   ];
 
@@ -5270,6 +5527,8 @@ class _Home extends State<Home>
         return preferences();
       case View.checkBackup:
         return editor();
+      case View.recheckingRemoval:
+        return [RippleWait('Rechecking Bitcoin…')];
       case View.checkingRemoval:
       case View.checkingBackup:
         final label = page == View.checkingRemoval
@@ -5826,10 +6085,17 @@ class _Home extends State<Home>
 
   Widget _traceLead(BuildContext context) {
     if (!_traceEntry || owner == null) return const SizedBox.shrink();
+    final visit = _traceVisit!;
     final parts = dashboard(leadIn: true);
     return TraceLeadIn(
-      visit: _traceVisit!,
-      balance: parts.first,
+      visit: visit,
+      balance: GoldThread(
+        clock: visit.opening == 1
+            ? kAlwaysCompleteAnimation
+            : AlwaysStoppedAnimation(visit.opening),
+        ripple: visit.ripple,
+        child: parts.first,
+      ),
       payments: parts.last,
       rail: _navigation(View.home),
     );
